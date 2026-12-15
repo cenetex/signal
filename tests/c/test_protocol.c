@@ -7621,7 +7621,7 @@ TEST(test_station_identity_serializes_operator_text) {
     ASSERT_EQ_INT(len, STATION_IDENTITY_SIZE);
     ASSERT_EQ_INT(STATION_IDENTITY_SIZE,
                   STATION_IDENTITY_HULL_SIZE + STATION_IDENTITY_FACTION_SIZE +
-                      STATION_IDENTITY_POLICY_SIZE);
+                      STATION_IDENTITY_POLICY_SIZE + STATION_EXTRA_HULLS);
 
     int moff = 59 + COMMODITY_COUNT * 4 + 4
         + 1 + MAX_MODULES_PER_STATION * STATION_MODULE_RECORD_SIZE
@@ -7765,9 +7765,10 @@ TEST(test_station_identity_q_compacts_sparse_text_and_lists) {
     ASSERT_EQ_INT(compact[off], 0xAB);
     off += STATION_IDENTITY_PUBKEY_LEN;
     ASSERT_EQ_INT(compact[off + HULL_CLASS_HAULER], 4);
-    off += HULL_CLASS_COUNT + STATION_IDENTITY_FACTION_SIZE;
+    off += STATION_BASE_HULLS + STATION_IDENTITY_FACTION_SIZE;
     ASSERT_EQ_INT(compact[off++], 1);
     ASSERT_EQ_INT(compact[off++], STATION_POLICY_CARD_BLACK_MARKET);
+    off += STATION_EXTRA_HULLS;
     ASSERT_EQ_INT(off, len);
 }
 
@@ -9124,7 +9125,7 @@ TEST(test_protocol_info_serializes_stream_map) {
     uint8_t buf[PROTOCOL_INFO_SIZE];
     int len = serialize_protocol_info(buf, 8, 50, 100, 250, 300, 2000);
 
-    ASSERT_EQ_INT(SIGNAL_PROTOCOL_VERSION, 8);
+    ASSERT_EQ_INT(SIGNAL_PROTOCOL_VERSION, 9);
     ASSERT_EQ_INT(SIGNAL_PROTOCOL_CHALLENGE_PUBKEY_PROOF_VERSION, 3);
     ASSERT(len >= PROTOCOL_INFO_HEADER_SIZE);
     ASSERT(len <= PROTOCOL_INFO_SIZE);

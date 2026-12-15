@@ -5204,11 +5204,10 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_anchor_prediction_tick(server_tick, false);
         }
     }
-    if (action >= NET_ACTION_COMMISSION_SHIP &&
-        action < NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT) {
+    if (net_commission_hull(action) != HULL_CLASS_COUNT) {
         if (status == NET_ACTION_RESULT_OK)
             set_notice("Commissioned %s.", ship_loadout_name(
-                (hull_class_t)(action - NET_ACTION_COMMISSION_SHIP)));
+                net_commission_hull(action)));
         else if (status == NET_ACTION_RESULT_NOOP)
             set_notice("%s", order_reject_message(ORDER_REJECT_GENERIC));
     } else if (action >= NET_ACTION_BUY_SCAFFOLD_TYPED &&

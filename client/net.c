@@ -402,7 +402,7 @@ static bool decode_station_identity_q(NetStationIdentity *si,
     if (!net_read_span(data, len, &off, si->station_pubkey,
                        STATION_IDENTITY_PUBKEY_LEN) ||
         !net_read_span(data, len, &off, si->stored_hull_count,
-                       HULL_CLASS_COUNT)) {
+                       STATION_BASE_HULLS)) {
         return false;
     }
     if (off + STATION_IDENTITY_FACTION_SIZE > len) return false;
@@ -420,7 +420,9 @@ static bool decode_station_identity_q(NetStationIdentity *si,
                        si->policy_card_count)) {
         return false;
     }
-    return true;
+    return off == len || (len - off == STATION_EXTRA_HULLS &&
+        net_read_span(data, len, &off, si->stored_hull_count + STATION_BASE_HULLS,
+                      STATION_EXTRA_HULLS));
 }
 
 /* Forward declarations — implemented per platform below. */
@@ -1642,7 +1644,9 @@ static void handle_message(const uint8_t* data, int len) {
                 ps->vy    = read_f32_le(&p[13]);
                 ps->angle = read_f32_le(&p[17]);
                 ps->flags = p[21];
-                ps->tractor_level = p[22];
+                ps->tractor_level = p[22] & 15;
+                ps->hull_class = p[22] >> 4;
+                if (ps->hull_class >= HULL_CLASS_COUNT) ps->hull_class = HULL_CLASS_MINER;
                 ps->towed_count = p[23];
                 for (int t = 0; t < 10; t++)
                     ps->towed_fragments[t] = (uint16_t)p[24 + t * 2]
@@ -2640,6 +2644,9 @@ static void handle_message(const uint8_t* data, int len) {
                         pss.path_count = data[path_off];
                         pss.path_current = data[path_off + 1];
                         if (pss.path_count > 12) pss.path_count = 12;
+                        int hull_off = path_off + 2 + pss.path_count * 8;
+                        if (len > hull_off && data[hull_off] < HULL_CLASS_COUNT)
+                            pss.hull_class = (hull_class_t)data[hull_off];
                         for (int i = 0; i < pss.path_count && path_off + 2 + i * 8 + 8 <= len; i++) {
                             pss.path_x[i] = read_f32_le(&data[path_off + 2 + i * 8]);
                             pss.path_y[i] = read_f32_le(&data[path_off + 2 + i * 8 + 4]);
@@ -2760,7 +2767,7 @@ static void handle_message(const uint8_t* data, int len) {
             memcpy(si.station_pubkey, &data[moff], STATION_IDENTITY_PUBKEY_LEN);
             moff += STATION_IDENTITY_PUBKEY_LEN;
             if (len >= STATION_IDENTITY_HULL_SIZE) {
-                for (int h = 0; h < HULL_CLASS_COUNT; h++)
+                for (int h = 0; h < STATION_BASE_HULLS; h++)
                     si.stored_hull_count[h] = data[moff++];
             }
             if (len >= STATION_IDENTITY_FACTION_TRAILER_SIZE) {
@@ -2770,7 +2777,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int f = 0; f < STATION_FACTION_COUNT; f++)
                     si.faction_relations[f] = (int8_t)data[moff++];
             }
-            if (len >= STATION_IDENTITY_SIZE) {
+            if (len >= STATION_IDENTITY_V8_SIZE) {
                 uint8_t policy_n = data[moff++];
                 si.policy_card_count = policy_n > STATION_IDENTITY_POLICY_CARD_COUNT
                     ? STATION_IDENTITY_POLICY_CARD_COUNT
@@ -2778,7 +2785,9 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < STATION_IDENTITY_POLICY_CARD_COUNT; i++)
                     si.policy_card_ids[i] = data[moff++];
             }
-            (void)moff;
+            if (len >= STATION_IDENTITY_SIZE)
+                memcpy(si.stored_hull_count + STATION_BASE_HULLS, data + moff,
+                       STATION_EXTRA_HULLS);
             net_state.callbacks.on_station_identity(&si);
         }
         break;

@@ -33,6 +33,7 @@ enum {
 
 typedef struct {
     uint8_t player_id;
+    hull_class_t hull_class;
     float x, y;
     float vx, vy;
     float angle;
@@ -167,6 +168,7 @@ typedef void (*net_on_npc_status_fn)(const NetNpcStatusState* npcs, int count);
 /* Packed player ship state (from PLAYER_SHIP 0x15). */
 typedef struct {
     uint8_t player_id;
+    hull_class_t hull_class;
     float hull;
     float station_balance;
     bool docked;
