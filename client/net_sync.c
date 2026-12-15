@@ -214,6 +214,7 @@ static void net_replay_clear_frames(void) {
 }
 
 void net_replay_reset(void) {
+    memset(&g.net_turn, 0, sizeof(g.net_turn));
     g.net_prediction_tick = 0;
     g.net_prediction_tick_valid = false;
     net_replay_clear_frames();
@@ -3501,6 +3502,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
         uint16_t predicted_input_seq =
             net_reconcile_predicted_input_seq(state->server_tick);
         vec2 before_pos = sp->ship->pos;
+        float before_angle = sp->ship->angle;
         if (state->has_input_tick_ack) g.net_input_tick_protocol = true;
         bool force_rebase = false;
         int32_t skew = 0;
@@ -3673,6 +3675,11 @@ void apply_remote_player_state(const NetPlayerState* state) {
         if (!used_replay && !defer_motion_correction &&
             !has_local_turn_prediction)
             sp->ship->angle = lerp_angle(sp->ship->angle, state->angle, 0.3f);
+        if (!state_docked && net_replay_enabled()) {
+            sp->ship->angle = net_turn_reconcile(
+                &g.net_turn, state->input_seq_ack, state->input_tick_ack,
+                state->server_tick, before_angle, state->angle, sp->ship->angle);
+        }
         /* Beam/tractor/thrust visual flags are server-authoritative for the
          * local player too; autopilot and mining effects run server-side. */
         apply_local_player_remote_flags(state, sp);

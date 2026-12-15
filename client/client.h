@@ -21,6 +21,7 @@
 #include "local_server.h"
 #include "net.h"
 #include "net_latency.h"
+#include "net_turn.h"
 #include "episode.h"
 #include "story_loop.h"
 #include "hud_attention.h"
@@ -274,7 +275,6 @@ typedef struct {
     float accumulator;
 } runtime_state_t;
 
-#define NET_REPLAY_FRAME_CAP 512
 #define NET_ACTION_QUEUE_CAP 8
 #define NET_INPUT_TIMING_CAP 128
 
@@ -533,6 +533,7 @@ typedef struct {
     uint8_t net_handoff_last_status;
     uint8_t net_handoff_last_reason;
     net_input_timing_t net_input_timing[NET_INPUT_TIMING_CAP];
+    net_turn_t net_turn;
     uint32_t net_prediction_tick;
     bool net_prediction_tick_valid;
     uint16_t net_replay_start;

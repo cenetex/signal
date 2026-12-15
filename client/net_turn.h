@@ -1,0 +1,78 @@
+#ifndef NET_TURN_H
+#define NET_TURN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "math_util.h"
+
+#define NET_REPLAY_FRAME_CAP 512
+
+typedef struct {
+    uint16_t seq;
+    uint32_t age;
+    float delta;
+} net_turn_step_t;
+
+typedef struct {
+    net_turn_step_t steps[NET_REPLAY_FRAME_CAP];
+    uint16_t next, count;
+    uint16_t edge_seq;
+    float turn;
+    float correction;
+} net_turn_t;
+
+static inline float net_turn_predict(net_turn_t *history, uint16_t seq,
+                                     float turn, float before, float angle,
+                                     float max_step) {
+    if (turn != history->turn) {
+        history->edge_seq = seq;
+        history->turn = turn;
+        history->correction = 0.0f;
+        history->count = 0;
+    }
+    if (turn != 0.0f) {
+        int prev = (history->next + NET_REPLAY_FRAME_CAP - 1) % NET_REPLAY_FRAME_CAP;
+        net_turn_step_t *last = &history->steps[prev];
+        float delta = wrap_angle(angle - before);
+        history->steps[history->next] = (net_turn_step_t){
+            .seq = seq,
+            .age = history->count && last->seq == seq ? last->age + 1u : 0u,
+            .delta = delta,
+        };
+        history->next = (history->next + 1) % NET_REPLAY_FRAME_CAP;
+        if (history->count < NET_REPLAY_FRAME_CAP) history->count++;
+        max_step = fabsf(delta) * 0.25f;
+    }
+    if (history->correction == 0.0f) return angle;
+    float step = clampf(history->correction, -max_step, max_step);
+    history->correction -= step;
+    return wrap_angle(angle + step);
+}
+
+static inline float net_turn_reconcile(net_turn_t *history, uint16_t ack,
+                                       uint32_t applied, uint32_t snapshot,
+                                       float before, float authority,
+                                       float replayed) {
+    if (!history->edge_seq) return replayed;
+    if (!ack || (int16_t)(ack - history->edge_seq) < 0) return before;
+
+    float pending = 0.0f;
+    if (history->turn != 0.0f) {
+        /* The snapshot includes the first step at the acknowledged apply tick. */
+        uint32_t age = snapshot - applied;
+        if (!applied || (int32_t)age < 0) return before;
+        for (int i = 1; i <= history->count; i++) {
+            int index = (history->next + NET_REPLAY_FRAME_CAP - i) % NET_REPLAY_FRAME_CAP;
+            const net_turn_step_t *step = &history->steps[index];
+            if (step->seq == ack && step->age <= age) break;
+            if ((int16_t)(step->seq - ack) < 0 || i == history->count) return before;
+            pending += step->delta;
+        }
+    }
+    history->correction = wrap_angle((authority - before) + pending);
+    if (history->turn == 0.0f && history->correction == 0.0f)
+        history->edge_seq = 0;
+    return before;
+}
+
+#endif

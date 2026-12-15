@@ -1315,7 +1315,13 @@ void submit_input(const input_intent_t *intent, float dt) {
      * server-authoritative while the client still sends inputs normally. */
     if (net_local_prediction_enabled() && !LOCAL_PLAYER.docked) {
         net_replay_record_prediction(intent, dt);
+        ship_t *ship = LOCAL_PLAYER.ship;
+        float before = ship->angle;
         world_sim_step_player_only(&g.world, g.local_player_slot, dt);
+        if (g.net_input_tick_protocol) {
+            ship->angle = net_turn_predict(&g.net_turn, g.net_input_seq,
+                intent->turn, before, ship->angle, ship_hull_def(ship)->turn_speed * dt);
+        }
         net_adopt_local_tow_prediction(dt);
     }
 
