@@ -2716,6 +2716,21 @@ TEST(test_save_scaffold_generation_and_verified_tow) {
     w->scaffolds[loose].vel = v2(-6, 7);
     w->scaffolds[held].state = SCAFFOLD_TOWING;
     ASSERT(world_scaffold_set_player_tractor(w, held, 0));
+    int npc_kits[2];
+    for (int i = 0; i < 2; i++) {
+        ASSERT(w->npc_ships[i].active);
+        int kit = spawn_scaffold(w, MODULE_HOPPER, w->npc_ships[i].ship->pos, -1);
+        ASSERT(kit >= 0);
+        npc_kits[i] = kit;
+        w->scaffolds[kit].state = SCAFFOLD_TOWING;
+        ASSERT(world_scaffold_set_npc_tractor(w, kit, i));
+    }
+    cargo_unit_t frame = {0};
+    ASSERT(hash_legacy_migrate_unit((const uint8_t *)"RELAYTOW", COMMODITY_FRAME, 0, &frame));
+    int pod = spawn_cargo_pod_with_manifest(w, v2(12, 14), v2(0, 0),
+                                             COMMODITY_FRAME, &frame, 1, CARGO_POD_CARGO);
+    ASSERT(pod >= 0);
+    ASSERT(world_cargo_pod_set_module_tractor(w, pod, 0, 0));
     bool slots[MAX_PLAYERS] = {true};
     persistence_generation_paths_t saved;
     const char *root = TMP("scaffold_generation");
@@ -2731,6 +2746,15 @@ TEST(test_save_scaffold_generation_and_verified_tow) {
     ASSERT_EQ_FLOAT(loaded->scaffolds[loose].vel.y, 7, 0.001f);
     ASSERT(loaded->scaffolds[held].active);
     ASSERT(!scaffold_has_tractor(&loaded->scaffolds[held]));
+    for (int i = 0; i < 2; i++) {
+        ASSERT_EQ_INT(scaffold_tractor_npc(&loaded->scaffolds[npc_kits[i]]), i);
+        ASSERT_EQ_INT(loaded->npc_ships[i].ship->towed_scaffold, npc_kits[i]);
+    }
+    int station = -1, module = -1;
+    ASSERT(cargo_pod_module_tractor_indices(&loaded->cargo_pods[pod], &station, &module));
+    ASSERT_EQ_INT(station, 0);
+    ASSERT_EQ_INT(module, 0);
+    world_sim_step(loaded, SIM_DT);
     server_player_t *other = &loaded->players[0];
     player_init_ship(other, loaded);
     other->id = 0;

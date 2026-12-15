@@ -4535,13 +4535,14 @@ static bool world_load_payload(
     /* Physical pod stock is derived and deliberately absent from the save.
      * Rebuild it from the loaded custody/manifest state before any UI,
      * pricing, replay digest, or automation can observe the world. */
-    world_refresh_station_physical_inventories(w);
-    if (version >= 89) {
-        for (int i = 0; i < MAX_SCAFFOLDS; i++) {
-            int npc = scaffold_tractor_npc(&w->scaffolds[i]);
-            if (npc >= 0 && !world_scaffold_set_npc_tractor(w, i, npc)) return false;
-        }
+    world_tow_links_reconcile(w);
+    for (int i = 0; i < MAX_SCAFFOLDS; i++) {
+        const scaffold_t *sc = &w->scaffolds[i];
+        if (sc->active && sc->state == SCAFFOLD_TOWING &&
+            sc->pending_tow.kind == ACTOR_PRINCIPAL_NONE &&
+            scaffold_tractor_npc(sc) < 0) return false;
     }
+    world_refresh_station_physical_inventories(w);
     gossip_bootstrap_world_stations(w);
     *result = WORLD_LOAD_RESULT_OK;
     return true;
