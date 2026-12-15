@@ -333,6 +333,7 @@ static bool local_server_loopback_send(const uint8_t *data, int len, void *user)
                 ls->active = false;
                 break;
             }
+            if (!ls->save) (void)player_issue_triangle(&LS_WORLD(ls), sp);
             player_seed_credits(sp, &LS_WORLD(ls));
         }
         break;

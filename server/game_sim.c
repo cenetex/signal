@@ -3503,6 +3503,36 @@ static ship_asset_t *ship_asset_find_for_player(world_t *w, int player_slot,
     return nearest;
 }
 
+bool player_issue_triangle(world_t *w, server_player_t *sp) {
+    if (!w || !sp || !sp->ship || !sp->docked) return false;
+    int slot = player_slot_for_ptr(w, sp);
+    int station = sp->current_station;
+    actor_principal_t owner = actor_principal_none();
+    if (slot < 0 || station < 0 || station >= MAX_STATIONS ||
+        !station_exists(&w->stations[station]) ||
+        !actor_principal_from_verified_player(sp, &owner)) return false;
+
+    ship_asset_t *prior = world_ship_asset_by_id(w, sp->ship_asset_id);
+    if (prior && !prior->destroyed && !prior->loaner && sp->ship->hull > 0.0f)
+        return prior->hull_class == HULL_CLASS_TRIANGLE;
+    for (int i = 0; i < MAX_SHIP_ASSETS; i++) {
+        ship_asset_t *stored = &w->ship_assets[i];
+        if (!stored->active || stored->destroyed ||
+            stored->hull_class != HULL_CLASS_TRIANGLE ||
+            !actor_principal_equal(&stored->owner_principal, &owner)) continue;
+        return ship_asset_assign_to_player(w, slot, stored, station);
+    }
+    ship_asset_t *pilot = world_ship_asset_mint(
+        w, HULL_CLASS_TRIANGLE, &owner, station,
+        SHIP_ASSET_PROVENANCE_GENESIS, false, station);
+    if (!pilot) return false;
+    if (ship_asset_assign_to_player(w, slot, pilot, station)) return true;
+    ship_cleanup(&pilot->stored_ship);
+    memset(pilot, 0, sizeof(*pilot));
+    world_refresh_station_hull_inventories(w);
+    return false;
+}
+
 bool ship_asset_claim_for_player(world_t *w, int player_slot, int station_idx) {
     if (!w || player_slot < 0 || player_slot >= MAX_PLAYERS) return false;
     if (station_idx < 0 || station_idx >= MAX_STATIONS ||
@@ -3515,6 +3545,7 @@ bool ship_asset_claim_for_player(world_t *w, int player_slot, int station_idx) {
 
     server_player_t *sp = &w->players[player_slot];
     sp->ship_asset_id = SHIP_ASSET_ID_NONE;
+    if (player_issue_triangle(w, sp)) return true;
     (void)shipyard_queue_station_hull_request(w, station_idx, HULL_CLASS_MINER);
     return false;
 }
@@ -5617,6 +5648,7 @@ static void emergency_recover_ship(world_t *w, server_player_t *sp) {
     }
     memcpy(death_ev.death.killer_token, sp->last_damage_killer_token, 8);
     emit_event(w, death_ev);
+    bool pilot = sp->ship->hull_class == HULL_CLASS_TRIANGLE;
     ship_asset_retire_player_asset(w, sp);
     drop_ship_cargo_pods(w, sp);
     /* Reset attribution for next life. */
@@ -5630,7 +5662,8 @@ static void emergency_recover_ship(world_t *w, server_player_t *sp) {
     sp->docked = true;
     sp->in_dock_range = true;
     sp->docking_approach = false;
-    if (!ship_asset_claim_for_player(w, sp->id, best)) {
+    if (!(pilot && player_issue_triangle(w, sp)) &&
+        !ship_asset_claim_for_player(w, sp->id, best)) {
         ship_cleanup(sp->ship);
         memset(sp->ship, 0, sizeof(*sp->ship));
         (void)ship_manifest_bootstrap(sp->ship);
@@ -14289,7 +14322,8 @@ static bool shipyard_queue_hull_build(
         actor_resolution_result_t resolved =
             world_resolve_player_principal(w, owner_principal);
         if (!server_player_is_gameplay_ready(sp) ||
-            !sp->docked ||
+            !sp->docked || !sp->ship ||
+            !ship_hull_can_upgrade(sp->ship->hull_class, hull_class) ||
             sp->current_station != station_idx ||
             !actor_principal_from_verified_player(sp, &verified) ||
             !actor_principal_equal(&verified, owner_principal) ||

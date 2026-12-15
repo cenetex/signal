@@ -1286,6 +1286,7 @@ bool server_dispatch_handoff_present(
     server_handoff_result_sink_fn result_sink,
     void *result_user);
 void player_init_ship(server_player_t *sp, world_t *w);
+bool player_issue_triangle(world_t *w, server_player_t *sp);
 void world_player_runtime_slot_reset(world_t *w, int player_slot);
 /*
  * Discard a proof-complete recovery claimant before it is published. The
