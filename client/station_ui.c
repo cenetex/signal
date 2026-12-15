@@ -2011,37 +2011,15 @@ static bool station_shipyard_pod_staged_at_hopper_local(const station_t *st,
     int station_idx = station_index_local(st);
     const float hopper_range_sq =
         HOPPER_INTAKE_STAGING_RANGE * HOPPER_INTAKE_STAGING_RANGE;
-    const float yard_range_sq = HOPPER_PULL_RANGE * HOPPER_PULL_RANGE;
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *hopper = &st->modules[i];
-        if (hopper->scaffold || hopper->type != MODULE_HOPPER) continue;
-        if ((commodity_t)hopper->commodity != commodity) continue;
-        vec2 hopper_pos = module_world_pos_ring(st, hopper->ring,
-                                                hopper->slot);
-        bool serves_yard = false;
-        for (int y = 0; y < st->module_count; y++) {
-            const station_module_t *yard = &st->modules[y];
-            if (yard->scaffold || yard->type != MODULE_SHIPYARD) continue;
-            module_inputs_t req = module_required_inputs(MODULE_SHIPYARD);
-            bool accepts = false;
-            for (int r = 0; r < req.count; r++) {
-                if (req.commodities[r] == commodity) {
-                    accepts = true;
-                    break;
-                }
-            }
-            if (!accepts) continue;
-            vec2 yard_pos = module_world_pos_ring(st, yard->ring,
-                                                  yard->slot);
-            if (v2_dist_sq(hopper_pos, yard_pos) <= yard_range_sq) {
-                serves_yard = true;
-                break;
-            }
-        }
-        if (!serves_yard) continue;
-        if (station_idx >= 0 &&
-            cargo_pod_is_tractored_by_module(pod, station_idx, i))
-            return true;
+        if (hopper->scaffold) continue;
+        if (hopper->type == MODULE_SHIPYARD &&
+            cargo_pod_module_tractor_arrived(&g.world, pod, station_idx, i)) return true;
+        if (hopper->type != MODULE_HOPPER || (commodity_t)hopper->commodity != commodity) continue;
+        if (cargo_pod_is_tractored_by_module(pod, station_idx, i))
+            return cargo_pod_module_tractor_arrived(&g.world, pod, station_idx, i);
+        vec2 hopper_pos = module_world_pos_ring(st, hopper->ring, hopper->slot);
         if (cargo_pod_has_player_tractor(pod) &&
             v2_dist_sq(pod->pos, hopper_pos) <= hopper_range_sq)
             return true;
@@ -2074,7 +2052,9 @@ static int station_shipyard_station_material_available_local(const station_t *st
                                                              commodity_t commodity)
 {
     if (!st || commodity >= COMMODITY_COUNT) return 0;
-    int stored = station_finished_count(st, commodity);
+    int index = station_index_local(st);
+    int stored = index >= 0 && g.station_stock_summary_valid[index]
+        ? station_manifest_count_c(st, commodity) : station_finished_count(st, commodity);
     if (stored <= 0) return 0;
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *hopper = &st->modules[i];
@@ -2138,7 +2118,7 @@ bool station_shipyard_can_commission_hull_local(const station_t *st,
         station_active_shipyard_count(st) < 1 ||
         !ship_hull_can_upgrade(LOCAL_PLAYER.ship->hull_class, hull_class)) return false;
     shipyard_bill_t bill = {0};
-    if (!shipyard_hull_bill(hull_class, &bill)) return false;
+    if (!shipyard_bill_for_ship(LOCAL_PLAYER.ship, hull_class, &bill)) return false;
     for (int c = 0; c < COMMODITY_COUNT; c++) {
         if (bill.units[c] && station_shipyard_material_available_local(
                 st, (commodity_t)c) < bill.units[c]) return false;
@@ -5483,6 +5463,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
     hull_class_t current = LOCAL_PLAYER.ship->hull_class;
     int next = next_hull_grade(current);
     bool touch = onboarding_uses_touch_controls();
+    bool pilot = current == HULL_CLASS_TRIANGLE;
     bool narrow = inner_right - cx < 390.0f;
     if (narrow) {
         cx -= 14.0f;
@@ -5505,40 +5486,44 @@ static void draw_yard_view(const station_ui_state_t *ui,
                     stock_color, status);
         my += row_h;
     }
-    if (touch && my + (rows + 4) * row_h <= content_bottom) {
+    if (touch && !pilot && my + (rows + 4) * row_h <= content_bottom) {
         draw_row_lr(cx, my, inner_right, HDR_YARD, "Stay docked for pickup", NULL, NULL);
         my += row_h;
     }
     if (my + (rows + 3) * row_h <= content_bottom)
         my = draw_hull_choice(cx, my, inner_right, current, true);
 
-    const commodity_t parts[] = { COMMODITY_FRAME, COMMODITY_LASER_MODULE,
+    int columns = pilot ? 1 : 4;
+    const commodity_t parts[] = { pilot ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME, COMMODITY_LASER_MODULE,
                                  COMMODITY_TRACTOR_MODULE, COMMODITY_ENGINE_MODULE };
-    const char *titles[] = { "Frame", "Laser", "Tow", "Engine" };
+    const char *titles[] = { pilot ? "FE ingot" : "Frame", "Laser", "Tow", "Engine" };
     int stock[4];
-    float step = narrow ? 32.0f : 56.0f;
-    float left_edge = inner_right - 4 * step;
-    draw_row_lr(cx, my, left_edge, HDR_YARD, "SHIP COMMISSIONS", NULL, NULL);
+    char currency[8];
+    ui_station_currency_short(st, currency, sizeof(currency));
+    float step = pilot ? 80.0f : narrow ? 28.0f : 56.0f;
+    float left_edge = inner_right - columns * step;
+    draw_row_lr(cx, my, left_edge, HDR_YARD, pilot ? "FIRST REFIT" : "COMMISSIONS", dim, currency);
     draw_row_lr(cx, my + row_h, left_edge, stock_color, "Yard stock", NULL, NULL);
-    for (int c = 0; c < 4; c++) {
+    for (int c = 0; c < columns; c++) {
         stock[c] = station_shipyard_material_available_local(st, parts[c]);
         float center = left_edge + step * (c + 0.5f);
         char text[16];
         snprintf(text, sizeof(text), "%.3s", titles[c]);
-        hull_caption(center, my, narrow ? text : titles[c], dim);
+        hull_caption(center, my, narrow && !pilot ? text : titles[c], dim);
         snprintf(text, sizeof(text), "%d", stock[c]);
         hull_caption(center, my + row_h, narrow && stock[c] > 999 ? "1k+" : text, stock_color);
     }
     my += row_h * 2;
     float preview = fminf(48.0f, (content_bottom - my - rows * row_h - 32.0f) /
                            (next >= 3 ? 2.0f : 1.0f));
+    if (narrow && !pilot) preview = 0;
     for (int grade = next; grade >= -1; grade--) {
         for (int i = 0; i < YARD_HULL_COUNT; i++) {
             hull_class_t h = yard_hulls[i].hull;
             if (ship_hull_grade(h) != grade || !ship_hull_can_upgrade(current, h)) continue;
             if (!station_row_has_room(my, row_h, content_bottom)) return;
             shipyard_bill_t bill = {0};
-            if (!shipyard_hull_bill(h, &bill)) continue;
+            if (!shipyard_bill_for_ship(LOCAL_PLAYER.ship, h, &bill)) continue;
             bool ready = station_shipyard_can_commission_hull_local(st, h);
             bool featured = grade == next;
             float height = featured && preview >= 18.0f ? row_h + preview : row_h;
@@ -5564,20 +5549,34 @@ static void draw_yard_view(const station_ui_state_t *ui,
             char label[64];
             if (!touch && ready) snprintf(label, sizeof(label), "[%c] %s", yard_hulls[i].key, name);
             else snprintf(label, sizeof(label), "%s", name);
-            const char *status = left_edge - x >= 208.0f
-                ? ready ? "ready" : st->pending_ship_build_count >= 4 ? "full" : "need"
-                : NULL;
+            float cost_total = 0.0f;
+            for (int c = 0; c < columns; c++) {
+                commodity_t part = parts[c];
+                cost_total += bill.units[part] * station_sell_price_for_stock(
+                    st, part, client_station_stock_amount(st, part));
+            }
+            char price[24];
+            bool debt = cost_total > player_current_balance() + FLOAT_EPSILON;
+            snprintf(price, sizeof(price), "%.0f%s", cost_total, debt ? "*" : "");
             draw_row_lr(x, y, left_edge, ready ? ready_color : stock_color, label,
-                        ready ? ready_color : dim, status);
-            for (int c = 0; c < 4; c++) {
+                        debt ? HDR_YARD : stock_color, price);
+            for (int c = 0; c < columns; c++) {
                 int cost = bill.units[parts[c]];
                 char amount[12];
                 snprintf(amount, sizeof(amount), "%d", cost);
                 hull_caption(left_edge + step * (c + 0.5f), y, amount,
                              cost > stock[c] ? missing_color : cost ? stock_color : dim);
             }
+            if (!narrow && height >= 36.0f && (h == HULL_CLASS_BUILDER || h == HULL_CLASS_TENDER))
+                draw_row_lr(x, y + 12, left_edge, dim,
+                            h == HULL_CLASS_BUILDER ? "2x assembly" : "+2 tow slots", NULL, NULL);
             my += height;
         }
+    }
+    if (my + row_h <= content_bottom) {
+        draw_row_lr(cx, my, inner_right, dim, "* exceeds balance", HDR_YARD,
+                    st->pending_ship_build_count >= 4 ? "queue full" : NULL);
+        my += row_h;
     }
     my += 6.0f;
     if (!station_row_has_room(my, 14.0f + row_h, content_bottom)) return;

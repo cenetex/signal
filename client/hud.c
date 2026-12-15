@@ -4717,14 +4717,17 @@ static int smoke_apply_loop_state(int state) {
         st->modules[0] = (station_module_t){.type = MODULE_SHIPYARD, .ring = 1};
         st->pending_ship_build_count = 0;
         shipyard_bill_t bill = {0};
-        if (!shipyard_hull_bill(state == SMOKE_LOOP_STATE_STOCKED_YARD
-                                ? HULL_CLASS_DRONE_CARGO : HULL_CLASS_HEAVY, &bill)) return 0;
-        if (state != SMOKE_LOOP_STATE_STOCKED_YARD)
-            bill.units[COMMODITY_LASER_MODULE] = 1;
+        hull_class_t target = state == SMOKE_LOOP_STATE_STOCKED_YARD ? HULL_CLASS_DRONE_CARGO
+            : state == SMOKE_LOOP_STATE_BUILDER_YARD ? HULL_CLASS_HEAVY : HULL_CLASS_MINER;
+        if (!shipyard_bill_for_ship(sp->ship, target, &bill)) return 0;
+        if (state == SMOKE_LOOP_STATE_BUILDER_YARD) bill.units[COMMODITY_LASER_MODULE] = 1;
+        g.station_stock_summary_valid[0] = true;
+        memset(g.station_manifest_summary[0], 0, sizeof(g.station_manifest_summary[0]));
         for (int c = 0; c < COMMODITY_COUNT; c++) {
             int n = bill.units[c];
+            g.station_stock_summary[0][c] = (float)n;
             if (!n) continue;
-            if (station_finished_mint(st, (commodity_t)c, n, NULL) != n) return 0;
+            g.station_manifest_summary[0][c][MINING_GRADE_COMMON] = (uint16_t)n;
             int slot = st->module_count++;
             st->modules[slot] = (station_module_t){
                 .type = MODULE_HOPPER, .commodity = (commodity_t)c, .ring = 1, .slot = slot,
