@@ -1318,9 +1318,12 @@ void submit_input(const input_intent_t *intent, float dt) {
         ship_t *ship = LOCAL_PLAYER.ship;
         float before = ship->angle;
         world_sim_step_player_only(&g.world, g.local_player_slot, dt);
-        if (g.net_input_tick_protocol) {
+        if (g.net_input_tick_protocol && !LOCAL_PLAYER.autopilot_mode &&
+            !intent->toggle_autopilot) {
             ship->angle = net_turn_predict(&g.net_turn, g.net_input_seq,
                 intent->turn, before, ship->angle, ship_hull_def(ship)->turn_speed * dt);
+        } else {
+            net_turn_reset(&g.net_turn);
         }
         net_adopt_local_tow_prediction(dt);
     }

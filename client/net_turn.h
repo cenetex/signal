@@ -21,6 +21,11 @@ typedef struct {
     float correction;
 } net_turn_t;
 
+static inline void net_turn_reset(net_turn_t *history) {
+    history->next = history->count = history->edge_seq = 0;
+    history->turn = history->correction = 0.0f;
+}
+
 static inline float net_turn_predict(net_turn_t *history, uint16_t seq,
                                      float turn, float before, float angle,
                                      float max_step) {
@@ -46,6 +51,8 @@ static inline float net_turn_predict(net_turn_t *history, uint16_t seq,
     if (history->correction == 0.0f) return angle;
     float step = clampf(history->correction, -max_step, max_step);
     history->correction -= step;
+    if (turn == 0.0f && history->correction == 0.0f)
+        history->edge_seq = 0;
     return wrap_angle(angle + step);
 }
 

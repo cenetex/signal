@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "net_input_lead.h"
+#include "net_turn.h"
 #include "net_latency.h"
 #include "sim_physics.h"
 
@@ -854,6 +855,50 @@ TEST(test_latency_unacked_age_recovery_uses_rtt_floor) {
         0.450f, 0.200f, 0.250f, 2.5f));
     ASSERT(net_latency_unacked_age_needs_recovery(
         0.501f, 0.200f, 0.250f, 2.5f));
+}
+
+TEST(test_net_turn_replays_after_acknowledged_step) {
+    net_turn_t history = {0};
+    float angle = 3.05f;
+    float authority = angle;
+    for (int i = 0; i < 98; i++) {
+        float delta = i % 2 == 0 ? 0.02f : 0.03f;
+        angle = net_turn_predict(&history, (uint16_t)(10 + i / 20),
+            1.0f, angle, wrap_angle(angle + delta), 0.03f);
+        if (i == 24) authority = angle;
+    }
+    float result = net_turn_reconcile(&history, 11, 400, 404, angle,
+                                      authority, authority);
+    ASSERT_EQ_FLOAT(result, angle, 0.00001f);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.00001f);
+    net_turn_reconcile(&history, 11, 400, 404, angle, authority - 0.1f, authority);
+    ASSERT_EQ_FLOAT(history.correction, -0.1f, 0.00001f);
+    float next = net_turn_predict(&history, 15, 1.0f, angle, angle + 0.03f, 0.03f);
+    ASSERT(next > angle);
+    ASSERT(next < angle + 0.03f);
+}
+
+TEST(test_net_turn_reversal_and_release_converge_to_authority) {
+    net_turn_t history = {0};
+    float angle = net_turn_predict(&history, 65535, 1.0f, 0.0f, 0.03f, 0.03f);
+    angle = net_turn_predict(&history, 1, -1.0f, angle, 0.0f, 0.03f);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 65535, 300, 320,
+        angle, 1.7f, 1.7f), angle, 0.00001f);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.00001f);
+    for (int i = 0; i < 75; i++) {
+        float before = angle;
+        angle = net_turn_reconcile(&history, 1, 330, 330, angle, 1.7f, 1.7f);
+        angle = net_turn_predict(&history, 1, -1.0f, angle, angle - 0.03f, 0.03f);
+        ASSERT(wrap_angle(angle - before) < 0.0f);
+    }
+    float released = net_turn_predict(&history, 2, 0.0f, angle, angle, 0.03f);
+    ASSERT_EQ_FLOAT(released, angle, 0.00001f);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 1, 330, 360,
+        angle, 0.1f, 0.1f), angle, 0.00001f);
+    angle = net_turn_reconcile(&history, 2, 401, 401, angle, -2.4f, -2.4f);
+    for (int i = 0; i < 100; i++)
+        angle = net_turn_predict(&history, 2, 0.0f, angle, angle, 0.03f);
+    ASSERT_EQ_FLOAT(angle, -2.4f, 0.00001f);
 }
 
 TEST(test_input_lead_policy_adapts_to_apply_error) {
@@ -2840,6 +2885,8 @@ void register_bug_regression_batch4_tests(void) {
     RUN(test_latency_stale_window_miss_count_tracks_elapsed_windows);
     RUN(test_latency_ack_recovery_tier_escalates_from_gap_and_misses);
     RUN(test_latency_unacked_age_recovery_uses_rtt_floor);
+    RUN(test_net_turn_replays_after_acknowledged_step);
+    RUN(test_net_turn_reversal_and_release_converge_to_authority);
     RUN(test_input_lead_policy_adapts_to_apply_error);
     RUN(test_bug37_mine_inactive_asteroid);
     RUN(test_bug38_dock_dampening_framerate_dependent);

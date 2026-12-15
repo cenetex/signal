@@ -765,6 +765,8 @@ typedef struct {
         uint32_t deferred_samples;
         uint32_t replayed_samples;
         uint32_t replayed_frames;
+        float authority_angle;
+        uint16_t authority_angle_seq;
         float max_correction_run;
         float max_applied_correction_run;
         float max_velocity_error_run;

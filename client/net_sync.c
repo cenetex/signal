@@ -214,7 +214,7 @@ static void net_replay_clear_frames(void) {
 }
 
 void net_replay_reset(void) {
-    memset(&g.net_turn, 0, sizeof(g.net_turn));
+    net_turn_reset(&g.net_turn);
     g.net_prediction_tick = 0;
     g.net_prediction_tick_valid = false;
     net_replay_clear_frames();
@@ -3529,6 +3529,8 @@ void apply_remote_player_state(const NetPlayerState* state) {
             net_reconcile_predicted_input_seq(state->server_tick);
         vec2 before_pos = sp->ship->pos;
         float before_angle = sp->ship->angle;
+        g.net_motion.authority_angle = state->angle;
+        g.net_motion.authority_angle_seq = state->input_seq_ack;
         if (state->has_input_tick_ack) g.net_input_tick_protocol = true;
         bool force_rebase = false;
         int32_t skew = 0;
@@ -3702,7 +3704,9 @@ void apply_remote_player_state(const NetPlayerState* state) {
         if (!used_replay && !defer_motion_correction &&
             !has_local_turn_prediction)
             sp->ship->angle = lerp_angle(sp->ship->angle, state->angle, 0.3f);
-        if (!state_docked && net_replay_enabled()) {
+        if (state_docked || force_rebase || sp->autopilot_mode || !net_replay_enabled()) {
+            net_turn_reset(&g.net_turn);
+        } else {
             sp->ship->angle = net_turn_reconcile(
                 &g.net_turn, state->input_seq_ack, state->input_tick_ack,
                 state->server_tick, before_angle, state->angle, sp->ship->angle);
@@ -3793,6 +3797,7 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
          * processed the action. Without this guard the HUD label flickered
          * on/off during the round-trip window. */
         sp->autopilot_mode = state->autopilot_mode;
+        if (sp->autopilot_mode) net_turn_reset(&g.net_turn);
         sp->autopilot_target = (state->autopilot_target == 0xFF) ? -1 : (int)state->autopilot_target;
         /* Apply server's actual A* path for preview rendering. */
         g.autopilot_path_count = (int)state->path_count;

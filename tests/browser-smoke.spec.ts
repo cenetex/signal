@@ -1299,6 +1299,47 @@ async function hold(page: Page, key: string, ms: number): Promise<void> {
   await page.waitForTimeout(80);
 }
 
+async function expectHeldSteering(page: Page): Promise<void> {
+  await expect.poll(() => wasmNumber(page, 'get_player_docked'), { timeout: 10_000 }).toBe(0);
+  for (const key of ['A', 'D']) {
+    await page.keyboard.down(key);
+    try {
+      const trace = await page.evaluate(async direction => {
+        const mod = (window as unknown as { Module: Record<string, () => number> }).Module;
+        const start = performance.now();
+        const acks = mod._get_net_motion_total_input_acks();
+        let prev = mod._get_player_angle();
+        let frames = 0;
+        let sweep = 0;
+        let worstBackstep = 0;
+        while (performance.now() - start < 1_350) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const angle = mod._get_player_angle();
+          const step = direction * Math.atan2(Math.sin(angle - prev), Math.cos(angle - prev));
+          sweep += step;
+          worstBackstep = Math.max(worstBackstep, -step);
+          prev = angle;
+          frames++;
+        }
+        return { frames, sweep, worstBackstep, acks: mod._get_net_motion_total_input_acks() - acks };
+      }, key === 'A' ? 1 : -1);
+      expect(trace.frames).toBeGreaterThan(5);
+      expect(trace.acks).toBeGreaterThan(0);
+      expect(trace.sweep).toBeGreaterThan(0.4);
+      expect(trace.worstBackstep, key + ' held ' + JSON.stringify(trace)).toBeLessThan(Math.PI / 180);
+    } finally {
+      await page.keyboard.up(key);
+    }
+  }
+  await expect.poll(async () => {
+    const current = await wasmNumber(page, 'get_net_motion_authority_angle_current');
+    const server = await wasmNumber(page, 'get_net_motion_authority_angle');
+    const local = await wasmNumber(page, 'get_player_angle');
+    return current && server !== null && local !== null ? playerAngleDistance(local, server) : Infinity;
+  }, { timeout: 10_000, message: 'released steering should settle to acknowledged server heading' })
+    .toBeLessThan(Math.PI / 180);
+}
+
 async function holdChord(page: Page, keys: string[], ms: number): Promise<void> {
   for (const key of keys) await page.keyboard.down(key);
   try {
@@ -4173,6 +4214,7 @@ test.describe('Browser smoke tests', () => {
     await canvas.click();
     await tap(page, 'Escape');
     await tap(page, 'E');
+    await expectHeldSteering(page);
 
     for (let i = 0; i < 6; i++) {
       await holdChord(page, ['W', i % 2 === 0 ? 'A' : 'D'], 850);
@@ -4230,6 +4272,7 @@ test.describe('Browser smoke tests', () => {
     await canvas.click();
     await tap(page, 'Escape');
     await tap(page, 'E');
+    await expectHeldSteering(page);
 
     for (let i = 0; i < 8; i++) {
       await holdChord(page, ['W', i % 2 === 0 ? 'A' : 'D'], 750);

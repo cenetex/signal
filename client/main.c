@@ -3090,6 +3090,20 @@ int reset_net_motion_telemetry(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+float get_net_motion_authority_angle(void) {
+    return g.net_motion.authority_angle;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int get_net_motion_authority_angle_current(void) {
+    return g.net_input_seq && g.net_motion.authority_angle_seq == g.net_input_seq;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 float get_net_motion_max_correction(void) {
     return g.net_motion.max_correction_run;
 }
