@@ -3349,7 +3349,7 @@ static float draw_station_gossip_rows(const station_t *st,
 
     const uint8_t COL_MEMORY[3] = { PAL_CONTRACT_READY };
     const uint8_t COL_DIM[3]    = { PAL_TEXT_FADED };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += compact ? 8.0f : 12.0f;
     my += draw_section_header(cx, my, inner_right, "OVERHEARD", HDR_TRADE);
@@ -3407,7 +3407,7 @@ static float draw_station_route_history_rows(const station_t *st,
 
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_SECONDARY };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += compact ? 8.0f : 12.0f;
     my += draw_section_header(cx, my, inner_right, "HISTORY", HDR_TRADE);
@@ -3439,7 +3439,7 @@ static float draw_station_policy_rows(const station_t *st,
 
     const uint8_t COL_POLICY[3] = { PAL_TRADE_POLICY };
     const uint8_t COL_DIM[3]    = { PAL_TEXT_FADED };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += draw_section_header(cx, my, inner_right, "POLICY", HDR_TRADE);
 
@@ -3996,7 +3996,7 @@ static float draw_station_memory_summary(const station_t *st,
                                          float inner_right,
                                          bool compact)
 {
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_FADED };
     char known[112];
@@ -4057,7 +4057,7 @@ static void draw_history_view(const station_ui_state_t *ui,
     uint8_t filter = g.history_filter <= 3 ? g.history_filter : 0;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_SECONDARY };
     const uint8_t COL_FADED[3]   = { PAL_TEXT_FADED };
@@ -4298,7 +4298,7 @@ static void draw_trade_view(const station_ui_state_t *ui,
 {
     const station_t *st = ui->station;
     const ship_t *ship = LOCAL_PLAYER.ship;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
     const uint8_t COL_GAIN[3]  = { PAL_TRADE_GAIN };  /* + sell: green */
@@ -4711,7 +4711,7 @@ static void draw_verbs_view(const station_ui_state_t *ui,
 {
     const station_t *st = ui->station;
     const ship_t *ship = LOCAL_PLAYER.ship;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
     float panel_x = 0.0f, panel_y = 0.0f, panel_w = 0.0f, panel_h = 0.0f;
@@ -5139,7 +5139,7 @@ static void draw_contracts_view(const station_ui_state_t *ui,
                                 bool compact)
 {
     (void)inner_w;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
 
@@ -5369,7 +5369,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
     const station_t *st = ui->station;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float panel_x = 0.0f, panel_y = 0.0f, panel_w = 0.0f, panel_h = 0.0f;
     get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
     (void)panel_x;

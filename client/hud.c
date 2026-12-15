@@ -3479,7 +3479,7 @@ void get_flight_hud_rects(float* top_x, float* top_y, float* top_w, float* top_h
     bool compact = ui_is_compact();
     float hud_margin = compact ? 16.0f : HUD_MARGIN;
     float top_width = fminf(compact ? 336.0f : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
-    float top_height = compact ? HUD_TOP_PANEL_COMPACT_HEIGHT : HUD_TOP_PANEL_HEIGHT;
+    float top_height = compact ? 82.0f : HUD_TOP_PANEL_HEIGHT;
     float bottom_width = fminf(compact ? HUD_BOTTOM_PANEL_COMPACT_WIDTH : HUD_BOTTOM_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
     float bottom_height = compact ? 28.0f : HUD_BOTTOM_PANEL_HEIGHT;
 
@@ -4143,6 +4143,7 @@ enum {
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_INPUT = 59,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_FOREIGN = 60,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED = 61,
+    SMOKE_LOOP_STATE_STOCKED_YARD = 62,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4700,6 +4701,33 @@ static int smoke_apply_loop_state(int state) {
     switch (state) {
     case SMOKE_LOOP_STATE_CLEAR:
         return 1;
+    case SMOKE_LOOP_STATE_STOCKED_YARD: {
+        g.local_server.active = false;
+        station_t *st = &g.world.stations[0];
+        st->signal_range = 6000.0f;
+        st->signal_connected = true;
+        st->module_count = 1;
+        st->modules[0] = (station_module_t){.type = MODULE_SHIPYARD, .ring = 1};
+        st->pending_ship_build_count = 0;
+        shipyard_bill_t bill = {0};
+        if (!shipyard_hull_bill(HULL_CLASS_DRONE_CARGO, &bill)) return 0;
+        for (int c = 0; c < COMMODITY_COUNT; c++) {
+            int n = bill.units[c];
+            if (!n) continue;
+            if (station_finished_mint(st, (commodity_t)c, n, NULL) != n) return 0;
+            int slot = st->module_count++;
+            st->modules[slot] = (station_module_t){
+                .type = MODULE_HOPPER, .commodity = (commodity_t)c, .ring = 1, .slot = slot,
+            };
+        }
+        smoke_set_onboarding_economy_progress(true, true, true);
+        sp->ship->pos = st->pos;
+        sp->docked = true;
+        g.was_docked = true;
+        g.station_view = STATION_VIEW_YARD;
+        g.dock_settle_timer = 0.0f;
+        return 1;
+    }
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_ACTIVE:
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_INACTIVE:
         if (g.world.station_count <= 2 ||
@@ -6199,10 +6227,10 @@ void draw_hud(void) {
     float message_h = 0.0f;
     get_flight_hud_rects(&top_x, &top_y, &top_w, &top_h, &bottom_x, &bottom_y, &bottom_w, &bottom_h);
     float top_text_x = ui_text_pos(top_x + 16.0f);
-    float top_row_0 = ui_text_pos(top_y + (compact ? 8.0f : 16.0f));
-    float top_row_1 = ui_text_pos(top_y + (compact ? 24.0f : 30.0f));
-    float top_row_2 = ui_text_pos(top_y + (compact ? 40.0f : 44.0f));
-    float top_row_3 = ui_text_pos(top_y + (compact ? 52.0f : 58.0f));
+    float top_row_0 = ui_text_pos(top_y + 16.0f);
+    float top_row_1 = ui_text_pos(top_y + (compact ? 32.0f : 30.0f));
+    float top_row_2 = ui_text_pos(top_y + (compact ? 48.0f : 44.0f));
+    float top_row_3 = ui_text_pos(top_y + (compact ? 64.0f : 58.0f));
     char message_label[32] = { 0 };
     char message_text[320] = { 0 };
     /* Up to 4 wrapped lines for the subtitle. Long station hails land

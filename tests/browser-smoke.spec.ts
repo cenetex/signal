@@ -3368,6 +3368,35 @@ test.describe('Browser smoke tests', () => {
     await expect.poll(progress).toBe(3);
   });
 
+  for (const [control, expected] of [['auto', 90], ['hull2', 96]] as const) {
+    test(`stocked YARD sends only the selected touch action for ${control}`, async ({ page }) => {
+      test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
+      await page.setViewportSize({ width: 390, height: 760 });
+      await installAuthFixture(page);
+      const actions: number[] = [];
+      const remoteUrl = 'ws://signal-yard.invalid/ws';
+      await page.routeWebSocket(remoteUrl, ws => {
+        ws.onMessage(message => {
+          const packet = Buffer.from(message);
+          if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+          if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+          if (packet[0] === 0x04 && packet[2]) actions.push(packet[2]);
+        });
+        ws.send(Buffer.from([0x01, 0x00]));
+        ws.send(protocolInfoPacket(currentProtocolVersion));
+      });
+      await page.goto(`/play.html?touch=1&smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+      await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+      await setSmokeLoopState(page, 62);
+      await setSmokeLoopState(page, -1);
+      await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      await expect(page.locator('[data-control="auto"]')).toBeVisible();
+      await expectTouchControlsFit(page);
+      await page.locator(`[data-control="${control}"]`).click();
+      await expect.poll(() => Array.from(new Set(actions))).toEqual([expected]);
+    });
+  }
+
   test('remote empty tractor tap sends pickup input through the websocket', async ({ page }) => {
     test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
     await installAuthFixture(page);
