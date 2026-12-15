@@ -781,7 +781,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         out.int_b = LOCAL_PLAYER.nearby_fragments;
         return out;
     }
-    if (cargo_units >= cargo_capacity) {
+    if (cargo_capacity > 0 && cargo_units >= cargo_capacity) {
         out.kind = HUD_ACTION_HOLD_FULL;
         return out;
     }
@@ -3981,7 +3981,7 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
     {
         int cargo = (int)lroundf(ship_total_cargo(LOCAL_PLAYER.ship));
         int cap = (int)lroundf(ship_cargo_capacity(LOCAL_PLAYER.ship));
-        if (cargo >= cap) {
+        if (cap > 0 && cargo >= cap) {
             label[0] = '\0';
             snprintf(message, message_size, "Hold full. Dock to sell.");
             *r = 180; *g0 = 150; *b = 80;
@@ -4144,6 +4144,8 @@ enum {
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_FOREIGN = 60,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED = 61,
     SMOKE_LOOP_STATE_STOCKED_YARD = 62,
+    SMOKE_LOOP_STATE_BUILDER_YARD = 63,
+    SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4701,7 +4703,12 @@ static int smoke_apply_loop_state(int state) {
     switch (state) {
     case SMOKE_LOOP_STATE_CLEAR:
         return 1;
-    case SMOKE_LOOP_STATE_STOCKED_YARD: {
+    case SMOKE_LOOP_STATE_STOCKED_YARD:
+    case SMOKE_LOOP_STATE_BUILDER_YARD:
+    case SMOKE_LOOP_STATE_TRIANGLE_YARD: {
+        sp->ship->hull_class = state == SMOKE_LOOP_STATE_STOCKED_YARD ? HULL_CLASS_MINER
+            : state == SMOKE_LOOP_STATE_BUILDER_YARD ? HULL_CLASS_BUILDER : HULL_CLASS_TRIANGLE;
+        sp->ship->hull = ship_max_hull(sp->ship);
         g.local_server.active = false;
         station_t *st = &g.world.stations[0];
         st->signal_range = 6000.0f;
@@ -4710,7 +4717,10 @@ static int smoke_apply_loop_state(int state) {
         st->modules[0] = (station_module_t){.type = MODULE_SHIPYARD, .ring = 1};
         st->pending_ship_build_count = 0;
         shipyard_bill_t bill = {0};
-        if (!shipyard_hull_bill(HULL_CLASS_DRONE_CARGO, &bill)) return 0;
+        if (!shipyard_hull_bill(state == SMOKE_LOOP_STATE_STOCKED_YARD
+                                ? HULL_CLASS_DRONE_CARGO : HULL_CLASS_HEAVY, &bill)) return 0;
+        if (state != SMOKE_LOOP_STATE_STOCKED_YARD)
+            bill.units[COMMODITY_LASER_MODULE] = 1;
         for (int c = 0; c < COMMODITY_COUNT; c++) {
             int n = bill.units[c];
             if (!n) continue;
@@ -5957,7 +5967,7 @@ void draw_hud_panels(void) {
             float label_y = strip_y + 6.0f;     /* text baseline inside strip */
             float meter_y = strip_y + 10.0f;    /* meter top */
             float meter_h = 8.0f;
-            float meter_w = compact ? 80.0f : 100.0f;
+            float meter_w = compact ? 76.0f : 62.0f;
             const float cell_w = 8.0f;
 
             const ship_t *ship = LOCAL_PLAYER.ship;
@@ -5968,6 +5978,13 @@ void draw_hud_panels(void) {
 
             float x = inner_x + 6.0f;
 
+            if (!carg_m) {
+                sdtx_color3b(PAL_TEXT_SECONDARY);
+                sdtx_pos(ui_text_pos(inner_x), ui_text_pos(label_y));
+                sdtx_printf("HULL %d/%d  TOW %d/%d", hull_n, hull_m,
+                            ship_towed_body_count(ship), ship_tow_body_capacity(ship));
+                return;
+            }
             if (panel_w < 440.0f) {
                 sdtx_color3b(PAL_TEXT_SECONDARY);
                 sdtx_pos(ui_text_pos(inner_x), ui_text_pos(label_y));
@@ -6248,6 +6265,12 @@ void draw_hud(void) {
     int cargo_units = (int)lroundf(ship_total_cargo(LOCAL_PLAYER.ship));
     int credits = (int)lroundf(player_current_balance());
     int cargo_capacity = (int)lroundf(ship_cargo_capacity(LOCAL_PLAYER.ship));
+    char load[32];
+    if (cargo_capacity)
+        snprintf(load, sizeof(load), "C %d/%d", cargo_units, cargo_capacity);
+    else
+        snprintf(load, sizeof(load), "TOW %d/%d", ship_towed_body_count(LOCAL_PLAYER.ship),
+                 ship_tow_body_capacity(LOCAL_PLAYER.ship));
     const station_t* current_station = current_station_ptr();
     const station_t* navigation_station = navigation_station_ptr();
     station_ui_state_t ui = { 0 };
@@ -6331,7 +6354,7 @@ void draw_hud(void) {
 
             sdtx_pos(top_text_x, top_row_1);
             sdtx_color3b(PAL_TEXT_SECONDARY);
-            sdtx_printf("H %d/%d  C %d/%d  ", hull_units, hull_capacity, cargo_units, cargo_capacity);
+            sdtx_printf("H %d/%d  %s  ", hull_units, hull_capacity, load);
             sdtx_color3b(sig_r, sig_g, sig_b);
             sdtx_printf("%s %d%%", sig_band, sig_pct);
             if (sig_quality < SIGNAL_BAND_OPERATIONAL) {
@@ -6419,12 +6442,12 @@ void draw_hud(void) {
     sdtx_pos(top_text_x, top_row_1);
     sdtx_color3b(PAL_TEXT_SECONDARY);
     if (LOCAL_PLAYER.docked) {
-        sdtx_printf("%d %s  H %d/%d  C %d/%d  ",
+        sdtx_printf("%d %s  H %d/%d  %s  ",
                     credits, player_current_currency(),
-                    hull_units, hull_capacity, cargo_units, cargo_capacity);
+                    hull_units, hull_capacity, load);
     } else {
-        sdtx_printf("H %d/%d  C %d/%d  ",
-                    hull_units, hull_capacity, cargo_units, cargo_capacity);
+        sdtx_printf("H %d/%d  %s  ",
+                    hull_units, hull_capacity, load);
     }
     sdtx_color3b(sig_r, sig_g, sig_b);
     sdtx_printf("%s %d%%", sig_band, sig_pct);

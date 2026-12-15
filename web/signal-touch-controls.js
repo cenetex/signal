@@ -370,6 +370,7 @@
     group.hidden = !visible;
   }
 
+  var yardHullCount = 10;
   var digits = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
   function yardLabel(action) {
@@ -386,7 +387,7 @@
       if (yard && available) label += " " + yardLabel(20 + index);
       setButton(name, available, label);
     });
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < yardHullCount; i++) {
       var hull = yard ? yardLabel(40 + i) : "";
       setButton("hull" + i, !!hull, hull);
     }
@@ -591,7 +592,7 @@
     digits.forEach(function (name, index) {
       addButton(station, name, String(index + 1), 20 + index, "tap", "");
     });
-    for (var i = 0; i < 6; i++)
+    for (var i = 0; i < yardHullCount; i++)
       addButton(station, "hull" + i, "", 40 + i, "tap", "yard");
     addButton(station, "lineage", "Lineage", ACTION.lineage, "tap", "lineage");
     addButton(station, "lineageProof", "Story / Proof", ACTION.lineageProof, "tap", "lineageProof");

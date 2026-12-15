@@ -519,7 +519,9 @@ void station_panel_input_yard(input_intent_t *intent) {
     const station_t *st = current_station_ptr();
     for (size_t i = 0; i < YARD_HULL_COUNT; i++) {
         if (!is_key_pressed(yard_hulls[i].key)) continue;
-        if (st && st->pending_ship_build_count >= 4) {
+        if (!ship_hull_can_upgrade(LOCAL_PLAYER.ship->hull_class, yard_hulls[i].hull)) {
+            set_notice("Commission the next hull grade first.");
+        } else if (st && st->pending_ship_build_count >= 4) {
             set_notice("Shipyard queue full.");
         } else if (!station_shipyard_can_commission_hull_local(st, yard_hulls[i].hull)) {
             set_notice("Ship commission needs yard stock or hopper-staged pods.");
@@ -1429,7 +1431,7 @@ void submit_input(const input_intent_t *intent, float dt) {
         else if (intent->buy_scaffold_kit && (uint8_t)intent->scaffold_kit_module < MODULE_COUNT)
             g.pending_net_action = NET_ACTION_BUY_SCAFFOLD_TYPED + (uint8_t)intent->scaffold_kit_module;
         else if (intent->commission_ship && (uint8_t)intent->commission_hull_class < HULL_CLASS_COUNT)
-            g.pending_net_action = NET_ACTION_COMMISSION_SHIP + (uint8_t)intent->commission_hull_class;
+            g.pending_net_action = net_commission_action(intent->commission_hull_class);
         else if (intent->buy_product && (uint8_t)intent->buy_commodity < COMMODITY_COUNT) {
             g.pending_net_action = NET_ACTION_BUY_PRODUCT + (uint8_t)intent->buy_commodity;
             g.pending_net_buy_grade = (uint8_t)intent->buy_grade;

@@ -6,6 +6,7 @@
 #include "story_runtime.h"
 #include "onboarding.h"
 #include "render.h"
+#include "world_draw.h"
 #include "palette.h"
 #include "mining_client.h"
 #include "contract_objective.h"
@@ -2111,6 +2112,10 @@ const yard_hull_t yard_hulls[YARD_HULL_COUNT] = {
     { SAPP_KEYCODE_Z, HULL_CLASS_NPC_MINER },
     { SAPP_KEYCODE_X, HULL_CLASS_HAULER },
     { SAPP_KEYCODE_V, HULL_CLASS_MINER },
+    { SAPP_KEYCODE_J, HULL_CLASS_HAULER_2 },
+    { SAPP_KEYCODE_K, HULL_CLASS_BUILDER },
+    { SAPP_KEYCODE_N, HULL_CLASS_TENDER },
+    { SAPP_KEYCODE_Y, HULL_CLASS_HEAVY },
 };
 
 int station_yard_kits(const station_t *st, module_type_t kits[YARD_KIT_COUNT]) {
@@ -2129,11 +2134,13 @@ int station_yard_kits(const station_t *st, module_type_t kits[YARD_KIT_COUNT]) {
 bool station_shipyard_can_commission_hull_local(const station_t *st,
                                                 hull_class_t hull_class)
 {
-    if (!st || station_active_shipyard_count(st) < 1) return false;
+    if (!st || !LOCAL_PLAYER.ship || st->pending_ship_build_count >= 4 ||
+        station_active_shipyard_count(st) < 1 ||
+        !ship_hull_can_upgrade(LOCAL_PLAYER.ship->hull_class, hull_class)) return false;
     shipyard_bill_t bill = {0};
     if (!shipyard_hull_bill(hull_class, &bill)) return false;
     for (int c = 0; c < COMMODITY_COUNT; c++) {
-        if (station_shipyard_material_available_local(
+        if (bill.units[c] && station_shipyard_material_available_local(
                 st, (commodity_t)c) < bill.units[c]) return false;
     }
     return true;
@@ -4705,6 +4712,82 @@ static void draw_trade_view(const station_ui_state_t *ui,
  *   SERVICES — repair + per-upgrade refit rows with right-aligned status
  *
  * Row grammar: hotkey+label on the left, status/cost on the right. */
+static const hull_class_t hull_path[] = {
+    HULL_CLASS_TRIANGLE, HULL_CLASS_MINER, HULL_CLASS_HAULER_2,
+    HULL_CLASS_BUILDER, HULL_CLASS_TENDER,
+};
+static const char *const hull_steps[] = { "TRI", "1 HEX", "2 HEX", "3 HEX", "7 HEX" };
+
+static int next_hull_grade(hull_class_t active)
+{
+    int next = 1;
+    while (next < 4 && ship_hull_can_upgrade(active, hull_path[next + 1]))
+        next++;
+    return next;
+}
+
+static void hull_caption(float x, float y, const char *caption, const uint8_t color[3])
+{
+    sdtx_color3b(color[0], color[1], color[2]);
+    sdtx_pos(ui_text_pos(x - 4.0f * strlen(caption)), ui_text_pos(y));
+    sdtx_puts(caption);
+}
+
+static float draw_hull_path(float x, float y, float right, float room,
+                            hull_class_t active)
+{
+    int current = ship_hull_grade(active);
+    float pitch = (right - x) / 5.0f;
+    if (room < 44.0f || pitch < 32.0f) return y;
+    bool names = pitch >= 80.0f && room >= 72.0f;
+    float size = fminf(room - (names ? 38.0f : 26.0f), pitch - 6.0f);
+    float height = size + (names ? 36.0f : 24.0f);
+    for (int i = 0; i < 5; i++) {
+        hull_class_t h = i == current ? active : hull_path[i];
+        float center = x + pitch * (i + 0.5f);
+        float half = (pitch - 3.0f) * 0.5f;
+        bool selected = i == current;
+        draw_rect_centered(v2(center, y + height * 0.5f), half, height * 0.5f,
+                           selected ? 0.34f : 0.07f, selected ? 0.24f : 0.17f,
+                           selected ? 0.08f : 0.21f, 0.56f);
+        if (selected)
+            draw_rect_centered(v2(center, y + height), half, 0.9f, 1, 0.78f, 0.38f, 1);
+        float extent = size * (0.54f + 0.115f * i);
+        draw_hull_preview(h, center, y + size * 0.5f, extent, extent);
+        char label[24];
+        snprintf(label, sizeof(label), "%s", hull_steps[i]);
+        if (pitch < 48.0f && i > 0) label[1] = 0;
+        const uint8_t *color = selected ? (const uint8_t[3]){ PAL_ORE_AMBER }
+                                        : (const uint8_t[3]){ PAL_TEXT_PRIMARY };
+        hull_caption(center, y + size, label, color);
+        if (names) hull_caption(center, y + size + 11, h == HULL_CLASS_HEAVY
+                                ? "Heavy" : i ? ship_loadout_name(h) : "Starter", color);
+        snprintf(label, sizeof(label), "%.0f", hull_def_for_class(h)->cargo_capacity);
+        hull_caption(center, y + height - 11, i ? label : "tow", HDR_FIT);
+    }
+    return y + height + 4.0f;
+}
+
+static float draw_hull_choice(float x, float y, float right, hull_class_t active,
+                              bool at_yard)
+{
+    int grade = next_hull_grade(active);
+    hull_class_t next = hull_path[grade];
+    char label[56];
+    if (grade >= 3) {
+        hull_class_t other = grade == 3 ? HULL_CLASS_HAULER : HULL_CLASS_HEAVY;
+        snprintf(label, sizeof(label), "%s %.0f / %s %.0f", ship_loadout_name(next),
+                 hull_def_for_class(next)->cargo_capacity,
+                 grade == 3 ? "Freighter" : "Heavy", hull_def_for_class(other)->cargo_capacity);
+    } else {
+        snprintf(label, sizeof(label), "%s  %.0f hold", ship_loadout_name(next),
+                 hull_def_for_class(next)->cargo_capacity);
+    }
+    draw_row_lr(x, y, right, HDR_YARD, at_yard ? "YARD" : "Next",
+                (const uint8_t[3]){ PAL_TEXT_PRIMARY }, label);
+    return y + 14.0f;
+}
+
 static void draw_verbs_view(const station_ui_state_t *ui,
                             float cx, float cy, float inner_w,
                             bool compact)
@@ -4718,7 +4801,8 @@ static void draw_verbs_view(const station_ui_state_t *ui,
     get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
     (void)panel_x;
     (void)panel_w;
-    float content_bottom = panel_y + panel_h - (compact ? 72.0f : 78.0f);
+    float content_bottom = panel_y + panel_h - (compact ? 66.0f : 72.0f);
+    if (onboarding_uses_touch_controls() && g.notice_timer <= 0) content_bottom += 22.0f;
 
     const uint8_t COL_TEXT[3]  = { PAL_TEXT_SECONDARY };
     const uint8_t COL_AMBER[3] = { PAL_ORE_AMBER };
@@ -4766,25 +4850,30 @@ static void draw_verbs_view(const station_ui_state_t *ui,
 
     /* -------- SHIP BAY (always visible) -------- */
     if (!station_row_has_room(my, row_h, content_bottom)) return;
-    my += draw_section_header(cx, my, inner_right, "SHIP BAY", HDR_FIT);
-    {
-        const hull_def_t *def = ship_hull_def(ship);
-        const char *class_name = def && def->name ? def->name : "-";
+    if (content_bottom - my < 190.0f) row_h = 12.0f;
+    float service_core_h = 14.0f + row_h * 4.0f;
+    float extra = content_bottom - my - service_core_h - 3.0f * row_h - 6.0f;
+    bool show_stats = extra >= 58.0f || extra < 16.0f;
+    if (!show_stats) extra += 3.0f * row_h + 6.0f;
+    if (extra >= 14.0f) {
+        my = draw_hull_path(cx, my, inner_right, extra - 14.0f, ship->hull_class);
+        my = draw_hull_choice(cx, my, inner_right, ship->hull_class,
+                              station_active_shipyard_count(st) > 0);
+    }
+    if (show_stats) {
         char right_buf[48];
-
-        if (!station_row_has_room(my, row_h, content_bottom)) return;
-        draw_row_lr(cx, my, inner_right, COL_TEXT, "hull class", COL_TEXT, class_name);
-        my += row_h;
-
-        snprintf(right_buf, sizeof(right_buf), "%d / %d",
+        snprintf(right_buf, sizeof(right_buf), "hull %d/%d",
                  (int)lroundf(ship->hull), (int)lroundf(ship_max_hull(ship)));
         if (!station_row_has_room(my, row_h, content_bottom)) return;
-        draw_row_lr(cx, my, inner_right, COL_TEXT, "hull", COL_TEXT, right_buf);
+        draw_row_lr(cx, my, inner_right, COL_AMBER, ship_loadout_name(ship->hull_class),
+                    COL_TEXT, right_buf);
         my += row_h;
 
         float internal_volume = ship_manifest_backed_cargo_volume(ship);
         float towed_volume = local_towed_cargo_volume(ship);
-        if (towed_volume > 0.001f) {
+        if (ship->hull_class == HULL_CLASS_TRIANGLE) {
+            snprintf(right_buf, sizeof(right_buf), "external tow only");
+        } else if (towed_volume > 0.001f) {
             snprintf(right_buf, sizeof(right_buf), "%d + tow %d / %d",
                      (int)lroundf(internal_volume),
                      (int)lroundf(towed_volume),
@@ -4895,11 +4984,10 @@ static void draw_verbs_view(const station_ui_state_t *ui,
         draw_row_lr(cx, my, inner_right, COL_TEXT, "modules", COL_TEXT, right_buf);
         my += row_h;
     }
-    my += 6.0f;
+    if (show_stats) my += 6.0f;
     /* Memory is useful context but the primary repair/refit rows must remain
      * visible. Reserve five rows for that section and omit memory when the
      * panel cannot fit both. */
-    float service_core_h = row_h * 5.0f;
     float memory_max_h = row_h * 3.0f + 6.0f;
     if (!compact && my + memory_max_h + service_core_h <= content_bottom)
         my = draw_station_memory_summary(st, cx, my, inner_right, compact);
@@ -5063,7 +5151,9 @@ static void draw_verbs_view(const station_ui_state_t *ui,
         /* Non-actionable: hide the [verb] and keep the left label short;
          * the right side carries the concrete missing material. */
         const char *short_label = refit[i].passive_left;
-        if (refit[i].maxed) {
+        if (refit[i].upgrade == SHIP_UPGRADE_HOLD && ship->hull_class == HULL_CLASS_TRIANGLE) {
+            snprintf(right_buf, sizeof(right_buf), "requires 1 hex");
+        } else if (refit[i].maxed) {
             snprintf(right_buf, sizeof(right_buf), "maxed");
         } else if (avail <= 0) {
             int short_by = needed - avail;
@@ -5374,7 +5464,8 @@ static void draw_yard_view(const station_ui_state_t *ui,
     get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
     (void)panel_x;
     (void)panel_w;
-    float content_bottom = panel_y + panel_h - (compact ? 72.0f : 78.0f);
+    float content_bottom = panel_y + panel_h - (compact ? 66.0f : 72.0f);
+    if (onboarding_uses_touch_controls() && g.notice_timer <= 0) content_bottom += 22.0f;
 
     if (!station_has_module(st, MODULE_SHIPYARD)) {
         draw_row_lr(cx, my, inner_right, (const uint8_t[3]){ PAL_SHIPYARD_HINT },
@@ -5389,48 +5480,107 @@ static void draw_yard_view(const station_ui_state_t *ui,
         return;
     }
 
-    /* -------- SHIP COMMISSIONS -------- */
-    my += draw_section_header(cx, my, inner_right, "SHIP COMMISSIONS", HDR_YARD);
-    draw_row_lr(cx, my, inner_right, (const uint8_t[3]){ PAL_STATION_HINT },
-                "[U/I/O] drones", (const uint8_t[3]){ PAL_STATION_HINT },
-                "[Z/X/V] ships");
-    my += row_h;
-
-    for (size_t i = 0; i < YARD_HULL_COUNT; i++) {
-        if (!station_row_has_room(my, row_h, content_bottom)) {
-            draw_more_rows_hint(cx, my, "more yard rows hidden");
-            return;
-        }
-        shipyard_bill_t bill = {0};
-        (void)shipyard_hull_bill(yard_hulls[i].hull, &bill);
-        int have_frames =
-            station_shipyard_material_available_local(st, COMMODITY_FRAME);
-        int have_lasers =
-            station_shipyard_material_available_local(st, COMMODITY_LASER_MODULE);
-        int have_tractors =
-            station_shipyard_material_available_local(st, COMMODITY_TRACTOR_MODULE);
-        int have_engines =
-            station_shipyard_material_available_local(st, COMMODITY_ENGINE_MODULE);
-        bool ready = station_shipyard_can_commission_hull_local(
-            st, yard_hulls[i].hull);
-        char left[64], right[48];
-        snprintf(left, sizeof(left), "[%c] %s",
-                 (int)yard_hulls[i].key, ship_loadout_name(yard_hulls[i].hull));
-        snprintf(right, sizeof(right), "%d/%df %d/%dl %d/%dt %d/%de",
-                 have_frames, bill.units[COMMODITY_FRAME],
-                 have_lasers, bill.units[COMMODITY_LASER_MODULE],
-                 have_tractors, bill.units[COMMODITY_TRACTOR_MODULE],
-                 have_engines, bill.units[COMMODITY_ENGINE_MODULE]);
-        draw_row_lr(cx, my, inner_right,
-                    ready ? (const uint8_t[3]){ PAL_TEXT_SECONDARY }
-                          : (const uint8_t[3]){ PAL_CANNOT_AFFORD },
-                    left,
-                    ready ? (const uint8_t[3]){ PAL_TEXT_SECONDARY }
-                          : (const uint8_t[3]){ PAL_TEXT_FADED },
-                    right);
+    hull_class_t current = LOCAL_PLAYER.ship->hull_class;
+    int next = next_hull_grade(current);
+    bool touch = onboarding_uses_touch_controls();
+    bool narrow = inner_right - cx < 390.0f;
+    if (narrow) {
+        cx -= 14.0f;
+        inner_right += 14.0f;
+    }
+    int rows = 0;
+    for (int i = 0; i < YARD_HULL_COUNT; i++)
+        if (ship_hull_can_upgrade(current, yard_hulls[i].hull)) rows++;
+    row_h = content_bottom - my < (rows + 6) * 15.0f ? 12.0f : 16.0f;
+    const uint8_t stock_color[3] = { PAL_TEXT_SECONDARY };
+    const uint8_t ready_color[3] = { PAL_READY_GREEN };
+    const uint8_t missing_color[3] = { PAL_CANNOT_AFFORD };
+    const uint8_t dim[3] = { PAL_STATION_HINT };
+    if (st->pending_ship_build_count > 0) {
+        char status[32];
+        snprintf(status, sizeof(status), "%.0f%%  %d/4",
+                 st->pending_ship_builds[0].build_progress * 100.0f, st->pending_ship_build_count);
+        draw_row_lr(cx, my, inner_right, HDR_YARD,
+                    ship_loadout_name(st->pending_ship_builds[0].hull_class),
+                    stock_color, status);
         my += row_h;
     }
-    my += 10.0f;
+    if (touch && my + (rows + 4) * row_h <= content_bottom) {
+        draw_row_lr(cx, my, inner_right, HDR_YARD, "Stay docked for pickup", NULL, NULL);
+        my += row_h;
+    }
+    if (my + (rows + 3) * row_h <= content_bottom)
+        my = draw_hull_choice(cx, my, inner_right, current, true);
+
+    const commodity_t parts[] = { COMMODITY_FRAME, COMMODITY_LASER_MODULE,
+                                 COMMODITY_TRACTOR_MODULE, COMMODITY_ENGINE_MODULE };
+    const char *titles[] = { "Frame", "Laser", "Tow", "Engine" };
+    int stock[4];
+    float step = narrow ? 32.0f : 56.0f;
+    float left_edge = inner_right - 4 * step;
+    draw_row_lr(cx, my, left_edge, HDR_YARD, "SHIP COMMISSIONS", NULL, NULL);
+    draw_row_lr(cx, my + row_h, left_edge, stock_color, "Yard stock", NULL, NULL);
+    for (int c = 0; c < 4; c++) {
+        stock[c] = station_shipyard_material_available_local(st, parts[c]);
+        float center = left_edge + step * (c + 0.5f);
+        char text[16];
+        snprintf(text, sizeof(text), "%.3s", titles[c]);
+        hull_caption(center, my, narrow ? text : titles[c], dim);
+        snprintf(text, sizeof(text), "%d", stock[c]);
+        hull_caption(center, my + row_h, narrow && stock[c] > 999 ? "1k+" : text, stock_color);
+    }
+    my += row_h * 2;
+    float preview = fminf(48.0f, (content_bottom - my - rows * row_h - 32.0f) /
+                           (next >= 3 ? 2.0f : 1.0f));
+    for (int grade = next; grade >= -1; grade--) {
+        for (int i = 0; i < YARD_HULL_COUNT; i++) {
+            hull_class_t h = yard_hulls[i].hull;
+            if (ship_hull_grade(h) != grade || !ship_hull_can_upgrade(current, h)) continue;
+            if (!station_row_has_room(my, row_h, content_bottom)) return;
+            shipyard_bill_t bill = {0};
+            if (!shipyard_hull_bill(h, &bill)) continue;
+            bool ready = station_shipyard_can_commission_hull_local(st, h);
+            bool featured = grade == next;
+            float height = featured && preview >= 18.0f ? row_h + preview : row_h;
+            float y = my + (height - row_h) * 0.5f;
+            float x = cx;
+            if (featured) {
+                draw_rect_centered(v2((cx + inner_right) * 0.5f, my + height * 0.5f),
+                                   (inner_right - cx) * 0.5f, height * 0.5f - 1,
+                                   0.15f, 0.29f, 0.31f, 0.48f);
+                if (height > row_h) {
+                    draw_hull_preview(h, cx + preview * 0.5f, my + height * 0.5f, preview, preview);
+                    x += preview + 4;
+                }
+            }
+            const char *name = ship_loadout_name(h);
+            if (narrow || (left_edge - x < 224.0f)) {
+                if (h == HULL_CLASS_HEAVY) name = "Heavy";
+                if (h == HULL_CLASS_NPC_MINER) name = "Workboat";
+                if (h == HULL_CLASS_DRONE_TRACTOR) name = "Tow drone";
+                if (h == HULL_CLASS_DRONE_LASER) name = "Laser drone";
+                if (h == HULL_CLASS_DRONE_CARGO) name = "Cargo drone";
+            }
+            char label[64];
+            if (!touch && ready) snprintf(label, sizeof(label), "[%c] %s", yard_hulls[i].key, name);
+            else snprintf(label, sizeof(label), "%s", name);
+            const char *status = left_edge - x >= 208.0f
+                ? ready ? "ready" : st->pending_ship_build_count >= 4 ? "full" : "need"
+                : NULL;
+            draw_row_lr(x, y, left_edge, ready ? ready_color : stock_color, label,
+                        ready ? ready_color : dim, status);
+            for (int c = 0; c < 4; c++) {
+                int cost = bill.units[parts[c]];
+                char amount[12];
+                snprintf(amount, sizeof(amount), "%d", cost);
+                hull_caption(left_edge + step * (c + 0.5f), y, amount,
+                             cost > stock[c] ? missing_color : cost ? stock_color : dim);
+            }
+            my += height;
+        }
+    }
+    my += 6.0f;
+    if (!station_row_has_room(my, 14.0f + row_h, content_bottom)) return;
 
     int stored_hulls = 0;
     for (int h = 0; h < HULL_CLASS_COUNT; h++)
@@ -5456,6 +5606,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
     }
 
     /* -------- SCAFFOLD KITS -------- */
+    if (!station_row_has_room(my, 14.0f + row_h, content_bottom)) return;
     my += draw_section_header(cx, my, inner_right, "SCAFFOLD KITS", HDR_YARD);
     if (station_active_shipyard_count(st) >= 2)
         draw_row_lr(cx, my, inner_right, (const uint8_t[3]){ PAL_STATION_HINT },
@@ -5532,36 +5683,17 @@ static void draw_yard_view(const station_ui_state_t *ui,
     }
 
     /* -------- QUEUE — pending construction orders -------- */
-    if (ui->station->pending_ship_build_count > 0 ||
+    if (ui->station->pending_ship_build_count > 1 ||
         ui->station->pending_scaffold_count > 0) {
+        if (!station_row_has_room(ly, 24 + row_h, content_bottom)) return;
         ly += 10.0f;
         ly += draw_section_header(cx, ly, inner_right, "QUEUE", HDR_YARD);
     }
-    if (ui->station->pending_ship_build_count > 0) {
-        for (int p = 0; p < ui->station->pending_ship_build_count; p++) {
-            const hull_class_t hull = ui->station->pending_ship_builds[p].hull_class;
-            float progress = ui->station->pending_ship_builds[p].build_progress;
-            if (progress < 0.0f) progress = 0.0f;
-            if (progress > 1.0f) progress = 1.0f;
-            if (!station_row_has_room(ly, row_h, content_bottom)) {
-                draw_more_rows_hint(cx, ly, "more queue rows hidden");
-                return;
-            }
-            char left[64], right[32];
-            snprintf(left, sizeof(left), "ship %d. %s",
-                     p + 1, ship_loadout_name(hull));
-            if (p == 0) {
-                snprintf(right, sizeof(right), "%.0f%%", progress * 100.0f);
-                draw_row_lr(cx, ly, inner_right,
-                            (const uint8_t[3]){ PAL_DELIVERY_BLUE }, left,
-                            (const uint8_t[3]){ PAL_DELIVERY_BLUE }, right);
-            } else {
-                draw_row_lr(cx, ly, inner_right,
-                            (const uint8_t[3]){ PAL_SUPPLY_DIM }, left,
-                            (const uint8_t[3]){ PAL_TEXT_FADED }, "queued");
-            }
-            ly += row_h;
-        }
+    for (int p = 1; p < ui->station->pending_ship_build_count; p++) {
+        if (!station_row_has_room(ly, row_h, content_bottom)) return;
+        hull_class_t hull = ui->station->pending_ship_builds[p].hull_class;
+        draw_row_lr(cx, ly, inner_right, stock_color, ship_loadout_name(hull), dim, "queued");
+        ly += row_h;
     }
     if (ui->station->pending_scaffold_count > 0) {
         const scaffold_t *nascent = NULL;
@@ -5688,7 +5820,7 @@ static const station_panel_descriptor_t STATION_PANELS[STATION_VIEW_COUNT] = {
     [STATION_VIEW_YARD] = {
         .view = STATION_VIEW_YARD,
         .label = "YARD",
-        .legend = "[U/I/O/Z/X/V] ships  [1-9] kits  [TAB]",
+        .legend = "Stay docked for pickup  [1-9] kits  [TAB]",
         .visible_fn = station_panel_visible_shipyard,
         .draw_fn = draw_yard_view,
         .input_fn = station_panel_input_yard,
@@ -5796,7 +5928,7 @@ void draw_station_services(const station_ui_state_t* ui) {
     bool compact = ui_is_compact();
 
     draw_header_band(ui, panel_x, panel_y, panel_w, compact);
-    float brief_h = compact && g.station_view != STATION_VIEW_DOCK
+    float brief_h = (compact && g.station_view != STATION_VIEW_DOCK) || g.station_view == STATION_VIEW_YARD
         ? 0.0f : draw_station_arrival_brief(ui->station, panel_x, panel_y,
                                                panel_w, compact);
 

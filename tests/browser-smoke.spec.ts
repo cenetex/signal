@@ -3440,7 +3440,10 @@ test.describe('Browser smoke tests', () => {
     await expect.poll(progress).toBe(3);
   });
 
-  for (const [control, expected] of [['auto', 90], ['hull2', 96]] as const) {
+  for (const [control, expected, fixture] of [
+    ['auto', 90, 62], ['hull2', 96, 62], ['hull5', 91, 64],
+    ['hull6', 98, 63], ['hull7', 99, 63], ['hull8', 101, 63], ['hull9', 102, 63],
+  ] as const) {
     test(`stocked YARD sends only the selected touch action for ${control}`, async ({ page }) => {
       test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
       await page.setViewportSize({ width: 390, height: 760 });
@@ -3459,9 +3462,14 @@ test.describe('Browser smoke tests', () => {
       });
       await page.goto(`/play.html?touch=1&smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
       await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
-      await setSmokeLoopState(page, 62);
+      await setSmokeLoopState(page, fixture);
       await setSmokeLoopState(page, -1);
-      await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      if (fixture === 64) {
+        await expect(page.locator('[data-control="hull6"]')).toBeHidden();
+        await expect(page.locator('[data-control="hull2"]')).toBeHidden();
+      } else {
+        await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      }
       await expect(page.locator('[data-control="auto"]')).toBeVisible();
       await expectTouchControlsFit(page);
       await page.locator(`[data-control="${control}"]`).click();
