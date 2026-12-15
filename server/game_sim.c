@@ -924,7 +924,7 @@ void sim_emit_interaction(world_t *w, sim_interaction_t interaction) {
 
 const hull_def_t HULL_DEFS[HULL_CLASS_COUNT] = {
     [HULL_CLASS_MINER] = {
-        .name          = "Mining Cutter",
+        .name          = "Tug",
         .max_hull      = 100.0f,
         .accel         = 300.0f,
         .turn_speed    = 2.75f,
@@ -939,7 +939,7 @@ const hull_def_t HULL_DEFS[HULL_CLASS_COUNT] = {
         .module_mask   = SHIP_MODULE_TRACTOR | SHIP_MODULE_LASER | SHIP_MODULE_CARGO,
     },
     [HULL_CLASS_HAULER] = {
-        .name          = "Frame-2 Cargo Hauler",
+        .name          = "Freighter",
         .max_hull      = 150.0f,
         .accel         = 140.0f,
         .turn_speed    = 1.6f,

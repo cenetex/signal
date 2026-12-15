@@ -2760,7 +2760,15 @@ TEST(test_shipyard_bill_is_derived_from_hull_cell_graph) {
         ASSERT_EQ_INT(
             bill.units[COMMODITY_LASER_MODULE],
             cell_graph_role_count(&graph, CELL_ROLE_WEAPON));
-        ASSERT(bill.units[COMMODITY_ENGINE_MODULE] > 0);
+        if (hull == HULL_CLASS_TRIANGLE) {
+            ASSERT_EQ_INT(bill.units[COMMODITY_FRAME], CELL_TRIANGLE_STRUT_COST);
+            ASSERT_EQ_INT(bill.units[COMMODITY_ENGINE_MODULE], 0);
+        } else {
+            ASSERT(bill.units[COMMODITY_ENGINE_MODULE] > 0);
+        }
+        int total = 0;
+        for (int c = 0; c < COMMODITY_COUNT; c++) total += bill.units[c];
+        ASSERT(total <= CHAIN_LOG_BATCH_MAX_EVENTS);
 
         for (int commodity = 0; commodity < COMMODITY_COUNT; commodity++) {
             if (commodity == COMMODITY_FRAME ||
