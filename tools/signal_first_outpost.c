@@ -1,5 +1,6 @@
 /* Fresh-world release route. The driver supplies player inputs each tick. */
 #include "game_sim.h"
+#include "module_schema.h"
 #include "sim_flight.h"
 #include "sim_nav.h"
 #include "pubkey_proof.h"
@@ -565,11 +566,6 @@ int main(int argc, char **argv) {
             } else if (!relay_ordered) {
                 sp->input.buy_scaffold_kit = true;
                 sp->input.scaffold_kit_module = MODULE_SIGNAL_RELAY;
-                if (st->pending_scaffold_count > 0 || owned_relay_scaffold(w) >= 0) {
-                    relay_ordered = true;
-                    fprintf(stderr, "ordered %.2f balance=%.1f\n", tick * dt,
-                            ledger_balance_by_pubkey(st, pubkey));
-                }
             } else {
                 int frames = local_frame_pod(w, sp->ship, true);
                 int relay = owned_relay_scaffold(w);
@@ -796,7 +792,30 @@ int main(int argc, char **argv) {
             previous_custody[t] = cargo_pod_custody_station(pod);
             previous_distance[t] = v2_len(v2_sub(sp->ship->pos, pod->pos));
         }
+        bool ordering = sp->input.buy_scaffold_kit;
+        float spent = sp->ship->stat_credits_spent;
         world_sim_step(w, dt);
+        if (ordering) {
+            const station_t *yard = &w->stations[home];
+            int orders = 0;
+            for (int i = 0; i < yard->pending_scaffold_count; i++)
+                if (yard->pending_scaffolds[i].owner == sp->id &&
+                    yard->pending_scaffolds[i].type == MODULE_SIGNAL_RELAY)
+                    orders++;
+            for (int i = 0; i < MAX_SCAFFOLDS; i++)
+                if (w->scaffolds[i].active && w->scaffolds[i].owner == sp->id &&
+                    w->scaffolds[i].module_type == MODULE_SIGNAL_RELAY)
+                    orders++;
+            float debit = sp->ship->stat_credits_spent - spent;
+            if (relay_ordered || orders != 1 ||
+                fabsf(debit - (float)scaffold_order_fee(MODULE_SIGNAL_RELAY)) > 0.01f) {
+                fprintf(stderr, "unexpected relay orders=%d debit=%.2f\n", orders, debit);
+                break;
+            }
+            relay_ordered = true;
+            fprintf(stderr, "ordered %.2f balance=%.1f orders=%d debit=%.2f\n", tick * dt,
+                    ledger_balance_by_pubkey(yard, pubkey), orders, debit);
+        }
         for (int t = 0; t < previous_count; t++) {
             const cargo_pod_t *pod = &w->cargo_pods[previous_pods[t]];
             if (pod->active && cargo_pod_player_tractor(pod) == 0) continue;
@@ -972,5 +991,5 @@ int main(int argc, char **argv) {
     }
     world_cleanup(w);
     free(w);
-    return fracture && tow && payout && active_outpost && checkpoints_ok ? 0 : 1;
+    return fracture && tow && payout && relay_ordered && active_outpost && checkpoints_ok ? 0 : 1;
 }
