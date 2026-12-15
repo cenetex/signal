@@ -1331,6 +1331,10 @@ async function expectHeldSteering(page: Page): Promise<void> {
       await page.keyboard.up(key);
     }
   }
+  await expectReleasedHeading(page);
+}
+
+async function expectReleasedHeading(page: Page): Promise<void> {
   await expect.poll(async () => {
     const current = await wasmNumber(page, 'get_net_motion_authority_angle_current');
     const server = await wasmNumber(page, 'get_net_motion_authority_angle');
@@ -4328,6 +4332,12 @@ test.describe('Browser smoke tests', () => {
       await tap(page, 'Escape');
       await tap(page, 'E');
       await expectHeldSteering(page);
+      await holdChord(page, ['W', 'A'], 850);
+      await expectReleasedHeading(page);
+      const motion = await netMotionSnapshot(page);
+      expect(motion.maxAppliedCorrection).toBeLessThan(80);
+      expect(motion.maxCorrection).toBeLessThan(160);
+      expect(motion.snapSamples).toBe(0);
       expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
     });
   }
