@@ -1237,23 +1237,17 @@ static void draw_header_band(const station_ui_state_t *ui,
     float right_margin = 20.0f;
     const float cell_w = 8.0f;
 
-    /* Header lines sit below the outer panel's top chrome (corner brackets
-     * and title rule at y+14). Keep line 1 >= panel_y + 22 to avoid clipping.
-     * Layout (per redesign):
-     *   Line 1: station name (left)   ·   [E] LAUNCH (right)
-     *   Line 2: station role (left)   ·   balance N cur · sig X.XX (right)
-     *   Line 3: ticker (full width)
-     * Ship hull/cargo/modules live in the footer + the SHIP panel. */
     const float HEADER_L1 = 26.0f;
     const float HEADER_L2 = 42.0f;
     const float HEADER_L3 = 58.0f;
+    bool ship = g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD;
 
     /* Line 1: station name (+ Ed25519 pubkey prefix) (left)  ·
      *         [E] LAUNCH (right).
      * The pubkey suffix lets the player visually confirm they're
      * docked at a legitimately-keyed station, not a spoof with the
      * same name (#479 B). */
-    sdtx_color3b(PAL_TEXT_PRIMARY);
+    sdtx_color3b(PAL_SIGNAL_MINT);
     sdtx_pos(ui_text_pos(left_x), ui_text_pos(panel_y + HEADER_L1));
     const char *launch = client_waiting_for_replacement_ship()
         ? "[E] CHECK" : "[E] LAUNCH";
@@ -1284,7 +1278,7 @@ static void draw_header_band(const station_ui_state_t *ui,
         float lw = (float)strlen(launch) * cell_w;
         sdtx_pos(ui_text_pos(panel_x + panel_w - right_margin - lw),
                  ui_text_pos(panel_y + HEADER_L1));
-        sdtx_color3b(PAL_STATION_HINT);
+        sdtx_color3b(PAL_ORE_AMBER);
         sdtx_puts(launch);
     }
 
@@ -1293,17 +1287,18 @@ static void draw_header_band(const station_ui_state_t *ui,
      * side can run to ~35 chars. Measure both and skip the right-side
      * data if they'd overlap — compact panels land there. The balance
      * remains visible in the SHIP panel's SHIP BAY section. */
-    const char *role_label = station_role_hub_label(st);
+    const char *role_label = panel_w < 360.0f ? station_role_short_name(st)
+                                              : station_role_hub_label(st);
     float right_limit = panel_x + panel_w - right_margin;
     int role_chars = (int)floorf((right_limit - left_x) / cell_w);
     char role_fit[64];
     ui_fit_text(role_label, role_chars, role_fit, sizeof(role_fit));
     float role_w = (float)strlen(role_fit) * cell_w;
-    sdtx_color3b(PAL_HOLD_CYAN);
+    sdtx_color3b(PAL_NAV_BLUE);
     sdtx_pos(ui_text_pos(left_x), ui_text_pos(panel_y + HEADER_L2));
     sdtx_puts(role_fit);
 
-    if (panel_w >= 360.0f) {
+    {
         int balance = (int)lroundf(player_current_balance());
         float sig = signal_strength_at(&g.world, st->pos);
         float gap = 16.0f;
@@ -1322,7 +1317,7 @@ static void draw_header_band(const station_ui_state_t *ui,
         snprintf(buf3, sizeof(buf3), "%d %s",                    balance, short_cur);
         forms[0] = buf0; forms[1] = buf1; forms[2] = buf2; forms[3] = buf3;
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = panel_w < 360 ? 3 : 0; i < 4; i++) {
             float w = (float)strlen(forms[i]) * cell_w;
             if (left_used + w > right_limit) continue;
             sdtx_pos(ui_text_pos(right_limit - w),
@@ -1333,6 +1328,7 @@ static void draw_header_band(const station_ui_state_t *ui,
         }
     }
 
+    if (ship || compact) return;
     /* Line 3: current + known station-local balances. If there are no
      * cross-station balances yet, fall back to ticker/political identity. */
     {
@@ -1353,7 +1349,7 @@ static void draw_header_band(const station_ui_state_t *ui,
             }
             snprintf(line, sizeof(line), "[%s] %s", sender, m->text);
             have_line = true;
-        } else {
+        } else if (!have_line) {
             int blackglass_rel = station_faction_relation_to(
                 st, (uint8_t)STATION_FACTION_BLACKGLASS_SYNDICATE);
             snprintf(line, sizeof(line), "%s // %s // blackglass %s",
@@ -1390,18 +1386,9 @@ static float draw_section_header(float cx, float my, float inner_right,
     sdtx_pos(ui_text_pos(cx), ui_text_pos(my));
     sdtx_puts(label);
     float label_w = (float)strlen(label) * cell_w;
-    /* Faded dash rule after the label. */
-    sdtx_color3b(PAL_TEXT_FADED);
-    int chars_avail = (int)((inner_right - (cx + label_w + 8.0f)) / cell_w);
-    if (chars_avail > 0) {
-        char rule[128];
-        int n = (chars_avail < (int)sizeof(rule) - 1)
-              ? chars_avail : (int)sizeof(rule) - 1;
-        for (int i = 0; i < n; i++) rule[i] = '-';
-        rule[n] = '\0';
-        sdtx_pos(ui_text_pos(cx + label_w + 8.0f), ui_text_pos(my));
-        sdtx_puts(rule);
-    }
+    if (cx + label_w + 12.0f < inner_right)
+        draw_ui_rule(cx + label_w + 12.0f, inner_right, my + 4.0f,
+                     0.16f, 0.37f, 0.47f, 0.76f);
     return 14.0f;
 }
 
@@ -3887,8 +3874,10 @@ static float draw_station_arrival_brief(const station_t *st,
                                         float panel_x,
                                         float panel_y,
                                         float panel_w,
-                                        bool compact)
+                                        bool compact, float room)
 {
+    if (room < 40.0f) return 0.0f;
+    float limit = panel_y + room - 8.0f;
     /* The dock terminal owns the guide while it covers the flight HUD. */
     contract_objective_t objective;
     if (!g.onboarding.complete || onboarding_story_focus() ||
@@ -3910,7 +3899,7 @@ static float draw_station_arrival_brief(const station_t *st,
                          onboarding_story_focus() ? "Work" : "Story");
             }
             onboarding_format_controls(heading, sizeof(heading));
-            float y = panel_y + 78.0f;
+            float y = panel_y;
             float step = compact ? 16.0f : 15.0f;
             float x = panel_x + 20.0f;
             int chars = (int)floorf((panel_w - 40.0f) / 8.0f);
@@ -3918,20 +3907,20 @@ static float draw_station_arrival_brief(const station_t *st,
             if (chars > 159) chars = 159;
             char fit[160];
             ui_fit_text(heading, chars, fit, sizeof(fit));
-            sdtx_color3b(PAL_STATION_HINT);
+            sdtx_color3b(PAL_ORE_AMBER);
             sdtx_pos(ui_text_pos(x), ui_text_pos(y));
             sdtx_puts(fit);
             y += step;
             char bridge[128];
-            if (station_credit_bridge_line(station_index_of(st), bridge, sizeof(bridge))) {
+            if (room >= 80.0f && station_credit_bridge_line(station_index_of(st), bridge, sizeof(bridge))) {
                 ui_fit_text(bridge, chars, fit, sizeof(fit));
-                sdtx_color3b(PAL_STATION_HINT);
+                sdtx_color3b(PAL_ORE_AMBER);
                 sdtx_pos(ui_text_pos(x), ui_text_pos(y));
                 sdtx_puts(fit);
                 y += step;
             }
             const char *next = message;
-            for (int row = 0; row < 5 && *next; row++) {
+            for (int row = 0; row < 5 && *next && y + step <= limit; row++) {
                 size_t n = strlen(next);
                 if (n > (size_t)chars) {
                     n = (size_t)chars;
@@ -3947,7 +3936,9 @@ static float draw_station_arrival_brief(const station_t *st,
                 next += n;
                 while (*next == ' ') next++;
             }
-            return y - (panel_y + 78.0f) + 8.0f;
+            draw_rect_centered(v2(x - 7, (panel_y + y) * 0.5f - 3), 0.75f,
+                               (y - panel_y) * 0.5f, 1, 0.72f, 0.32f, 0.86f);
+            return y - panel_y + 8.0f;
         }
     }
     station_arrival_line_t lines[3];
@@ -3959,7 +3950,7 @@ static float draw_station_arrival_brief(const station_t *st,
     const float cell_w = 8.0f;
     float left_x = panel_x + 20.0f;
     float right_x = panel_x + panel_w - 20.0f;
-    float y = panel_y + 78.0f;
+    float y = panel_y;
     int chars = (int)floorf((right_x - left_x) / cell_w);
     for (int i = 0; i < shown; i++) {
         char line[160];
@@ -4302,7 +4293,7 @@ static void draw_trade_view(const station_ui_state_t *ui,
     get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
     (void)panel_x;
     (void)panel_w;
-    float content_bottom = panel_y + panel_h - 42.0f;
+    float content_bottom = panel_y + panel_h - 64.0f;
 
     if (!station_row_has_room(my, row_h * 2.0f, content_bottom)) return;
     my += draw_section_header(cx, my, inner_right, "TRADE", HDR_TRADE);
@@ -4719,34 +4710,64 @@ static float draw_hull_path(float x, float y, float right, float room,
     int current = ship_hull_grade(active);
     float pitch = (right - x) / 5.0f;
     if (room < 64.0f || pitch < 32.0f) return y;
-    bool names = pitch >= 80.0f && room >= 108.0f;
-    float footer = names ? 54.0f : 38.0f;
+    bool names = pitch >= 96.0f && room >= 88.0f;
+    float footer = 38.0f;
     float size = fminf(room - footer - 8.0f, pitch - 6.0f);
     float height = size + footer;
     for (int i = 0; i < 5; i++) {
         hull_class_t h = i == current ? active : hull_path[i];
         float center = x + pitch * (i + 0.5f);
-        float half = (pitch - 3.0f) * 0.5f;
+        float half = pitch * 0.5f;
         bool selected = i == current;
         draw_rect_centered(v2(center, y + height * 0.5f), half, height * 0.5f,
-                           selected ? 0.34f : 0.07f, selected ? 0.24f : 0.17f,
-                           selected ? 0.08f : 0.21f, 0.56f);
+                           selected ? 0.19f : 0.035f, selected ? 0.16f : 0.08f,
+                           selected ? 0.08f : 0.12f, 0.62f);
+        if (i) draw_segment(v2(center - half,y), v2(center - half,y + height),
+                            0.13f,0.28f,0.35f,0.6f);
         if (selected)
             draw_rect_centered(v2(center, y + height), half, 0.9f, 1, 0.78f, 0.38f, 1);
-        float extent = (size - 4.0f) * (0.56f + 0.11f * i);
+        static const float scale[] = { 0.39f, 0.65f, 0.82f, 0.87f, 1.0f };
+        float extent = (size - 2.0f) * scale[i];
         draw_hull_preview(h, center, y + size * 0.5f, extent, extent);
         char label[24];
         snprintf(label, sizeof(label), "%s", hull_steps[i]);
-        if (pitch < 48.0f && i > 0) label[1] = 0;
+        if (i == 0 && names) snprintf(label, sizeof(label), "TRIANGLE");
+        if (pitch < 46.0f && i > 0) label[1] = 0;
         const uint8_t *color = selected ? (const uint8_t[3]){ PAL_ORE_AMBER }
                                         : (const uint8_t[3]){ PAL_TEXT_PRIMARY };
         hull_caption(center, y + size + 3, label, color);
-        if (names) hull_caption(center, y + size + 19, h == HULL_CLASS_HEAVY
-                                ? "Heavy" : i ? ship_loadout_name(h) : "Starter", color);
-        snprintf(label, sizeof(label), names ? "%.0f hold" : "%.0f", hull_def_for_class(h)->cargo_capacity);
-        hull_caption(center, y + height - 18, i ? label : "tow", HDR_FIT);
+        const char *name = h == HULL_CLASS_HEAVY ? "Heavy" : ship_loadout_name(h);
+        int hold = (int)hull_def_for_class(h)->cargo_capacity;
+        if (!i) snprintf(label, sizeof(label), "%s", names ? "Starter" : "tow");
+        else if (names && strlen(name) * 8.0f + 40.0f < pitch)
+            snprintf(label, sizeof(label), "%s  %d", name, hold);
+        else snprintf(label, sizeof(label), "%d", hold);
+        hull_caption(center, y + height - 18, label, (const uint8_t[3]){ PAL_STATION_HINT });
     }
     return y + height + 8.0f;
+}
+
+static void draw_ship_bay(hull_class_t hull, float x, float y, float w, float h)
+{
+    vec2 origin = v2(x + w * 0.5f, y + h * 0.5f);
+    float radius = fminf(w, h) * 0.41f;
+    draw_rect_centered(origin, w * 0.5f, h * 0.5f, 0.01f, 0.04f, 0.075f, 0.96f);
+    draw_circle_filled(origin, radius, 64, 0.02f, 0.09f, 0.13f, 0.4f);
+    draw_circle_outline(origin, radius, 64, 0.09f, 0.35f, 0.43f, 0.65f);
+    begin_line_batch();
+    for (int i = 0; i < 48; i++) {
+        vec2 axis = v2_from_angle(i * PI_F / 24.0f);
+        bool cardinal = i % 12 == 0;
+        float length = cardinal ? 0.12f : i % 4 == 0 ? 0.07f : 0.025f;
+        vec2 a = v2_add(origin, v2_scale(axis, radius * 1.03f));
+        vec2 b = v2_add(a, v2_scale(axis, radius * length));
+        draw_segment_batched(a, b, cardinal ? 1 : 0.21f, cardinal ? 0.78f : 0.48f,
+                             cardinal ? 0.28f : 0.57f, cardinal ? 1 : 0.64f);
+    }
+    end_line_batch();
+    draw_hull_preview(hull, origin.x, origin.y, 1.97f * radius, 1.97f * radius);
+    if (w >= 300.0f)
+        draw_row_lr(x + 9, y + 9, x + w * 0.46f, HDR_FIT, ship_loadout_name(hull), NULL, NULL);
 }
 
 static float draw_hull_choice(float x, float y, float right, hull_class_t active,
@@ -4794,8 +4815,8 @@ static void draw_verbs_view(const station_ui_state_t *ui,
     const uint8_t COL_TEXT[3]  = { PAL_TEXT_SECONDARY };
     const uint8_t COL_AMBER[3] = { PAL_ORE_AMBER };
     const uint8_t COL_NAV[3]   = { PAL_NAV_BLUE };
-    const uint8_t COL_DIM[3]   = { PAL_AFFORD_INACTIVE };
-    const uint8_t COL_FADED[3] = { PAL_TEXT_FADED };
+    const uint8_t COL_DIM[3]   = { PAL_STATION_HINT };
+    const uint8_t COL_FADED[3] = { PAL_NAV_BLUE };
 
     if (st->scaffold) {
         /* Special case: docked at a station still being built. The "verb"
@@ -4843,25 +4864,46 @@ static void draw_verbs_view(const station_ui_state_t *ui,
         inner_right += 14.0f;
     }
     float service_core_h = 16.0f + row_h * 4.0f;
-    float extra = content_bottom - my - service_core_h - 16.0f;
-    bool show_stats = extra >= 120.0f;
-    if (show_stats) extra -= 54.0f;
-    if (extra >= 0.0f) {
-        my = draw_hull_path(cx, my, inner_right, extra, ship->hull_class);
-        if (inner_right - cx >= 492.0f) {
-            float column = (inner_right - cx) * 0.34f;
-            float height = content_bottom - my;
-            draw_rect_centered(v2(cx + column * 0.5f, my + height * 0.5f),
-                               column * 0.5f, height * 0.5f,
-                               0.025f, 0.105f, 0.14f, 0.7f);
-            draw_hull_preview(ship->hull_class, cx + column * 0.5f,
-                              my + height * 0.5f - 9, column - 14, height - 34);
-            hull_caption(cx + column * 0.5f, my + height - 17,
-                         ship_loadout_name(ship->hull_class), COL_AMBER);
-            cx += column + 20;
-        }
+    bool wide = inner_right - cx >= 490.0f;
+    float room = content_bottom - my;
+    float strip = fminf(room * (wide ? 0.35f : 0.28f), room - service_core_h - 64.0f);
+    my = draw_hull_path(cx, my, inner_right, strip, ship->hull_class);
+    if (wide && content_bottom - my >= 80.0f) {
+        float width = inner_right - cx;
+        float column = fminf(width * 0.52f, width - 340.0f);
+        draw_ship_bay(ship->hull_class, cx, my, column, content_bottom - my);
+        cx += column + 20;
+    }
+    float extra = content_bottom - my - service_core_h;
+    if (extra >= 20.0f) {
+        draw_rect_centered(v2((cx + inner_right) * 0.5f, my + 5),
+                           (inner_right - cx) * 0.5f + 3, 10, 0.04f, 0.20f, 0.20f, 0.65f);
         my = draw_hull_choice(cx, my, inner_right, ship->hull_class,
-                              station_active_shipyard_count(st) > 0);
+                              station_active_shipyard_count(st) > 0) + 4;
+    }
+    float guide_room = content_bottom - my - service_core_h;
+    my += draw_station_arrival_brief(st, cx - 12, my, inner_right - cx + 32, compact, guide_room);
+    float spare = content_bottom - my - service_core_h;
+    bool show_stats = spare >= 54;
+    if (!wide && spare >= 68) {
+        float size = fminf(104.0f, spare - 5);
+        draw_ship_bay(ship->hull_class, cx, my, size, size);
+        my += 8;
+        cx += size + 8;
+        draw_row_lr(cx, my, inner_right, COL_AMBER, ship_loadout_name(ship->hull_class), NULL, NULL);
+        my += 16;
+        char hold[32];
+        if (ship->hull_class == HULL_CLASS_TRIANGLE)
+            snprintf(hold, sizeof(hold), "external tow only");
+        else snprintf(hold, sizeof(hold), "%.0f hold", ship_cargo_capacity(ship));
+        draw_row_lr(cx, my, inner_right, COL_NAV, hold, NULL, NULL);
+        my += 16;
+        char hull[32];
+        snprintf(hull, sizeof(hull), "hull %d/%d", ui->hull_now, ui->hull_max);
+        draw_row_lr(cx, my, inner_right, COL_NAV, hull, NULL, NULL);
+        cx -= size + 8;
+        my += size - 35;
+        show_stats = false;
     }
     if (show_stats) {
         char right_buf[48];
@@ -5532,7 +5574,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
     ui_station_currency_short(st, currency, sizeof(currency));
     float step = pilot ? 80.0f : narrow ? 24.0f : 56.0f;
     float left_edge = inner_right - columns * step;
-    draw_row_lr(cx, my, left_edge, HDR_YARD, pilot ? "FIRST REFIT" : narrow ? "COST" : "COMMISSIONS", dim, currency);
+    draw_row_lr(cx, my, left_edge - 8, HDR_YARD, pilot ? "FIRST REFIT" : narrow ? "COST" : "COMMISSIONS", dim, currency);
     draw_row_lr(cx, my + row_h, left_edge, stock_color, "Yard stock", NULL, NULL);
     for (int c = 0; c < columns; c++) {
         stock[c] = station_shipyard_material_available_local(st, parts[c]);
@@ -5589,7 +5631,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
             bool debt = cost_total > player_current_balance() + FLOAT_EPSILON;
             any_debt |= debt;
             snprintf(price, sizeof(price), "%.0f%s", cost_total, debt ? "*" : "");
-            draw_row_lr(x, y, left_edge, ready ? ready_color : stock_color, label,
+            draw_row_lr(x, y, left_edge - 8, ready ? ready_color : stock_color, label,
                         debt ? HDR_YARD : stock_color, price);
             for (int c = 0; c < columns; c++) {
                 int cost = bill.units[parts[c]];
@@ -5958,21 +6000,15 @@ void draw_station_services(const station_ui_state_t* ui) {
     bool compact = ui_is_compact();
 
     draw_header_band(ui, panel_x, panel_y, panel_w, compact);
-    float brief_h = (compact && g.station_view != STATION_VIEW_DOCK) || g.station_view == STATION_VIEW_YARD
-        ? 0.0f : draw_station_arrival_brief(ui->station, panel_x, panel_y,
-                                               panel_w, compact);
+    float brief_h = compact || g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD
+        ? 0.0f : draw_station_arrival_brief(ui->station, panel_x, panel_y + 78,
+                                               panel_w, compact, 118.0f);
 
-    /* View content begins below the 3-line header (last line at panel_y+58)
-     * and the divider rule at panel_y+72. */
+    bool ship_tab = g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD;
     float inner_x = panel_x + 18.0f;
     float inner_w = panel_w - 36.0f;
-    float content_top = panel_y + 78.0f + brief_h;
+    float content_top = panel_y + ((ship_tab || compact) ? 60.0f : 78.0f) + brief_h;
     float cx = inner_x + 18.0f;
-
-    /* Station-role tint — used sparingly: active tab latch + section rules
-     * elsewhere. Not washed across the whole panel. */
-    float rr = 1, rg = 1, rb = 1;
-    station_role_color(ui->station, &rr, &rg, &rb);
     const station_panel_descriptor_t *active_panel =
         station_panel_descriptor(g.station_view);
     if (!station_panel_visible(active_panel, ui->station)) {
@@ -5980,66 +6016,28 @@ void draw_station_services(const station_ui_state_t* ui) {
         active_panel = station_panel_descriptor(g.station_view);
     }
 
-    /* Tab strip, LEFT-aligned on the first content line.
-     *   SHIP  — ship bay (repair / refit / current ship state)
-     *   TRADE — market (buy / sell cargo)
-     *   CONTRACTS — active contracts and routing
-     *   YARD  — fabrication (kits + construction queue, shipyard stations only)
-     * Active tab: station-role tint + a short underline latch. Inactive:
-     * muted. The active panel's key legend sits at the bottom of the panel. */
-    {
-        const float cell_w = 8.0f;
-        float ty = content_top + 2.0f;
-        float tx = cx;
-        bool tight_tabs = compact && panel_w < 455.0f;
-        /* Record active tab geometry so we can draw the latch after the
-         * text pass (so the quad doesn't clobber glyphs). */
-        float active_x0 = 0.0f, active_x1 = 0.0f;
-        bool active_seen = false;
-        int panel_count = station_panel_visible_count(ui->station);
-        for (int i = 0; i < panel_count; i++) {
-            const station_panel_descriptor_t *panel =
-                station_panel_visible_at(ui->station, i);
-            if (!panel) continue;
-            bool active = (panel->view == g.station_view);
-            char cell[20];
-            if (tight_tabs) {
-                if (active) snprintf(cell, sizeof(cell), "[%s]", panel->label);
-                else snprintf(cell, sizeof(cell), " %c ", panel->label[0]);
-            } else {
-                snprintf(cell, sizeof(cell), active ? "[%s]" : " %s ",
-                         panel->label);
-            }
-            float w = (float)strlen(cell) * cell_w;
-            if (active) {
-                sdtx_color3b((uint8_t)(rr * 255.0f),
-                             (uint8_t)(rg * 255.0f),
-                             (uint8_t)(rb * 255.0f));
-                active_x0 = tx;
-                active_x1 = tx + w;
-                active_seen = true;
-            } else {
-                sdtx_color3b(PAL_TEXT_MUTED);
-            }
-            sdtx_pos(ui_text_pos(tx), ui_text_pos(ty));
-            sdtx_puts(cell);
-            tx += w + (tight_tabs ? 4.0f : 10.0f);
+    int panel_count = station_panel_visible_count(ui->station);
+    float step = inner_w / fmaxf(1.0f, (float)panel_count);
+    draw_ui_rule(inner_x, inner_x + inner_w, content_top, 0.13f, 0.3f, 0.4f, 0.86f);
+    draw_ui_rule(inner_x, inner_x + inner_w, content_top + 23, 0.13f, 0.3f, 0.4f, 0.86f);
+    for (int i = 0; i < panel_count; i++) {
+        const station_panel_descriptor_t *panel = station_panel_visible_at(ui->station, i);
+        if (!panel) continue;
+        bool active = panel->view == g.station_view;
+        const char *tab = panel->label;
+        if (strlen(tab) * 8.0f > step - 4) {
+            if (panel->view == STATION_VIEW_WORK) tab = "WORK";
+            if (panel->view == STATION_VIEW_HISTORY) tab = "LOG";
         }
-
-        /* Latch underline beneath active tab — diegetic "channel selected"
-         * affordance in the station-role tint. */
-        if (active_seen) {
-            float uy = ty + 14.0f;
-            sgl_begin_quads();
-            sgl_c4f(rr, rg, rb, 0.9f);
-            sgl_v2f(active_x0, uy);
-            sgl_v2f(active_x1, uy);
-            sgl_v2f(active_x1, uy + 2.0f);
-            sgl_v2f(active_x0, uy + 2.0f);
-            sgl_end();
+        float x = inner_x + (i + 0.5f) * step;
+        if (active) {
+            draw_rect_centered(v2(x, content_top + 12), step * 0.5f, 11, 0.04f, 0.19f, 0.22f, 0.65f);
+            draw_rect_centered(v2(x, content_top + 23), step * 0.5f, 0.7f, 0.4f, 1, 0.83f, 1);
         }
+        hull_caption(x, content_top + 8, tab,
+                     active ? (const uint8_t[3]){ PAL_SIGNAL_MINT } : (const uint8_t[3]){ PAL_STATION_HINT });
     }
-    float cy = content_top + 34.0f;
+    float cy = content_top + 32.0f;
 
     if (client_waiting_for_replacement_ship()) {
         float right = cx + inner_w - 36.0f;
@@ -6058,11 +6056,11 @@ void draw_station_services(const station_ui_state_t* ui) {
     } else if (active_panel && active_panel->draw_fn)
         active_panel->draw_fn(ui, cx, cy, inner_w, compact);
 
-    if ((g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD) && g.notice_timer > 0.0f) {
+    if (g.notice_timer > 0.0f && g.notice[0]) {
         char fit[96];
         ui_fit_text(g.notice, (int)((panel_w - 40.0f) / 8.0f), fit, sizeof(fit));
-        sdtx_color3b(PAL_STATION_HINT);
-        sdtx_pos(ui_text_pos(panel_x + 20.0f), ui_text_pos(panel_y + panel_h - 56.0f));
+        sdtx_color3b(PAL_ORE_AMBER);
+        sdtx_pos(ui_text_pos(panel_x + 20.0f), ui_text_pos(panel_y + panel_h - 54.0f));
         sdtx_puts(fit);
         return;
     }
