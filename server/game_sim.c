@@ -9696,6 +9696,13 @@ static bool cargo_pod_current_module_tractor_link(
     const station_module_t *held_module = &st->modules[module_idx];
     vec2 mouth = station_module_cargo_mouth(st, held_module, pod);
     vec2 anchor = mouth;
+    if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
+        vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
+        vec2 radial = v2_sub(center, st->pos);
+        if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
+            v2_dist_sq(pod->pos, st->pos) < v2_len_sq(radial))
+            anchor = v2_sub(center, v2_sub(mouth, center));
+    }
     int pulse_module = module_idx;
     bool compact_lane = false;
     if (station_module_input_hopper_for_pod(st, module_idx, pod,
@@ -9965,6 +9972,20 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
     }
     if (station_idx < 0 || station_idx >= MAX_STATIONS) return false;
     station_t *st = &w->stations[station_idx];
+    const station_module_t *module = &st->modules[module_idx];
+    if (module->type == MODULE_SHIPYARD && pod->commodity == COMMODITY_FRAME) {
+        float radius_sq = v2_dist_sq(pod->pos, st->pos);
+        for (int h = 0; h < st->module_count; h++) {
+            const station_module_t *hopper = &st->modules[h];
+            if (hopper->ring <= module->ring ||
+                !station_hopper_can_tractor_pod(st, h, pod)) continue;
+            float wall = STATION_RING_RADIUS[hopper->ring];
+            if (radius_sq < wall * wall) continue;
+            vec2 mouth = station_module_cargo_mouth(st, hopper, pod);
+            if (v2_dist_sq(pod->pos, mouth) <= HOPPER_PULL_RANGE * HOPPER_PULL_RANGE)
+                return world_cargo_pod_set_module_tractor(w, pod_idx, station_idx, h);
+        }
+    }
     bool dock_owner = station_dock_can_tractor_trade_pod(
         st, module_idx, pod);
     bool producer_owner = station_producer_can_tractor_output_pod(
@@ -11500,9 +11521,15 @@ static void step_station_interaction_system(world_t *w, server_player_t *sp, con
             }
         }
     }
-    if (intent->commission_ship && sp->docked && !w->player_only_mode) {
-        (void)shipyard_queue_ship_commission(w, sp->current_station, sp->id,
-                                             intent->commission_hull_class);
+    if (intent->commission_ship && sp->docked && !w->player_only_mode &&
+        !shipyard_queue_ship_commission(w, sp->current_station, sp->id,
+                                        intent->commission_hull_class)) {
+        int station = sp->current_station;
+        bool full = station >= 0 && station < MAX_STATIONS &&
+                    w->stations[station].pending_ship_build_count >= 4;
+        emit_event(w, (sim_event_t){.type = SIM_EVENT_ORDER_REJECTED, .player_id = sp->id,
+            .order_rejected = { .reason = full ? ORDER_REJECT_SHIPYARD_QUEUE_FULL
+                                                : ORDER_REJECT_GENERIC }});
     }
     /* Outpost / module placement via towed scaffold + reticle. */
     if (intent->place_outpost && !sp->docked && sp->ship->towed_scaffold >= 0) {
