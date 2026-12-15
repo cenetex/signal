@@ -822,6 +822,7 @@ typedef struct {
     struct {
         NetPlayerState prev[NET_MAX_PLAYERS];
         NetPlayerState curr[NET_MAX_PLAYERS];
+        float elapsed[NET_MAX_PLAYERS];
         float t;
         float interval;
     } player_interp;

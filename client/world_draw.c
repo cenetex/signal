@@ -3507,11 +3507,16 @@ static vec2 cargo_pod_tow_hardpoint_world(const cargo_pod_t *pod,
     return cargo_pod_hardpoint_world(pod, hardpoint);
 }
 
-static bool cargo_pod_tractor_source_pos(const cargo_pod_t *pod,
-                                         vec2 *out_source) {
+bool cargo_pod_tractor_source_pos(const cargo_pod_t *pod, vec2 *out_source) {
     if (!pod || !out_source) return false;
     int player_idx = cargo_pod_player_tractor(pod);
     if (player_idx >= 0 && player_idx < MAX_PLAYERS) {
+        if (player_idx != g.local_player_slot) {
+            NetPlayerState pilot = net_get_interpolated_player(player_idx);
+            if (!pilot.active) return false;
+            *out_source = v2(pilot.x, pilot.y);
+            return true;
+        }
         const ship_t *ship = g.world.players[player_idx].ship;
         if (!ship) return false;
         *out_source = ship->pos;
@@ -3953,23 +3958,25 @@ void draw_towed_tethers(void) {
         if (!pod->active) continue;
         int tractor_player = cargo_pod_player_tractor(pod);
         if (tractor_player < 0 || tractor_player >= MAX_PLAYERS) continue;
-        const ship_t *ship = g.world.players[tractor_player].ship;
-        if (!ship) continue;
+        vec2 source;
+        if (!cargo_pod_tractor_source_pos(pod, &source)) continue;
+        float range = tractor_player == g.local_player_slot ? tr :
+            150.0f + g.player_interp.curr[tractor_player].tractor_level * SHIP_TRACTOR_UPGRADE_STEP;
         if (!on_screen(pod->pos.x, pod->pos.y, pod->radius + 80.0f) &&
-            !on_screen(ship->pos.x, ship->pos.y, 80.0f)) {
+            !on_screen(source.x, source.y, 80.0f)) {
             continue;
         }
 
         float r, gg, b;
         cargo_pod_content_color(pod, &r, &gg, &b);
         tractor_beam_t pod_beam = tractor_tow_beam(
-            ship_tractor_range(ship), TRACTOR_TOW_BAND_REST_LENGTH);
-        vec2 hardpoint = cargo_pod_tow_hardpoint_world(pod, ship->pos);
+            range, TRACTOR_TOW_BAND_REST_LENGTH);
+        vec2 hardpoint = cargo_pod_tow_hardpoint_world(pod, source);
         float stretch = tractor_beam_tautness(
-            ship->pos, hardpoint, &pod_beam);
+            source, hardpoint, &pod_beam);
         float pulse = 0.40f + 0.15f *
             sinf((float)g.world.time * 3.0f + (float)i * 1.5f);
-        draw_tractor_tether_wave(ship->pos, hardpoint,
+        draw_tractor_tether_wave(source, hardpoint,
                                  r, gg, b, pulse, stretch,
                                  (float)i * 1.7f,
                                  SIM_INTERACTION_ENTITY_PLAYER_SHIP,

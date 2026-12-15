@@ -1792,7 +1792,7 @@ static void sim_step(float dt) {
     net_advance_npc_interpolation(dt);
     net_advance_scaffold_interpolation(dt);
     net_advance_cargo_pod_interpolation(dt);
-    g.player_interp.t += dt / fmaxf(g.player_interp.interval, 0.01f);
+    net_advance_player_interpolation(dt);
 
     /* Thrust flame: local input for manual, server input for autopilot.
      * PLAYER_STATE flags carry bit0=thrust, decoded into
@@ -3936,6 +3936,37 @@ int signal_smoke_tow_lifecycle_state(void) {
     return state;
 }
 
+static bool smoke_remote_pilot_tether(void) {
+    int slot = NET_MAX_PLAYERS - 1;
+    while (slot == g.local_player_slot || slot == net_local_id()) slot--;
+    NetPlayerState prev = g.player_interp.prev[slot];
+    NetPlayerState curr = g.player_interp.curr[slot];
+    float elapsed = g.player_interp.elapsed[slot];
+    g.player_interp.prev[slot] = (NetPlayerState){0};
+    g.player_interp.curr[slot] = (NetPlayerState){0};
+    NetPlayerState pilot = {.active = true, .player_id = (uint8_t)slot,
+                            .x = 500.0f, .vx = 100.0f};
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.1f;
+    pilot.x = 510.0f;
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.05f;
+    pilot.flags = NET_PLAYER_STATE_STATUS_ONLY | 1u;
+    apply_remote_player_state(&pilot);
+    cargo_pod_t pod = {0};
+    cargo_pod_set_player_tractor(&pod, slot);
+    vec2 source;
+    NetPlayerState pose = net_get_interpolated_player(slot);
+    bool ok = fabsf(pose.x - 515.0f) < 0.01f && pose.vx == 100.0f &&
+              g.player_interp.elapsed[slot] == 0.05f &&
+              cargo_pod_tractor_source_pos(&pod, &source) &&
+              source.x == pose.x && source.y == pose.y;
+    g.player_interp.prev[slot] = prev;
+    g.player_interp.curr[slot] = curr;
+    g.player_interp.elapsed[slot] = elapsed;
+    return ok;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_remote_towable_interp_check(void) {
     world_t *local_authority = local_server_world(&g.local_server);
@@ -4107,6 +4138,11 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.scaffold_interp.elapsed[3] = 0.1f;
     interpolate_world_for_render();
     float scaffold_first_x = g.world.scaffolds[3].pos.x;
+    scaffold.pos_x = 10.0f;
+    apply_remote_scaffolds(&scaffold, 1);
+    net_advance_scaffold_interpolation(0.05f);
+    interpolate_world_for_render();
+    bool scaffold_cruise_ok = fabsf(g.world.scaffolds[3].pos.x - 15.0f) < 0.01f;
     scaffold.pos_x = 100.0f;
     scaffold.vel_x = 0.0f;
     apply_remote_scaffolds(&scaffold, 1);
@@ -4675,7 +4711,8 @@ int signal_smoke_remote_towable_interp_check(void) {
     bool loopback_prediction_ok =
         !net_is_loopback() || net_local_prediction_enabled();
 
-    int ok = scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
+    int ok = smoke_remote_pilot_tether() && scaffold_cruise_ok &&
+             scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
              npc_before_unrelated_visible &&
              npc_after_unrelated_visible &&
              npc_before_unrelated_pos.x > 9.0f &&

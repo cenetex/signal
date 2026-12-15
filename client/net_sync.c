@@ -1052,6 +1052,7 @@ void on_player_leave(uint8_t player_id) {
            sizeof(g.player_interp.prev[player_id]));
     memset(&g.player_interp.curr[player_id], 0,
            sizeof(g.player_interp.curr[player_id]));
+    g.player_interp.elapsed[player_id] = 0.0f;
     g.scanned_players[player_id] = false;
 }
 
@@ -1252,9 +1253,9 @@ static scaffold_t scaffold_render_state_at(int slot, float elapsed) {
     if (prev->active &&
         prev->state == curr->state &&
         prev->module_type == curr->module_type) {
-        float blend = clampf(elapsed / SCAFFOLD_RENDER_CORRECTION_SEC, 0.0f, 1.0f);
-        out.pos.x = lerpf(prev->pos.x, out.pos.x, blend);
-        out.pos.y = lerpf(prev->pos.y, out.pos.y, blend);
+        presentation_apply_critical_motion_correction(
+            prev->pos, prev->vel, curr->pos, curr->vel,
+            elapsed, SCAFFOLD_RENDER_CORRECTION_SEC, &out.pos, &out.vel);
     }
     return out;
 }
@@ -1470,7 +1471,7 @@ static void net_adopt_local_scaffold_prediction(int idx, float elapsed) {
     backdated.pos = v2_sub(predicted->pos,
                            v2_scale(predicted->vel, elapsed));
 
-    g.scaffold_interp.prev[idx] = *predicted;
+    g.scaffold_interp.prev[idx].active = false;
     g.scaffold_interp.curr[idx] = backdated;
 }
 
@@ -3276,7 +3277,19 @@ void apply_remote_hail_response(uint8_t station,
     onboarding_mark_hailed(station);
 }
 
-static NetPlayerState remote_player_render_state_at(int slot, float elapsed) {
+void net_advance_player_interpolation(float dt) {
+    if (!isfinite(dt) || dt <= 0.0f) return;
+    g.player_interp.t += dt / fmaxf(g.player_interp.interval, 0.01f);
+    for (int i = 0; i < NET_MAX_PLAYERS; i++) {
+        if (!g.player_interp.curr[i].active) continue;
+        g.player_interp.elapsed[i] = fminf(g.player_interp.elapsed[i] + dt,
+                                           REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
+    }
+}
+
+NetPlayerState net_get_interpolated_player(int slot) {
+    if (slot < 0 || slot >= NET_MAX_PLAYERS) return (NetPlayerState){0};
+    float elapsed = g.player_interp.elapsed[slot];
     const NetPlayerState *prev = &g.player_interp.prev[slot];
     const NetPlayerState *curr = &g.player_interp.curr[slot];
     NetPlayerState out = *curr;
@@ -3289,8 +3302,16 @@ static NetPlayerState remote_player_render_state_at(int slot, float elapsed) {
     if (prev->active) {
         float blend =
             clampf(elapsed / REMOTE_PLAYER_RENDER_CORRECTION_SEC, 0.0f, 1.0f);
-        out.x = lerpf(prev->x, out.x, blend);
-        out.y = lerpf(prev->y, out.y, blend);
+        vec2 pos = v2(out.x, out.y);
+        vec2 vel = v2(out.vx, out.vy);
+        presentation_apply_critical_motion_correction(
+            v2(prev->x, prev->y), v2(prev->vx, prev->vy),
+            v2(curr->x, curr->y), vel, elapsed,
+            REMOTE_PLAYER_RENDER_CORRECTION_SEC, &pos, &vel);
+        out.x = pos.x;
+        out.y = pos.y;
+        out.vx = vel.x;
+        out.vy = vel.y;
         out.angle = lerp_angle(prev->angle, out.angle, blend);
     }
     return out;
@@ -3300,14 +3321,6 @@ void begin_player_state_batch(void) {
     float prev_interval = g.net_motion.packet_interval;
     float prev_raw_interval = g.net_motion.raw_packet_interval;
     float raw_elapsed = g.player_interp.t * g.player_interp.interval;
-    float render_elapsed =
-        clampf(raw_elapsed, 0.0f, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
-    NetPlayerState carried[NET_MAX_PLAYERS];
-    for (int i = 0; i < NET_MAX_PLAYERS; i++)
-        carried[i] = remote_player_render_state_at(i, render_elapsed);
-    memcpy(g.player_interp.prev, carried, sizeof(g.player_interp.prev));
-    memcpy(g.player_interp.curr, carried, sizeof(g.player_interp.curr));
-
     g.net_motion.raw_packet_interval = raw_elapsed;
     if (raw_elapsed > g.net_motion.max_raw_packet_interval_run)
         g.net_motion.max_raw_packet_interval_run = raw_elapsed;
@@ -3684,10 +3697,8 @@ void apply_remote_player_state(const NetPlayerState* state) {
          * local player too; autopilot and mining effects run server-side. */
         apply_local_player_remote_flags(state, sp);
     } else {
-        /* Remote player: update curr for interpolation.
-         * begin_player_state_batch() already shifted prev←curr. */
-        bool was_active = g.player_interp.prev[state->player_id].active ||
-            g.player_interp.curr[state->player_id].active;
+        int slot = state->player_id;
+        bool was_active = g.player_interp.curr[slot].active;
         NetPlayerState next = *state;
         if ((next.flags & NET_PLAYER_STATE_STATUS_ONLY) != 0u) {
             next.flags &=
@@ -3695,7 +3706,13 @@ void apply_remote_player_state(const NetPlayerState* state) {
             if (g.player_interp.curr[state->player_id].active) {
                 uint8_t status_flags =
                     next.flags & PLAYER_DOCK_STATUS_FLAGS_MASK;
-                next = g.player_interp.curr[state->player_id];
+                NetPlayerState *current = &g.player_interp.curr[slot];
+                if (((current->flags ^ status_flags) & 0x04u) == 0u) {
+                    current->flags = (uint8_t)((current->flags & ~PLAYER_DOCK_STATUS_FLAGS_MASK) |
+                                               status_flags);
+                    return;
+                }
+                next = net_get_interpolated_player(slot);
                 next.flags = (uint8_t)(
                     (next.flags &
                      (uint8_t)(UINT8_MAX ^
@@ -3714,7 +3731,9 @@ void apply_remote_player_state(const NetPlayerState* state) {
             memcpy(next.towed_fragments, tow->towed_fragments,
                    sizeof(next.towed_fragments));
         }
-        g.player_interp.curr[state->player_id] = next;
+        g.player_interp.prev[slot] = net_get_interpolated_player(slot);
+        g.player_interp.curr[slot] = next;
+        g.player_interp.elapsed[slot] = 0.0f;
         /* First time we see this player with a callsign — show join notice */
         if (!was_active && next.active && next.callsign[0])
             set_notice("%s joined.", next.callsign);
@@ -3983,9 +4002,8 @@ int local_asteroid_motion_within_thresholds(void)
 const NetPlayerState* net_get_interpolated_players(void) {
     static NetPlayerState result[NET_MAX_PLAYERS];
 
-    float elapsed = clampf(g.player_interp.t * g.player_interp.interval,
-                           0.0f, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
     for (int i = 0; i < NET_MAX_PLAYERS; i++) {
+        float elapsed = g.player_interp.elapsed[i];
         if (gameplay_observability_enabled() &&
             i != g.local_player_slot &&
             g.player_interp.curr[i].active &&
@@ -4004,7 +4022,7 @@ const NetPlayerState* net_get_interpolated_players(void) {
                 sqrtf(dvx * dvx + dvy * dvy),
                 fmaxf(elapsed, g.player_interp.interval));
         }
-        result[i] = remote_player_render_state_at(i, elapsed);
+        result[i] = net_get_interpolated_player(i);
     }
     return result;
 }
