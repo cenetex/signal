@@ -1680,6 +1680,7 @@ bool world_save_legacy_v80_for_test(
 bool world_save_legacy_v81_for_test(
     const world_t *w,
     const char *path);
+bool world_save_legacy_v88_for_test(const world_t *w, const char *path);
 bool world_save_legacy_v84_for_test(const world_t *w, const char *path);
 #endif
 /* Apply stock migrations that are keyed only by the decoded save version.

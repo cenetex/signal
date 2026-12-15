@@ -108,8 +108,25 @@ static bool checkpoint_roundtrip(world_t *w, const char *root,
             ok = ledger_balance_by_pubkey(&w->stations[i], pubkey) ==
                  ledger_balance_by_pubkey(&copy->stations[i], pubkey) &&
                  w->stations[i].scaffold == copy->stations[i].scaffold &&
+                 w->stations[i].scaffold_progress == copy->stations[i].scaffold_progress &&
+                 w->stations[i].pending_scaffold_count == copy->stations[i].pending_scaffold_count &&
                  memcmp(w->stations[i].outpost_founder_pubkey,
                         copy->stations[i].outpost_founder_pubkey, 32) == 0;
+        }
+        for (int i = 0; ok && i < MAX_SCAFFOLDS; i++) {
+            const scaffold_t *a = &w->scaffolds[i], *b = &copy->scaffolds[i];
+            if (!a->active && !b->active) continue;
+            ok = a->active && b->active && a->state == b->state &&
+                 a->module_type == b->module_type && a->owner == b->owner &&
+                 a->build_amount == b->build_amount && a->built_at_station == b->built_at_station &&
+                 a->pos.x == b->pos.x && a->pos.y == b->pos.y &&
+                 a->vel.x == b->vel.x && a->vel.y == b->vel.y &&
+                 a->placed_station == b->placed_station && a->placed_ring == b->placed_ring &&
+                 a->placed_slot == b->placed_slot &&
+                 scaffold_tractor_player(a) == scaffold_tractor_player(b) &&
+                 scaffold_tractor_npc(a) == scaffold_tractor_npc(b);
+            if (!ok) fprintf(stderr, "checkpoint scaffold %d state=%d/%d amount=%.0f/%.0f\n",
+                             i, a->state, b->state, a->build_amount, b->build_amount);
         }
         for (int i = 0; ok && i < before->ship->towed_pod_count; i++) {
             int lhs_index = before->ship->towed_pods[i];

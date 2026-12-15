@@ -90,7 +90,8 @@
 #define SAVE_CRC_MAGIC 0x43524332u /* "CRC2" */
 #define SAVE_STATION_SLOTS_V25 64
 #define OWNERSHIP_QUARANTINE_AUTO_REPORT_ROWS 32
-#define SAVE_VERSION 88  /* v88: replace the float time header with canonical u32 tick.
+#define SAVE_VERSION 89  /* v89: sparse construction and tow state.
+                          * v88: replace the float time header with canonical u32 tick.
                           * v87: persist the verified borrower of each loaned hull.
                           * v86: persist the sponsored worker's ledger token
                           * so a rebuild keeps its debt identity.
@@ -3307,9 +3308,123 @@ static bool validate_v79_ownership(const world_t *w) {
     return true;
 }
 
+static bool scaffold_record_valid(const world_t *w, const scaffold_t *sc,
+                                  bool nascent[MAX_STATIONS]) {
+    if ((unsigned)sc->module_type >= MODULE_COUNT ||
+        (unsigned)sc->state > SCAFFOLD_PLACED ||
+        sc->owner < -1 || sc->owner >= MAX_PLAYERS ||
+        !isfinite(sc->pos.x) || !isfinite(sc->pos.y) ||
+        !isfinite(sc->vel.x) || !isfinite(sc->vel.y) ||
+        !isfinite(sc->radius) || sc->radius <= 0 ||
+        !isfinite(sc->rotation) || !isfinite(sc->spin) ||
+        !isfinite(sc->age) || sc->age < 0 ||
+        !isfinite(sc->build_amount) || sc->build_amount < 0) return false;
+    if (sc->state == SCAFFOLD_NASCENT) {
+        int i = sc->built_at_station;
+        if (i < 0 || i >= MAX_STATIONS || nascent[i]) return false;
+        const station_t *st = &w->stations[i];
+        nascent[i] = true;
+        return st->pending_scaffold_count > 0 &&
+               st->pending_scaffolds[0].type == sc->module_type &&
+               st->pending_scaffolds[0].owner == sc->owner &&
+               sc->build_amount < module_build_cost_lookup(sc->module_type);
+    }
+    if (sc->state == SCAFFOLD_SNAPPING || sc->state == SCAFFOLD_PLACED) {
+        if ((unsigned)sc->placed_station >= MAX_STATIONS ||
+            (unsigned)sc->placed_ring >= MAX_ARMS ||
+            sc->placed_slot < 0 ||
+            sc->placed_slot >= STATION_RING_SLOTS[sc->placed_ring]) return false;
+    }
+    return sc->build_amount == 0 && sc->built_at_station == -1;
+}
+
+static bool write_scaffolds(FILE *f, const world_t *w) {
+    uint8_t count = 0;
+    for (int i = 0; i < MAX_SCAFFOLDS; i++) count += w->scaffolds[i].active;
+    WRITE_FIELD(f, count);
+    bool nascent[MAX_STATIONS] = {false};
+    for (uint8_t i = 0; i < MAX_SCAFFOLDS; i++) {
+        const scaffold_t *sc = &w->scaffolds[i];
+        if (!sc->active) continue;
+        if (!scaffold_record_valid(w, sc, nascent)) return false;
+        actor_principal_t tow = sc->pending_tow;
+        int player = scaffold_tractor_player(sc);
+        int16_t npc = (int16_t)scaffold_tractor_npc(sc);
+        if (sc->state == SCAFFOLD_TOWING && player >= 0 && player < MAX_PLAYERS)
+            actor_principal_from_verified_player(&w->players[player], &tow);
+        uint8_t type = (uint8_t)sc->module_type;
+        uint8_t state = (uint8_t)sc->state;
+        if (state == SCAFFOLD_TOWING && npc < 0 && tow.kind == ACTOR_PRINCIPAL_NONE)
+            state = SCAFFOLD_LOOSE;
+        WRITE_FIELD(f, i);
+        WRITE_FIELD(f, type);
+        WRITE_FIELD(f, state);
+        WRITE_FIELD(f, sc->owner);
+        WRITE_FIELD(f, sc->pos);
+        WRITE_FIELD(f, sc->vel);
+        WRITE_FIELD(f, sc->radius);
+        WRITE_FIELD(f, sc->rotation);
+        WRITE_FIELD(f, sc->spin);
+        WRITE_FIELD(f, sc->age);
+        WRITE_FIELD(f, sc->placed_station);
+        WRITE_FIELD(f, sc->placed_ring);
+        WRITE_FIELD(f, sc->placed_slot);
+        WRITE_FIELD(f, sc->built_at_station);
+        WRITE_FIELD(f, sc->build_amount);
+        WRITE_FIELD(f, npc);
+        if (!write_actor_principal(f, &tow)) return false;
+    }
+    return true;
+}
+
+static bool read_scaffolds(FILE *f, world_t *w) {
+    uint8_t count;
+    READ_FIELD(f, count);
+    if (count > MAX_SCAFFOLDS) return false;
+    bool nascent[MAX_STATIONS] = {false};
+    for (int n = 0; n < count; n++) {
+        uint8_t i, type, state;
+        int16_t npc;
+        READ_FIELD(f, i);
+        if (i >= MAX_SCAFFOLDS || w->scaffolds[i].active) return false;
+        scaffold_t *sc = &w->scaffolds[i];
+        sc->active = true;
+        READ_FIELD(f, type);
+        READ_FIELD(f, state);
+        sc->module_type = (module_type_t)type;
+        sc->state = (scaffold_state_t)state;
+        READ_FIELD(f, sc->owner);
+        READ_FIELD(f, sc->pos);
+        READ_FIELD(f, sc->vel);
+        READ_FIELD(f, sc->radius);
+        READ_FIELD(f, sc->rotation);
+        READ_FIELD(f, sc->spin);
+        READ_FIELD(f, sc->age);
+        READ_FIELD(f, sc->placed_station);
+        READ_FIELD(f, sc->placed_ring);
+        READ_FIELD(f, sc->placed_slot);
+        READ_FIELD(f, sc->built_at_station);
+        READ_FIELD(f, sc->build_amount);
+        READ_FIELD(f, npc);
+        if (!read_actor_principal(f, &sc->pending_tow) ||
+            !scaffold_record_valid(w, sc, nascent)) return false;
+        scaffold_clear_tractor(sc);
+        bool player = sc->pending_tow.kind == ACTOR_PRINCIPAL_PLAYER;
+        if ((!player && sc->pending_tow.kind != ACTOR_PRINCIPAL_NONE) ||
+            npc < -1 || npc >= MAX_NPC_SHIPS || (player && npc >= 0) ||
+            (state == SCAFFOLD_TOWING) != (player || npc >= 0)) return false;
+        if (npc >= 0) {
+            if (!w->npc_ships[npc].active) return false;
+            scaffold_set_npc_tractor(sc, npc);
+        }
+    }
+    return true;
+}
+
 static bool world_save_payload(const world_t *w, FILE *f,
                                uint32_t output_version) {
     if (output_version != SAVE_VERSION &&
+        output_version != 88 &&
         output_version != 84 &&
         output_version != 81 &&
         output_version != 80)
@@ -3367,7 +3482,6 @@ static bool world_save_payload(const world_t *w, FILE *f,
      * asteroid slots are transient and are reconstructed from fragment pubs. */
     if (!write_ship_birth_assemblies(f, w)) return false;
     /* Asteroids: terrain remains derived from belt seed */
-    /* Scaffolds: removed in v24 — transient in-flight construction */
     /* v37: belt_seed (anchor for rock_pub derivation). v38: each
      * destroyed_rocks entry now carries a destroyed_at_ms timestamp;
      * the array is kept sorted ascending by rock_pub, so writing in
@@ -3519,6 +3633,8 @@ static bool world_save_payload(const world_t *w, FILE *f,
         }
     }
 
+    if (output_version >= 89 && !write_scaffolds(f, w)) return false;
+
     /* v78: bounded, server-only legacy ownership quarantine. Keep this
      * immediately before CRC2 so its corruption fixtures remain a stable
      * tail contract across later append-only sections. */
@@ -3626,6 +3742,10 @@ bool world_save_legacy_v81_for_test(
     const world_t *w,
     const char *path) {
     return world_save_version(w, path, 81);
+}
+
+bool world_save_legacy_v88_for_test(const world_t *w, const char *path) {
+    return world_save_version(w, path, 88);
 }
 
 bool world_save_legacy_v84_for_test(const world_t *w, const char *path) {
@@ -3982,6 +4102,8 @@ static bool world_load_payload(
         }
     }
     if (!world_fly_purchases_valid(w)) return false;
+    memset(w->scaffolds, 0, sizeof(w->scaffolds));
+    if (version >= 89 && !read_scaffolds(f, w)) return false;
 
     if (version >= 78) {
         if (!read_ownership_quarantine(
@@ -4251,7 +4373,6 @@ static bool world_load_payload(
         memset(w->fracture_claims, 0, sizeof(w->fracture_claims));
         memset(w->asteroid_origin, 0, sizeof(w->asteroid_origin));
     }
-    memset(w->scaffolds, 0, sizeof(w->scaffolds));
 
     if (version < 24) {
         /* First migration to v24. Full station data was loaded by
@@ -4415,6 +4536,12 @@ static bool world_load_payload(
      * Rebuild it from the loaded custody/manifest state before any UI,
      * pricing, replay digest, or automation can observe the world. */
     world_refresh_station_physical_inventories(w);
+    if (version >= 89) {
+        for (int i = 0; i < MAX_SCAFFOLDS; i++) {
+            int npc = scaffold_tractor_npc(&w->scaffolds[i]);
+            if (npc >= 0 && !world_scaffold_set_npc_tractor(w, i, npc)) return false;
+        }
+    }
     gossip_bootstrap_world_stations(w);
     *result = WORLD_LOAD_RESULT_OK;
     return true;
@@ -5733,9 +5860,15 @@ static void player_restore_tow_links(server_player_t *sp,
         (void)world_asteroid_set_player_tractor(w, idx, slot);
     }
     if (saved_scaffold >= 0 && saved_scaffold < MAX_SCAFFOLDS &&
-        w->scaffolds[saved_scaffold].active &&
-        !scaffold_has_tractor(&w->scaffolds[saved_scaffold])) {
-        (void)world_scaffold_set_player_tractor(w, saved_scaffold, slot);
+        w->scaffolds[saved_scaffold].active) {
+        scaffold_t *sc = &w->scaffolds[saved_scaffold];
+        actor_principal_t player;
+        if (sc->state == SCAFFOLD_TOWING && !scaffold_has_tractor(sc) &&
+            actor_principal_from_verified_player(sp, &player) &&
+            actor_principal_equal(&sc->pending_tow, &player) &&
+            world_scaffold_set_player_tractor(w, saved_scaffold, slot)) {
+            sc->pending_tow = actor_principal_none();
+        }
     }
 
     for (int tow_slot = 0; tow_slot < sp->ship->towed_pod_count; tow_slot++) {

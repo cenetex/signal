@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "persistence_generation.h"
 #include "sim_physics.h"
 #include "cargo_receipt_issue.h"
 #include "cargo_receipt_trust.h"
@@ -2699,6 +2700,61 @@ TEST(test_consumed_starter_refit_tombstone_survives_reload_and_posting) {
     remove(path);
 }
 
+TEST(test_save_scaffold_generation_and_verified_tow) {
+    WORLD_HEAP w = calloc(1, sizeof(*w));
+    WORLD_HEAP loaded = calloc(1, sizeof(*loaded));
+    ASSERT(w && loaded);
+    world_reset(w);
+    server_player_t *owner = &w->players[0];
+    player_init_ship(owner, w);
+    owner->connected = true;
+    test_save_set_verified_identity(owner, 0x71);
+    ASSERT(server_finalize_pubkey_identity(w, 0));
+    int loose = spawn_scaffold(w, MODULE_SIGNAL_RELAY, v2(550, 560), 0);
+    int held = spawn_scaffold(w, MODULE_SIGNAL_RELAY, owner->ship->pos, 0);
+    ASSERT(loose >= 0 && held >= 0);
+    w->scaffolds[loose].vel = v2(-6, 7);
+    w->scaffolds[held].state = SCAFFOLD_TOWING;
+    ASSERT(world_scaffold_set_player_tractor(w, held, 0));
+    bool slots[MAX_PLAYERS] = {true};
+    persistence_generation_paths_t saved;
+    const char *root = TMP("scaffold_generation");
+    ASSERT(persistence_generation_commit(root, NULL, w, slots,
+                PERSISTENCE_GENERATION_FAULT_NONE, &saved));
+    ASSERT_EQ_INT(persistence_generation_resolve(root, &saved), PERSISTENCE_GENERATION_CURRENT);
+    world_reset(loaded);
+    ASSERT(station_catalog_load_all(loaded->stations, MAX_STATIONS, saved.catalog_dir) > 0);
+    ASSERT(world_load(loaded, saved.world_path));
+    ASSERT(loaded->scaffolds[loose].active);
+    ASSERT_EQ_INT(loaded->scaffolds[loose].state, SCAFFOLD_LOOSE);
+    ASSERT_EQ_FLOAT(loaded->scaffolds[loose].pos.x, 550, 0.001f);
+    ASSERT_EQ_FLOAT(loaded->scaffolds[loose].vel.y, 7, 0.001f);
+    ASSERT(loaded->scaffolds[held].active);
+    ASSERT(!scaffold_has_tractor(&loaded->scaffolds[held]));
+    server_player_t *other = &loaded->players[0];
+    player_init_ship(other, loaded);
+    other->id = 0;
+    other->connected = true;
+    test_save_set_verified_identity(other, 0x74);
+    ASSERT(server_finalize_pubkey_identity(loaded, 0));
+    world_tow_links_reconcile(loaded);
+    ASSERT_EQ_INT(other->ship->towed_scaffold, -1);
+    server_player_t *back = &loaded->players[1];
+    player_init_ship(back, loaded);
+    back->id = 1;
+    back->connected = true;
+    test_save_set_verified_identity(back, 0x71);
+    ASSERT(player_load_by_pubkey(back, loaded, saved.player_dir, owner->pubkey));
+    ASSERT_EQ_INT(back->ship->towed_scaffold, held);
+    ASSERT_EQ_INT(scaffold_tractor_player(&loaded->scaffolds[held]), 1);
+    ASSERT_EQ_INT(loaded->scaffolds[held].state, SCAFFOLD_TOWING);
+
+    ASSERT(world_save_legacy_v88_for_test(w, TMP("old_no_scaffolds.sav")));
+    ASSERT(world_load(loaded, TMP("old_no_scaffolds.sav")));
+    ASSERT(!loaded->scaffolds[held].active);
+    remove(TMP("old_no_scaffolds.sav"));
+}
+
 TEST(test_cargo_pod_owner_survives_restart_and_slot_reuse) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
@@ -3194,7 +3250,7 @@ TEST(test_v81_cargo_pod_player_slot_migrates_to_bound_quarantine) {
              * v85: +4B empty FLY purchase count. */
 /* v87 adds a 33-byte borrower principal per durable hull.
  * v88 replaces four-byte float time with four-byte uint32 tick (same size). */
-#define EXPECTED_SAVE_SIZE 851710
+#define EXPECTED_SAVE_SIZE 851711
 
 TEST(test_save_file_size_stable) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
@@ -3232,7 +3288,7 @@ TEST(test_save_header_golden_bytes) {
     ASSERT_EQ_INT((int)fread(&spawn_timer, 4, 1, f), 1);
     fclose(f);
     ASSERT_EQ_INT((int)magic, (int)0x5349474E);    /* "SIGN" */
-    ASSERT_EQ_INT((int)version, 88);
+    ASSERT_EQ_INT((int)version, 89);
     ASSERT(rng != 0);  /* seed is set */
     ASSERT_EQ_INT(tick, 123u);
     ASSERT_EQ_FLOAT(spawn_timer, 0.0f, 0.001f);
@@ -4335,7 +4391,7 @@ TEST(test_world_load_rejects_nonfinite_time_and_station_count) {
     ASSERT(world != NULL);
     world_reset(world);
 
-    ASSERT(world_save(world, path));
+    ASSERT(world_save_legacy_v88_for_test(world, path));
     /* v87 has the same layout as v88 except for the clock field. */
     ASSERT(test_patch_file_u32(path, 4, 87u));
     ASSERT(test_patch_file_u32(
@@ -4412,7 +4468,7 @@ TEST(test_world_clock_migrates_frozen_legacy_save) {
     ASSERT(world && loaded);
     world_reset(world);
     world->tick = 39458827u; /* true elapsed tick is absent from legacy disk */
-    ASSERT(world_save(world, path));
+    ASSERT(world_save_legacy_v88_for_test(world, path));
     /* v87 -> v88 changed only the meaning of this four-byte header field.
      * Build a CRC-valid legacy file whose float accumulator already froze. */
     float frozen_time = 262144.0f;
@@ -4568,6 +4624,7 @@ void register_save_persistence_tests(void) {
     RUN(test_world_load_current_backfills_missing_starter_refit_order);
     RUN(test_world_load_v80_backfills_missing_starter_refit_order);
     RUN(test_consumed_starter_refit_tombstone_survives_reload_and_posting);
+    RUN(test_save_scaffold_generation_and_verified_tow);
     RUN(test_cargo_pod_owner_survives_restart_and_slot_reuse);
     RUN(test_unattributed_cargo_tow_is_not_rebound_after_restart);
     RUN(test_v81_writer_rejects_offline_stable_cargo_owner);
