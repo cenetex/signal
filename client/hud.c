@@ -3313,6 +3313,7 @@ float ui_window_height(void) {
 float ui_scale(void) {
     float width = ui_window_width();
     float height = ui_window_height();
+    if (width < 560.0f) return 1.24f;
     if ((width < 900.0f) || (height < 620.0f)) {
         return UI_SCALE_TIGHT;
     }
@@ -3421,6 +3422,20 @@ void get_station_panel_rect(float* x, float* y, float* width, float* height) {
         available_h = fmaxf(64.0f, screen_h - (hud_margin * 2.0f));
     float panel_height = fminf(compact ? STATION_PANEL_COMPACT_HEIGHT : STATION_PANEL_HEIGHT,
                                available_h);
+    if (g.input.mobile_station_top > 0) {
+        float top = (float)g.input.mobile_station_top / ui_scale();
+        float bottom = 118.0f / ui_scale();
+        if (ui_window_height() < 520.0f && ui_window_width() >= 640.0f) {
+            panel_width = fminf(panel_width, screen_w - 320.0f / ui_scale());
+            top = hud_margin;
+            bottom = 58.0f / ui_scale();
+        }
+        *x = (screen_w - panel_width) * 0.5f;
+        *y = top;
+        *width = panel_width;
+        *height = fmaxf(96.0f, screen_h - top - bottom);
+        return;
+    }
     float panel_x = (screen_w - panel_width) * 0.5f;
     float min_y = hud_margin + top_reserved;
     float max_y = screen_h - hud_margin - bottom_reserved - panel_height;
@@ -4128,6 +4143,7 @@ enum {
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_INPUT = 59,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_FOREIGN = 60,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED = 61,
+    SMOKE_LOOP_STATE_STOCKED_YARD = 62,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4685,6 +4701,33 @@ static int smoke_apply_loop_state(int state) {
     switch (state) {
     case SMOKE_LOOP_STATE_CLEAR:
         return 1;
+    case SMOKE_LOOP_STATE_STOCKED_YARD: {
+        g.local_server.active = false;
+        station_t *st = &g.world.stations[0];
+        st->signal_range = 6000.0f;
+        st->signal_connected = true;
+        st->module_count = 1;
+        st->modules[0] = (station_module_t){.type = MODULE_SHIPYARD, .ring = 1};
+        st->pending_ship_build_count = 0;
+        shipyard_bill_t bill = {0};
+        if (!shipyard_hull_bill(HULL_CLASS_DRONE_CARGO, &bill)) return 0;
+        for (int c = 0; c < COMMODITY_COUNT; c++) {
+            int n = bill.units[c];
+            if (!n) continue;
+            if (station_finished_mint(st, (commodity_t)c, n, NULL) != n) return 0;
+            int slot = st->module_count++;
+            st->modules[slot] = (station_module_t){
+                .type = MODULE_HOPPER, .commodity = (commodity_t)c, .ring = 1, .slot = slot,
+            };
+        }
+        smoke_set_onboarding_economy_progress(true, true, true);
+        sp->ship->pos = st->pos;
+        sp->docked = true;
+        g.was_docked = true;
+        g.station_view = STATION_VIEW_YARD;
+        g.dock_settle_timer = 0.0f;
+        return 1;
+    }
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_ACTIVE:
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_INACTIVE:
         if (g.world.station_count <= 2 ||
@@ -5925,6 +5968,12 @@ void draw_hud_panels(void) {
 
             float x = inner_x + 6.0f;
 
+            if (panel_w < 440.0f) {
+                sdtx_color3b(PAL_TEXT_SECONDARY);
+                sdtx_pos(ui_text_pos(inner_x), ui_text_pos(label_y));
+                sdtx_printf("HULL %d/%d  CARGO %d/%d", hull_n, hull_m, carg_n, carg_m);
+                return;
+            }
             /* HULL label */
             sdtx_color3b(PAL_TEXT_FADED);
             sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
@@ -6179,9 +6228,9 @@ void draw_hud(void) {
     get_flight_hud_rects(&top_x, &top_y, &top_w, &top_h, &bottom_x, &bottom_y, &bottom_w, &bottom_h);
     float top_text_x = ui_text_pos(top_x + 16.0f);
     float top_row_0 = ui_text_pos(top_y + 16.0f);
-    float top_row_1 = ui_text_pos(top_y + (compact ? 24.0f : 30.0f));
-    float top_row_2 = ui_text_pos(top_y + (compact ? 32.0f : 44.0f));
-    float top_row_3 = ui_text_pos(top_y + (compact ? 40.0f : 58.0f));
+    float top_row_1 = ui_text_pos(top_y + (compact ? 32.0f : 30.0f));
+    float top_row_2 = ui_text_pos(top_y + (compact ? 48.0f : 44.0f));
+    float top_row_3 = ui_text_pos(top_y + (compact ? 64.0f : 58.0f));
     char message_label[32] = { 0 };
     char message_text[320] = { 0 };
     /* Up to 4 wrapped lines for the subtitle. Long station hails land
@@ -6332,14 +6381,13 @@ void draw_hud(void) {
                     snprintf(full_msg, sizeof(full_msg), "%s", message_lines[li]);
                 float msg_w = (float)strlen(full_msg) * cell;
                 float msg_x = (screen_w * 0.5f - msg_w * 0.5f) / cell;
-                /* Stack upward so the newest line sits at the panel bottom. */
-                /* Touch actions occupy the lower sides of the screen. Keep
-                 * the guide above them in portrait; landscape has a clear
-                 * center lane above its bottom controls. Values are CSS px. */
-                float bottom_gap = onboarding_uses_touch_controls()
-                    ? (ui_window_height() < 520.0f ? 100.0f : 285.0f) / ui_scale()
-                    : 32.0f;
-                float msg_y = (screen_h - bottom_gap - (float)(count - 1 - vi) * cell * 1.25f) / cell;
+                bool touch = onboarding_uses_touch_controls();
+                float bottom_gap = touch ? 100.0f / ui_scale() : 32.0f;
+                float msg_y = (screen_h - bottom_gap) / cell - (float)(count - 1 - vi) * 1.25f;
+                if (touch && ui_window_height() >= 520.0f) {
+                    msg_x = ui_text_pos(top_x);
+                    msg_y = ui_text_pos(top_y + top_h + 34.0f) + (float)vi * 2.0f;
+                }
                 sdtx_pos(msg_x, msg_y);
                 sdtx_color3b(message_r, message_g, message_b);
                 sdtx_puts(full_msg);

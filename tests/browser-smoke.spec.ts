@@ -3341,6 +3341,62 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('station hails advance worker story once and in order over the wire', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'mock transport requires the local browser bundle');
+    await installAuthFixture(page);
+    const remoteUrl = 'ws://signal-story.invalid/ws';
+    let hail: (station: number) => void = () => { throw new Error('not connected'); };
+    await page.routeWebSocket(remoteUrl, ws => {
+      hail = station => ws.send(Buffer.from([0x25, station, 0, 0, 0, 0, 0xff]));
+      ws.onMessage(message => {
+        const packet = Buffer.from(message);
+        if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+        if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+      });
+      ws.send(Buffer.from([0x01, 0x00]));
+      ws.send(protocolInfoPacket(currentProtocolVersion));
+    });
+    await page.goto(`/play.html?smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    const progress = async () => (await wasmNumber(page, 'signal_debug_player_progress')) & 0xff;
+    expect(await progress()).toBe(0);
+    hail(1);
+    hail(2);
+    hail(2);
+    await expect.poll(progress).toBe(1);
+    hail(1);
+    await expect.poll(progress).toBe(3);
+  });
+
+  for (const [control, expected] of [['auto', 90], ['hull2', 96]] as const) {
+    test(`stocked YARD sends only the selected touch action for ${control}`, async ({ page }) => {
+      test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
+      await page.setViewportSize({ width: 390, height: 760 });
+      await installAuthFixture(page);
+      const actions: number[] = [];
+      const remoteUrl = 'ws://signal-yard.invalid/ws';
+      await page.routeWebSocket(remoteUrl, ws => {
+        ws.onMessage(message => {
+          const packet = Buffer.from(message);
+          if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+          if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+          if (packet[0] === 0x33 && packet[9] === 9) actions.push(packet[12]);
+        });
+        ws.send(Buffer.from([0x01, 0x00]));
+        ws.send(protocolInfoPacket(currentProtocolVersion));
+      });
+      await page.goto(`/play.html?touch=1&smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+      await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+      await setSmokeLoopState(page, 62);
+      await setSmokeLoopState(page, -1);
+      await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      await expect(page.locator('[data-control="auto"]')).toBeVisible();
+      await expectTouchControlsFit(page);
+      await page.locator(`[data-control="${control}"]`).click();
+      await expect.poll(() => actions).toEqual([expected]);
+    });
+  }
+
   test('remote empty tractor tap sends pickup input through the websocket', async ({ page }) => {
     test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
     await installAuthFixture(page);
@@ -4004,24 +4060,20 @@ test.describe('Browser smoke tests', () => {
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const touchScriptSrc = await page.locator('script[src*="signal-touch-controls.js"]').getAttribute('src');
     expect(touchScriptSrc).toMatch(/[?&]v=/);
-    const primaryControls = ['use', 'fire', 'thrust', 'tractor', 'brake', 'scan', 'auto', 'plan', 'cycle', 'boost', 'left', 'right'];
-    const stationControls = ['tab', 'page', 'sell', 'repair', 'laser', 'cargo', 'tractorUpgrade', 'one', 'two', 'three', 'four', 'five', 'lineage', 'lineageProof', 'back'];
+    const primaryControls = ['left', 'right', 'thrust', 'brake', 'boost'];
+    const stationControls = ['tab'];
 
     await expect
       .poll(async () => (await mobileControlFlags(page)) & mobileFlag.docked, { timeout: 5_000 })
       .toBe(mobileFlag.docked);
     await expect(page.locator('[data-control="use"]')).toHaveText('Launch');
-    await expect(page.locator('[data-control="left"]')).toBeVisible();
-    await expect(page.locator('[data-control="left"]')).toBeDisabled();
-    await expect(page.locator('[data-control="thrust"]')).toBeVisible();
-    await expect(page.locator('[data-control="thrust"]')).toBeDisabled();
+    await expect(page.locator('[data-control="left"]')).toBeHidden();
+    await expect(page.locator('[data-control="thrust"]')).toBeHidden();
     await expect(page.locator('[data-control="tab"]')).toBeVisible();
     await expect(page.locator('[data-control="tab"]')).toHaveText('Panel');
-    await expect(page.locator('[data-control="page"]')).toBeVisible();
-    await expect(page.locator('[data-control="page"]')).toBeDisabled();
+    await expect(page.locator('[data-control="page"]')).toBeHidden();
     await expect.poll(async () => stationPanelLabel(page)).toBe('SHIP');
     await expect.poll(async () => stationPanelLegend(page)).toBe('[R] repair  [M/C/T] refit  [TAB] panel');
-    const dockedPrimarySlots = await touchControlRects(page, primaryControls);
     const shipStationSlots = await touchControlRects(page, stationControls);
     await expectTouchControlsFit(page);
 
@@ -4078,7 +4130,7 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="brake"]')).toBeVisible();
     await expect(page.locator('[data-control="thrust"]')).toBeEnabled();
     await expect(page.locator('[data-control="tab"]')).toBeHidden();
-    expectTouchControlsKeepSlots(dockedPrimarySlots, await touchControlRects(page, primaryControls), primaryControls);
+    const flightSlots = await touchControlRects(page, primaryControls);
     await expectTouchControlsFit(page);
 
     await page.locator('[data-control="plan"]').click();
@@ -4088,8 +4140,8 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="plan"]')).toHaveText('Exit');
     await expect(page.locator('[data-control="cycle"]')).toBeVisible();
     await expect(page.locator('[data-control="cycle"]')).toBeEnabled();
-    await expect(page.locator('[data-control="fire"]')).toBeVisible();
-    await expect(page.locator('[data-control="fire"]')).toBeDisabled();
+    await expect(page.locator('[data-control="fire"]')).toBeHidden();
+    expectTouchControlsKeepSlots(flightSlots, await touchControlRects(page, primaryControls), primaryControls);
     await expectTouchControlsFit(page);
 
     await page.setViewportSize({ width: 844, height: 390 });

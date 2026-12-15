@@ -143,6 +143,13 @@ bool station_production_summary(char *out, size_t out_size);
 bool station_credit_perception_summary(char *out, size_t out_size);
 bool station_remembered_work_summary(char *out, size_t out_size);
 void station_panel_sample_current(input_intent_t *intent);
+enum { YARD_HULL_COUNT = 6, YARD_KIT_COUNT = 9 };
+typedef struct {
+    sapp_keycode key;
+    hull_class_t hull;
+} yard_hull_t;
+extern const yard_hull_t yard_hulls[YARD_HULL_COUNT];
+int station_yard_kits(const station_t *st, module_type_t kits[YARD_KIT_COUNT]);
 const char *module_consequence_label(module_type_t type);
 
 enum {
@@ -252,6 +259,8 @@ void trade_page_range(const trade_row_t *rows, int row_count,
 typedef struct {
     bool key_down[KEY_COUNT];
     bool key_pressed[KEY_COUNT];
+    bool mobile_auto_pressed;
+    int mobile_station_top;
     float tractor_press_time;  /* client monotonic time when Space was pressed */
     bool tractor_press_active;
     bool tractor_press_had_tow; /* a short press releases only an existing tow */
@@ -842,8 +851,8 @@ bool client_local_public_actor_id(public_actor_id_t *out);
 #define HUD_MARGIN 28.0f
 #define HUD_TOP_PANEL_WIDTH 332.0f
 #define HUD_TOP_PANEL_HEIGHT 78.0f
-#define HUD_TOP_PANEL_COMPACT_WIDTH 252.0f
-#define HUD_TOP_PANEL_COMPACT_HEIGHT 64.0f
+#define HUD_TOP_PANEL_COMPACT_WIDTH 336.0f
+#define HUD_TOP_PANEL_COMPACT_HEIGHT 82.0f
 #define HUD_BOTTOM_PANEL_HEIGHT 32.0f
 #define HUD_BOTTOM_PANEL_WIDTH 560.0f
 #define HUD_BOTTOM_PANEL_COMPACT_WIDTH 344.0f

@@ -2104,6 +2104,28 @@ int station_shipyard_material_available_local(const station_t *st,
     return total;
 }
 
+const yard_hull_t yard_hulls[YARD_HULL_COUNT] = {
+    { SAPP_KEYCODE_U, HULL_CLASS_DRONE_TRACTOR },
+    { SAPP_KEYCODE_I, HULL_CLASS_DRONE_LASER },
+    { SAPP_KEYCODE_O, HULL_CLASS_DRONE_CARGO },
+    { SAPP_KEYCODE_Z, HULL_CLASS_NPC_MINER },
+    { SAPP_KEYCODE_X, HULL_CLASS_HAULER },
+    { SAPP_KEYCODE_V, HULL_CLASS_MINER },
+};
+
+int station_yard_kits(const station_t *st, module_type_t kits[YARD_KIT_COUNT]) {
+    int n = 0;
+    if (!st) return 0;
+    for (int t = 0; t < MODULE_COUNT && n < YARD_KIT_COUNT; t++) {
+        module_type_t kit = (module_type_t)t;
+        if (module_kind(kit) != MODULE_KIND_NONE &&
+            station_can_order_scaffold(st, kit) &&
+            module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit))
+            kits[n++] = kit;
+    }
+    return n;
+}
+
 bool station_shipyard_can_commission_hull_local(const station_t *st,
                                                 hull_class_t hull_class)
 {
@@ -3327,7 +3349,7 @@ static float draw_station_gossip_rows(const station_t *st,
 
     const uint8_t COL_MEMORY[3] = { PAL_CONTRACT_READY };
     const uint8_t COL_DIM[3]    = { PAL_TEXT_FADED };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += compact ? 8.0f : 12.0f;
     my += draw_section_header(cx, my, inner_right, "OVERHEARD", HDR_TRADE);
@@ -3385,7 +3407,7 @@ static float draw_station_route_history_rows(const station_t *st,
 
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_SECONDARY };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += compact ? 8.0f : 12.0f;
     my += draw_section_header(cx, my, inner_right, "HISTORY", HDR_TRADE);
@@ -3417,7 +3439,7 @@ static float draw_station_policy_rows(const station_t *st,
 
     const uint8_t COL_POLICY[3] = { PAL_TRADE_POLICY };
     const uint8_t COL_DIM[3]    = { PAL_TEXT_FADED };
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
 
     my += draw_section_header(cx, my, inner_right, "POLICY", HDR_TRADE);
 
@@ -3902,7 +3924,7 @@ static float draw_station_arrival_brief(const station_t *st,
             }
             onboarding_format_controls(heading, sizeof(heading));
             float y = panel_y + 78.0f;
-            float step = compact ? 14.0f : 15.0f;
+            float step = compact ? 16.0f : 15.0f;
             float x = panel_x + 20.0f;
             int chars = (int)floorf((panel_w - 40.0f) / 8.0f);
             if (chars < 1) chars = 1;
@@ -3974,7 +3996,7 @@ static float draw_station_memory_summary(const station_t *st,
                                          float inner_right,
                                          bool compact)
 {
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_FADED };
     char known[112];
@@ -4035,7 +4057,7 @@ static void draw_history_view(const station_ui_state_t *ui,
     uint8_t filter = g.history_filter <= 3 ? g.history_filter : 0;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
-    const float row_h = compact ? 14.0f : 15.0f;
+    const float row_h = compact ? 16.0f : 15.0f;
     const uint8_t COL_HISTORY[3] = { PAL_TRADE_HISTORY };
     const uint8_t COL_DIM[3]     = { PAL_TEXT_SECONDARY };
     const uint8_t COL_FADED[3]   = { PAL_TEXT_FADED };
@@ -4276,7 +4298,7 @@ static void draw_trade_view(const station_ui_state_t *ui,
 {
     const station_t *st = ui->station;
     const ship_t *ship = LOCAL_PLAYER.ship;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
     const uint8_t COL_GAIN[3]  = { PAL_TRADE_GAIN };  /* + sell: green */
@@ -4689,7 +4711,7 @@ static void draw_verbs_view(const station_ui_state_t *ui,
 {
     const station_t *st = ui->station;
     const ship_t *ship = LOCAL_PLAYER.ship;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
     float panel_x = 0.0f, panel_y = 0.0f, panel_w = 0.0f, panel_h = 0.0f;
@@ -5117,7 +5139,7 @@ static void draw_contracts_view(const station_ui_state_t *ui,
                                 bool compact)
 {
     (void)inner_w;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
 
@@ -5347,7 +5369,7 @@ static void draw_yard_view(const station_ui_state_t *ui,
     const station_t *st = ui->station;
     float inner_right = cx + inner_w - 36.0f;
     float my = cy;
-    float row_h = compact ? 14.0f : 15.0f;
+    float row_h = compact ? 16.0f : 15.0f;
     float panel_x = 0.0f, panel_y = 0.0f, panel_w = 0.0f, panel_h = 0.0f;
     get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
     (void)panel_x;
@@ -5374,24 +5396,13 @@ static void draw_yard_view(const station_ui_state_t *ui,
                 "[Z/X/V] ships");
     my += row_h;
 
-    static const struct {
-        const char *key;
-        hull_class_t hull;
-    } hull_rows[] = {
-        { "U", HULL_CLASS_DRONE_TRACTOR },
-        { "I", HULL_CLASS_DRONE_LASER },
-        { "O", HULL_CLASS_DRONE_CARGO },
-        { "Z", HULL_CLASS_NPC_MINER },
-        { "X", HULL_CLASS_HAULER },
-        { "V", HULL_CLASS_MINER },
-    };
-    for (size_t i = 0; i < sizeof(hull_rows) / sizeof(hull_rows[0]); i++) {
+    for (size_t i = 0; i < YARD_HULL_COUNT; i++) {
         if (!station_row_has_room(my, row_h, content_bottom)) {
             draw_more_rows_hint(cx, my, "more yard rows hidden");
             return;
         }
         shipyard_bill_t bill = {0};
-        (void)shipyard_hull_bill(hull_rows[i].hull, &bill);
+        (void)shipyard_hull_bill(yard_hulls[i].hull, &bill);
         int have_frames =
             station_shipyard_material_available_local(st, COMMODITY_FRAME);
         int have_lasers =
@@ -5401,10 +5412,10 @@ static void draw_yard_view(const station_ui_state_t *ui,
         int have_engines =
             station_shipyard_material_available_local(st, COMMODITY_ENGINE_MODULE);
         bool ready = station_shipyard_can_commission_hull_local(
-            st, hull_rows[i].hull);
+            st, yard_hulls[i].hull);
         char left[64], right[48];
-        snprintf(left, sizeof(left), "[%s] %s",
-                 hull_rows[i].key, ship_loadout_name(hull_rows[i].hull));
+        snprintf(left, sizeof(left), "[%c] %s",
+                 (int)yard_hulls[i].key, ship_loadout_name(yard_hulls[i].hull));
         snprintf(right, sizeof(right), "%d/%df %d/%dl %d/%dt %d/%de",
                  have_frames, bill.units[COMMODITY_FRAME],
                  have_lasers, bill.units[COMMODITY_LASER_MODULE],
@@ -5785,7 +5796,8 @@ void draw_station_services(const station_ui_state_t* ui) {
     bool compact = ui_is_compact();
 
     draw_header_band(ui, panel_x, panel_y, panel_w, compact);
-    float brief_h = draw_station_arrival_brief(ui->station, panel_x, panel_y,
+    float brief_h = compact && g.station_view != STATION_VIEW_DOCK
+        ? 0.0f : draw_station_arrival_brief(ui->station, panel_x, panel_y,
                                                panel_w, compact);
 
     /* View content begins below the 3-line header (last line at panel_y+58)
@@ -5817,7 +5829,7 @@ void draw_station_services(const station_ui_state_t* ui) {
         const float cell_w = 8.0f;
         float ty = content_top + 2.0f;
         float tx = cx;
-        bool tight_tabs = compact && panel_w < 280.0f;
+        bool tight_tabs = compact && panel_w < 455.0f;
         /* Record active tab geometry so we can draw the latch after the
          * text pass (so the quad doesn't clobber glyphs). */
         float active_x0 = 0.0f, active_x1 = 0.0f;
@@ -5830,8 +5842,8 @@ void draw_station_services(const station_ui_state_t* ui) {
             bool active = (panel->view == g.station_view);
             char cell[20];
             if (tight_tabs) {
-                snprintf(cell, sizeof(cell), active ? "[%c]" : " %c ",
-                         panel->label[0]);
+                if (active) snprintf(cell, sizeof(cell), "[%s]", panel->label);
+                else snprintf(cell, sizeof(cell), " %c ", panel->label[0]);
             } else {
                 snprintf(cell, sizeof(cell), active ? "[%s]" : " %s ",
                          panel->label);
@@ -5884,6 +5896,15 @@ void draw_station_services(const station_ui_state_t* ui) {
     } else if (active_panel && active_panel->draw_fn)
         active_panel->draw_fn(ui, cx, cy, inner_w, compact);
 
+    if (g.station_view == STATION_VIEW_YARD && g.notice_timer > 0.0f) {
+        char fit[96];
+        ui_fit_text(g.notice, (int)((panel_w - 40.0f) / 8.0f), fit, sizeof(fit));
+        sdtx_color3b(PAL_STATION_HINT);
+        sdtx_pos(ui_text_pos(panel_x + 20.0f), ui_text_pos(panel_y + panel_h - 56.0f));
+        sdtx_puts(fit);
+        return;
+    }
+    if (onboarding_uses_touch_controls()) return;
     char dynamic_hint[96];
     const char *hint = station_panel_legend_text(
         active_panel ? active_panel->view : STATION_VIEW_DOCK,
