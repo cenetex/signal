@@ -6278,17 +6278,17 @@ void draw_hud(void) {
     snprintf(band, sizeof(band), "%s %d%%", sig_band, sig_pct);
     const char *cs = net_local_callsign();
     const char *tag = (cs && *cs) ? cs : "SHIP";
-    float cell = content_w >= 255.0f ? 9.0f : 8.0f;
-    sdtx_canvas(screen_w * 8 / cell, screen_h * 8 / cell);
-    sdtx_pos(left / cell, (top_y + 10) / cell);
+    float header_cell = content_w >= 255.0f ? 9.0f : 8.0f;
+    sdtx_canvas(screen_w * 8 / header_cell, screen_h * 8 / header_cell);
+    sdtx_pos(left / header_cell, (top_y + 10) / header_cell);
     sdtx_color3b(PAL_SIGNAL_MINT);
-    int cols = (int)(content_w / cell) - (int)strlen(band) - 1;
+    int cols = (int)(content_w / header_cell) - (int)strlen(band) - 1;
     sdtx_printf("%.*s", cols, tag);
     if ((int)strlen(tag) + 10 < cols) {
         sdtx_color3b(PAL_TEXT_SECONDARY);
         sdtx_puts(" // FLIGHT");
     }
-    sdtx_pos((left + content_w) / cell - strlen(band), (top_y + 10) / cell);
+    sdtx_pos((left + content_w) / header_cell - strlen(band), (top_y + 10) / header_cell);
     sdtx_color3b(sig_r, sig_g, sig_b);
     sdtx_puts(band);
     hud_instruments(left, top_y + 28, content_w);
