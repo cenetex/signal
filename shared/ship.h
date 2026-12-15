@@ -8,6 +8,8 @@
  * intent stays readable at the use site. Slice 1 of ship/NPC unify. */
 const hull_def_t* hull_def_for_class(hull_class_t hc);
 float             hull_max_for_class(hull_class_t hc);
+int               ship_hull_grade(hull_class_t hull_class);
+bool              ship_hull_can_upgrade(hull_class_t from, hull_class_t to);
 
 const hull_def_t* ship_hull_def(const ship_t* ship);
 const hull_def_t* npc_hull_def(const npc_ship_t* npc);

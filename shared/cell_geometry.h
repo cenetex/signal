@@ -36,6 +36,7 @@ enum {
 /* One physical edge length everywhere.  Larger assemblies are cell graphs or
  * render LOD groupings; they are never scaled-up primitive cells. */
 #define CELL_EDGE_LENGTH 18.0f
+#define CELL_PILOT_LENGTH 2.1f
 
 typedef enum {
     CELL_SHAPE_NONE = 0,
@@ -56,6 +57,9 @@ typedef enum {
     CELL_ROLE_WEAPON,
     CELL_ROLE_SENSOR,
     CELL_ROLE_BRACE,
+    CELL_ROLE_FAB,
+    CELL_ROLE_BERTH,
+    CELL_ROLE_RELAY,
 } cell_role_t;
 
 typedef enum {
@@ -67,6 +71,11 @@ typedef enum {
     CELL_LAYOUT_STATION_HUB_7,
     CELL_LAYOUT_CARGO_DRONE,
     CELL_LAYOUT_LASER_DRONE,
+    CELL_LAYOUT_TRIANGLE,
+    CELL_LAYOUT_HAULER_2,
+    CELL_LAYOUT_BUILDER,
+    CELL_LAYOUT_TENDER,
+    CELL_LAYOUT_HEAVY,
     CELL_LAYOUT_COUNT,
 } cell_layout_kind_t;
 
@@ -80,7 +89,7 @@ typedef struct {
     float y;
 } cell_point_t;
 
-/* A triangle occupies a named edge slot on its host volume cell: q/r names
+/* Except for a standalone pilot, a triangle occupies an edge slot: q/r names
  * the host and orientation names one of its six complete edges.  Hex cells
  * occupy the axial q/r coordinate and always serialize with orientation 0. */
 typedef struct {
@@ -130,6 +139,7 @@ cell_point_t cell_graph_center_of_mass(const cell_graph_t *graph);
 
 int cell_shape_strut_cost(cell_shape_t shape);
 int cell_shape_payload_capacity(cell_shape_t shape);
+int cell_node_payload_capacity(const cell_graph_t *graph, const cell_node_t *node);
 float cell_shape_shell_mass(cell_shape_t shape);
 bool cell_nodes_join(const cell_node_t *a, const cell_node_t *b);
 
