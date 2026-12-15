@@ -6396,13 +6396,7 @@ static bool serve_static_http(struct mg_connection *c,
 #include "fly_shop_http.inc"
 
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
-    if (ev == MG_EV_POLL) {
-        if (c->is_websocket) {
-            uint64_t now_ms = ev_data
-                ? *(uint64_t *)ev_data : mg_millis();
-            ws_service_connection(c, now_ms);
-        }
-    } else if (ev == MG_EV_WRITE) {
+    if (ev == MG_EV_WRITE) {
         int pid = server_connection_player_slot(c);
         if (pid >= 0 && ev_data) {
             long written = *(long *)ev_data;
@@ -8721,6 +8715,13 @@ int main(void) {
     float sim_accum = 0.0f;
 
     while (running) {
+        /* Mongoose decides write readiness before firing MG_EV_POLL. */
+        uint64_t service_now = mg_millis();
+        for (int pid = 0; pid < MAX_PLAYERS; ++pid) {
+            if (!ws_clients[pid].active) continue;
+            struct mg_connection *c = world.players[pid].connection->conn;
+            if (c && c->is_websocket) ws_service_connection(c, service_now);
+        }
         uint64_t poll_now = mg_millis();
         mg_mgr_poll(&mgr, server_poll_timeout_ms(
             poll_now, last_sim, last_state, last_world, last_ship,
