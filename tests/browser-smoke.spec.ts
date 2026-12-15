@@ -3216,6 +3216,13 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('keeps dock and launch in order across delayed poses and reconnect', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await loadGame(page, false, { singleplayer: true });
+    expect(await wasmNumber(page, 'signal_smoke_dock_state_ordering_check')).toBe(1);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });

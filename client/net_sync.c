@@ -1608,7 +1608,16 @@ void net_advance_cargo_pod_interpolation(float dt) {
     }
 }
 
+static uint32_t dock_transition_tick;
+
+void net_note_dock_transition(uint32_t server_tick) {
+    if (server_tick && (!dock_transition_tick ||
+                        replay_tick_after(server_tick, dock_transition_tick)))
+        dock_transition_tick = server_tick;
+}
+
 void net_reset_local_input_stream(void) {
+    dock_transition_tick = 0;
     g.pending_net_action = NET_ACTION_NONE;
     g.pending_net_buy_grade = MINING_GRADE_COUNT;
     g.pending_net_place_station = -1;
@@ -3506,6 +3515,10 @@ void apply_remote_player_state(const NetPlayerState* state) {
         !isfinite(state->angle)) return;
 
     if (state->player_id == net_local_id()) {
+        if (dock_transition_tick && state->server_tick) {
+            if (replay_tick_after(dock_transition_tick, state->server_tick)) return;
+            net_note_dock_transition(state->server_tick);
+        }
         /* Reconcile local prediction with server-authoritative position. */
         server_player_t* sp = &g.world.players[state->player_id];
         net_reconcile_pose_bits_t predicted_pose =
@@ -3578,7 +3591,8 @@ void apply_remote_player_state(const NetPlayerState* state) {
         }
 
         bool state_docked = (state->flags & 4) != 0;
-        if (state_docked && sp->docked) {
+        if (state_docked && (sp->docked || state->has_input_tick_ack ||
+                             g.action_predict_timer <= 0.0f)) {
             accept_docked_local_player_state(state, sp);
             return;
         }

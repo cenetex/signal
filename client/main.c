@@ -4837,6 +4837,52 @@ int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
 }
 
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_dock_state_ordering_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .has_input_tick_ack = true, .flags = 4, .server_tick = 150
+    };
+    g.local_server.active = false;
+    net_reset_local_input_stream();
+    apply_remote_player_state(&pose);
+    on_remote_action_result(1, 1, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 219);
+    NetPlayerShipState ship = {.player_id = pose.player_id};
+    apply_remote_player_ship(&ship);
+    pose.server_tick = 159;
+    apply_remote_player_state(&pose);
+    if (sp->docked) return 0;
+    on_remote_action_result(2, 2, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 251);
+    if (sp->docked) return 0;
+    ship.docked = true;
+    apply_remote_player_ship(&ship);
+    pose.flags = 0;
+    pose.server_tick = 240;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    sp->docked = false;
+    pose.flags = 4;
+    pose.server_tick = 269;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    pose.flags = 0;
+    pose.server_tick = 270;
+    apply_remote_player_state(&pose);
+    if (sp->docked) return 0;
+    net_reset_local_input_stream();
+    pose.server_tick = 1;
+    pose.flags = 4;
+    apply_remote_player_state(&pose);
+    return sp->docked && g.net_local_state_ready;
+}
+
 /* Isolated recovery gate: each case starts with a valid server pose and
  * one damaged local motion field. Keep this behind the local smoke setup. */
 EMSCRIPTEN_KEEPALIVE
@@ -5115,6 +5161,9 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             g.station_balance,
             (unsigned)g.net_action_queue_count);
     if (server_tick != 0) {
+        if (status == NET_ACTION_RESULT_OK &&
+            (action == NET_ACTION_DOCK || action == NET_ACTION_LAUNCH))
+            net_note_dock_transition(server_tick);
         net_observe_server_tick(server_tick);
         if (!g.net_prediction_tick_valid) {
             net_anchor_prediction_tick(server_tick, false);
