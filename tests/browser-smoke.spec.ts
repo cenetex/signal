@@ -3380,7 +3380,7 @@ test.describe('Browser smoke tests', () => {
           const packet = Buffer.from(message);
           if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
           if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
-          if (packet[0] === 0x04 && packet[2]) actions.push(packet[2]);
+          if (packet[0] === 0x33 && packet[9] === 9) actions.push(packet[12]);
         });
         ws.send(Buffer.from([0x01, 0x00]));
         ws.send(protocolInfoPacket(currentProtocolVersion));
@@ -3393,7 +3393,7 @@ test.describe('Browser smoke tests', () => {
       await expect(page.locator('[data-control="auto"]')).toBeVisible();
       await expectTouchControlsFit(page);
       await page.locator(`[data-control="${control}"]`).click();
-      await expect.poll(() => Array.from(new Set(actions))).toEqual([expected]);
+      await expect.poll(() => actions).toEqual([expected]);
     });
   }
 
