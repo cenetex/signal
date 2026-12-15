@@ -4031,24 +4031,20 @@ test.describe('Browser smoke tests', () => {
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const touchScriptSrc = await page.locator('script[src*="signal-touch-controls.js"]').getAttribute('src');
     expect(touchScriptSrc).toMatch(/[?&]v=/);
-    const primaryControls = ['use', 'fire', 'thrust', 'tractor', 'brake', 'scan', 'auto', 'plan', 'cycle', 'boost', 'left', 'right'];
-    const stationControls = ['tab', 'page', 'sell', 'repair', 'laser', 'cargo', 'tractorUpgrade', 'one', 'two', 'three', 'four', 'five', 'lineage', 'lineageProof', 'back'];
+    const primaryControls = ['left', 'right', 'thrust', 'brake', 'boost'];
+    const stationControls = ['tab'];
 
     await expect
       .poll(async () => (await mobileControlFlags(page)) & mobileFlag.docked, { timeout: 5_000 })
       .toBe(mobileFlag.docked);
     await expect(page.locator('[data-control="use"]')).toHaveText('Launch');
-    await expect(page.locator('[data-control="left"]')).toBeVisible();
-    await expect(page.locator('[data-control="left"]')).toBeDisabled();
-    await expect(page.locator('[data-control="thrust"]')).toBeVisible();
-    await expect(page.locator('[data-control="thrust"]')).toBeDisabled();
+    await expect(page.locator('[data-control="left"]')).toBeHidden();
+    await expect(page.locator('[data-control="thrust"]')).toBeHidden();
     await expect(page.locator('[data-control="tab"]')).toBeVisible();
     await expect(page.locator('[data-control="tab"]')).toHaveText('Panel');
-    await expect(page.locator('[data-control="page"]')).toBeVisible();
-    await expect(page.locator('[data-control="page"]')).toBeDisabled();
+    await expect(page.locator('[data-control="page"]')).toBeHidden();
     await expect.poll(async () => stationPanelLabel(page)).toBe('SHIP');
     await expect.poll(async () => stationPanelLegend(page)).toBe('[R] repair  [M/C/T] refit  [TAB] panel');
-    const dockedPrimarySlots = await touchControlRects(page, primaryControls);
     const shipStationSlots = await touchControlRects(page, stationControls);
     await expectTouchControlsFit(page);
 
@@ -4105,7 +4101,7 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="brake"]')).toBeVisible();
     await expect(page.locator('[data-control="thrust"]')).toBeEnabled();
     await expect(page.locator('[data-control="tab"]')).toBeHidden();
-    expectTouchControlsKeepSlots(dockedPrimarySlots, await touchControlRects(page, primaryControls), primaryControls);
+    const flightSlots = await touchControlRects(page, primaryControls);
     await expectTouchControlsFit(page);
 
     await page.locator('[data-control="plan"]').click();
@@ -4115,8 +4111,8 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="plan"]')).toHaveText('Exit');
     await expect(page.locator('[data-control="cycle"]')).toBeVisible();
     await expect(page.locator('[data-control="cycle"]')).toBeEnabled();
-    await expect(page.locator('[data-control="fire"]')).toBeVisible();
-    await expect(page.locator('[data-control="fire"]')).toBeDisabled();
+    await expect(page.locator('[data-control="fire"]')).toBeHidden();
+    expectTouchControlsKeepSlots(flightSlots, await touchControlRects(page, primaryControls), primaryControls);
     await expectTouchControlsFit(page);
 
     await page.setViewportSize({ width: 844, height: 390 });

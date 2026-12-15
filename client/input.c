@@ -43,7 +43,7 @@
  *
  *   [X]   Undocked → self-destruct (hold 1s; single-press no longer
  *         triggers).
- *   [O]   Any → toggle mining autopilot (signal-gated).
+ *   [O]   YARD → cargo drone. Else toggle mining autopilot (signal-gated).
  *   [V]   Undocked (strong signal) → hold to talk (pilot mic to NAV-7).
  *   [P] [ ] ]   Music controls (any context).
  *   [Shift]     Undocked → boost.
@@ -517,35 +517,22 @@ static void sample_station_tab(void) {
 void station_panel_input_yard(input_intent_t *intent) {
     if (!LOCAL_PLAYER.docked || g.station_view != STATION_VIEW_YARD) return;
     const station_t *st = current_station_ptr();
-    static const struct {
-        sapp_keycode key;
-        hull_class_t hull;
-    } ship_keys[] = {
-        { SAPP_KEYCODE_U, HULL_CLASS_DRONE_TRACTOR },
-        { SAPP_KEYCODE_I, HULL_CLASS_DRONE_LASER },
-        { SAPP_KEYCODE_O, HULL_CLASS_DRONE_CARGO },
-        { SAPP_KEYCODE_Z, HULL_CLASS_NPC_MINER },
-        { SAPP_KEYCODE_X, HULL_CLASS_HAULER },
-        { SAPP_KEYCODE_V, HULL_CLASS_MINER },
-    };
-    for (size_t i = 0; i < sizeof(ship_keys) / sizeof(ship_keys[0]); i++) {
-        if (!is_key_pressed(ship_keys[i].key)) continue;
+    for (size_t i = 0; i < YARD_HULL_COUNT; i++) {
+        if (!is_key_pressed(yard_hulls[i].key)) continue;
         if (st && st->pending_ship_build_count >= 4) {
             set_notice("Shipyard queue full.");
-        } else if (!station_shipyard_can_commission_hull_local(st, ship_keys[i].hull)) {
+        } else if (!station_shipyard_can_commission_hull_local(st, yard_hulls[i].hull)) {
             set_notice("Ship commission needs yard stock or hopper-staged pods.");
         } else {
             intent->commission_ship = true;
-            intent->commission_hull_class = ship_keys[i].hull;
+            intent->commission_hull_class = yard_hulls[i].hull;
         }
         return;
     }
-    int shown = 0;
-    for (int t = 0; t < MODULE_COUNT && shown < 9; t++) {
-        module_type_t kit = (module_type_t)t;
-        if (module_kind(kit) == MODULE_KIND_NONE) continue;
-        if (!station_can_order_scaffold(st, kit)) continue;
-        if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit)) continue;
+    module_type_t kits[YARD_KIT_COUNT];
+    int count = station_yard_kits(st, kits);
+    for (int shown = 0; shown < count; shown++) {
+        module_type_t kit = kits[shown];
         if (is_key_pressed(SAPP_KEYCODE_1 + shown)) {
             if (st->pending_scaffold_count >= 4) {
                 set_notice("Shipyard queue full.");
@@ -558,7 +545,6 @@ void station_panel_input_yard(input_intent_t *intent) {
             }
             return;
         }
-        shown++;
     }
 }
 

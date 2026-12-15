@@ -236,7 +236,7 @@
       ".signal-touch-controls *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}",
       ".signal-touch-button{pointer-events:auto;min-width:48px;min-height:44px;padding:0 7px;border:1px solid rgba(245,239,223,.22);border-radius:7px;background:rgba(8,7,6,.50);color:#f5efdf;font:700 10px/1.05 \"IBM Plex Mono\",\"SFMono-Regular\",ui-monospace,monospace;letter-spacing:0;text-transform:uppercase;box-shadow:0 6px 16px rgba(0,0,0,.24);backdrop-filter:blur(8px);touch-action:none;white-space:normal;overflow:hidden;word-break:break-word;transition:opacity .12s,border-color .12s,background .12s,color .12s}",
       ".signal-touch-stack[hidden]{display:none!important}",
-      ".signal-touch-button:disabled,.signal-touch-button.is-disabled{opacity:.34;background:rgba(8,7,6,.28);border-color:rgba(245,239,223,.12);box-shadow:none;color:rgba(245,239,223,.52)}",
+      ".signal-touch-button:disabled{display:none}",
       ".signal-touch-button:active,.signal-touch-button.is-held{background:rgba(128,255,213,.18);border-color:rgba(128,255,213,.72);color:#dffff4}",
       ".signal-touch-button:disabled:active,.signal-touch-button.is-disabled:active{background:rgba(8,7,6,.28);border-color:rgba(245,239,223,.12);color:rgba(245,239,223,.52)}",
       ".signal-touch-stack{position:absolute;display:grid;gap:7px;pointer-events:none}",
@@ -254,13 +254,13 @@
       ".signal-touch-secondary{right:var(--side);bottom:calc(var(--edge) + 232px);grid-template-columns:repeat(2,62px);grid-template-rows:38px}",
       ".signal-touch-secondary .plan{grid-column:1;grid-row:1}.signal-touch-secondary .cycle{grid-column:2;grid-row:1}",
       ".signal-touch-secondary .signal-touch-button{min-height:38px;font-size:9px;background:rgba(8,7,6,.36)}",
-      ".signal-touch-station{left:50%;top:var(--top-edge);transform:translateX(-50%);width:min(380px,calc(100vw - 20px));grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:36px;justify-content:center;gap:5px}",
-      ".signal-touch-station .signal-touch-button{min-width:0;min-height:38px;padding:0 5px;font-size:9px;background:rgba(8,7,6,.36)}",
-      ".signal-touch-station .wide{grid-column:span 2;min-width:0}",
-      ".signal-touch-station .tab{grid-column:1/span 2;grid-row:1}.signal-touch-station .page{grid-column:3/span 2;grid-row:1}.signal-touch-station .sell{grid-column:5/span 3;grid-row:1}",
-      ".signal-touch-station .repair{grid-column:1/span 2;grid-row:2}.signal-touch-station .laser{grid-column:3/span 2;grid-row:2}.signal-touch-station .cargo{grid-column:5/span 3;grid-row:2}",
-      ".signal-touch-station .tractorUpgrade{grid-column:1/span 2;grid-row:3}.signal-touch-station .one{grid-column:3;grid-row:3}.signal-touch-station .two{grid-column:4;grid-row:3}.signal-touch-station .three{grid-column:5;grid-row:3}.signal-touch-station .four{grid-column:6;grid-row:3}.signal-touch-station .five{grid-column:7;grid-row:3}",
-      ".signal-touch-station .lineage{grid-column:1/span 3;grid-row:4}.signal-touch-station .lineageProof{grid-column:4/span 2;grid-row:4}.signal-touch-station .back{grid-column:6/span 2;grid-row:4}",
+      ".signal-touch-station{left:50%;top:var(--top-edge);transform:translateX(-50%);width:min(540px,calc(100vw - 20px));display:flex;flex-wrap:wrap;gap:5px}",
+      ".signal-touch-station .signal-touch-button{flex:1 0 44px;height:44px;min-width:0;padding:0 3px;font-size:11px;background:rgba(8,16,21,.9)}",
+      ".signal-touch-station .wide{flex-basis:74px}.signal-touch-station .yard{flex-basis:84px;font-size:10px}",
+      ".signal-touch-station .tab{flex:0 0 72px;color:#80ffd5}",
+      ".is-docked .signal-touch-right{grid-template-rows:48px 42px}.is-docked .signal-touch-right .scan,.is-docked .signal-touch-right .auto{grid-row:2}",
+      ".is-docked .signal-touch-guide{bottom:var(--edge)}.is-recovery .signal-touch-guide{display:none}",
+      "@media (max-height:519px) and (min-width:640px){.is-docked .signal-touch-station{left:var(--left-side);transform:none;width:138px}.is-docked .signal-touch-station .signal-touch-button{flex-basis:64px;min-height:32px;height:34px;font-size:9px}.is-docked .signal-touch-guide{left:auto;right:var(--side);bottom:calc(var(--edge) + 104px)}}",
       ".signal-touch-guide{left:var(--left-side);bottom:calc(var(--edge) + 130px);width:110px}.signal-touch-guide .guide{min-height:38px}",
       ".signal-touch-recovery{left:50%;bottom:var(--edge);transform:translateX(-50%);width:min(360px,calc(100vw - 24px));grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}",
       ".signal-touch-recovery .signal-touch-button{min-width:0;min-height:52px;font-size:11px;background:rgba(8,7,6,.78)}",
@@ -370,10 +370,26 @@
     group.hidden = !visible;
   }
 
-  function setDigits(enabled, digitMask) {
-    ["one", "two", "three", "four", "five"].forEach(function (name, index) {
-      setButton(name, enabled && ((digitMask & (1 << index)) !== 0), String(index + 1));
+  var digits = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+  function yardLabel(action) {
+    var mod = gameModule();
+    if (!mod || typeof mod.ccall !== "function") return "";
+    return mod.ccall("signal_mobile_yard_label", "string", ["number"], [action]);
+  }
+
+  function setDigits(enabled, digitMask, yard) {
+    digits.forEach(function (name, index) {
+      var available = enabled && ((digitMask & (1 << index)) !== 0);
+      controls[name].classList.toggle("yard", yard);
+      var label = String(index + 1);
+      if (yard && available) label += " " + yardLabel(20 + index);
+      setButton(name, available, label);
     });
+    for (var i = 0; i < 6; i++) {
+      var hull = yard ? yardLabel(40 + i) : "";
+      setButton("hull" + i, !!hull, hull);
+    }
   }
 
   function useLabel(flags) {
@@ -475,11 +491,12 @@
     setButton("lineageProof", docked && tradeView && lineageOpen, "Story / Proof");
     setButton("back", docked && tradeView && lineageOpen, "Market");
 
-    var digitMask = (tradeView || workView || yardView) ? mobileDigitMask(flags) : 0;
-    setDigits(docked, digitMask);
+    setDigits(docked, mobileDigitMask(flags), yardView);
 
     reassertHeldControls();
     setGroupVisible(stationGroup, docked);
+    var top = docked && visible ? Math.ceil(stationGroup.getBoundingClientRect().bottom) + 8 : 0;
+    wasmCall("signal_mobile_station_top", null, ["number"], [top]);
   }
 
   var gamepadPrevConfirm = false;
@@ -571,11 +588,11 @@
     addButton(station, "laser", "Laser+", ACTION.fire, "tap", "wide");
     addButton(station, "cargo", "Hold+", ACTION.cargo, "tap", "wide");
     addButton(station, "tractorUpgrade", "Tow+", ACTION.tractorUpgrade, "tap", "wide");
-    addButton(station, "one", "1", ACTION.one, "tap", "");
-    addButton(station, "two", "2", ACTION.two, "tap", "");
-    addButton(station, "three", "3", ACTION.three, "tap", "");
-    addButton(station, "four", "4", ACTION.four, "tap", "");
-    addButton(station, "five", "5", ACTION.five, "tap", "");
+    digits.forEach(function (name, index) {
+      addButton(station, name, String(index + 1), 20 + index, "tap", "");
+    });
+    for (var i = 0; i < 6; i++)
+      addButton(station, "hull" + i, "", 40 + i, "tap", "yard");
     addButton(station, "lineage", "Lineage", ACTION.lineage, "tap", "lineage");
     addButton(station, "lineageProof", "Story / Proof", ACTION.lineageProof, "tap", "lineageProof");
     addButton(station, "back", "Market", ACTION.back, "tap", "back");

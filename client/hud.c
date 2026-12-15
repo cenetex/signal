@@ -3313,6 +3313,7 @@ float ui_window_height(void) {
 float ui_scale(void) {
     float width = ui_window_width();
     float height = ui_window_height();
+    if (width < 560.0f) return 1.24f;
     if ((width < 900.0f) || (height < 620.0f)) {
         return UI_SCALE_TIGHT;
     }
@@ -3421,6 +3422,20 @@ void get_station_panel_rect(float* x, float* y, float* width, float* height) {
         available_h = fmaxf(64.0f, screen_h - (hud_margin * 2.0f));
     float panel_height = fminf(compact ? STATION_PANEL_COMPACT_HEIGHT : STATION_PANEL_HEIGHT,
                                available_h);
+    if (g.input.mobile_station_top > 0) {
+        float top = (float)g.input.mobile_station_top / ui_scale();
+        float bottom = 118.0f / ui_scale();
+        if (ui_window_height() < 520.0f && ui_window_width() >= 640.0f) {
+            panel_width = fminf(panel_width, screen_w - 320.0f / ui_scale());
+            top = hud_margin;
+            bottom = 58.0f / ui_scale();
+        }
+        *x = (screen_w - panel_width) * 0.5f;
+        *y = top;
+        *width = panel_width;
+        *height = fmaxf(96.0f, screen_h - top - bottom);
+        return;
+    }
     float panel_x = (screen_w - panel_width) * 0.5f;
     float min_y = hud_margin + top_reserved;
     float max_y = screen_h - hud_margin - bottom_reserved - panel_height;
@@ -3463,7 +3478,7 @@ void get_flight_hud_rects(float* top_x, float* top_y, float* top_w, float* top_h
     float screen_h = ui_screen_height();
     bool compact = ui_is_compact();
     float hud_margin = compact ? 16.0f : HUD_MARGIN;
-    float top_width = fminf(compact ? HUD_TOP_PANEL_COMPACT_WIDTH : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
+    float top_width = fminf(compact ? 336.0f : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
     float top_height = compact ? HUD_TOP_PANEL_COMPACT_HEIGHT : HUD_TOP_PANEL_HEIGHT;
     float bottom_width = fminf(compact ? HUD_BOTTOM_PANEL_COMPACT_WIDTH : HUD_BOTTOM_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
     float bottom_height = compact ? 28.0f : HUD_BOTTOM_PANEL_HEIGHT;
@@ -5925,6 +5940,12 @@ void draw_hud_panels(void) {
 
             float x = inner_x + 6.0f;
 
+            if (panel_w < 440.0f) {
+                sdtx_color3b(PAL_TEXT_SECONDARY);
+                sdtx_pos(ui_text_pos(inner_x), ui_text_pos(label_y));
+                sdtx_printf("HULL %d/%d  CARGO %d/%d", hull_n, hull_m, carg_n, carg_m);
+                return;
+            }
             /* HULL label */
             sdtx_color3b(PAL_TEXT_FADED);
             sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
@@ -6178,10 +6199,10 @@ void draw_hud(void) {
     float message_h = 0.0f;
     get_flight_hud_rects(&top_x, &top_y, &top_w, &top_h, &bottom_x, &bottom_y, &bottom_w, &bottom_h);
     float top_text_x = ui_text_pos(top_x + 16.0f);
-    float top_row_0 = ui_text_pos(top_y + 16.0f);
+    float top_row_0 = ui_text_pos(top_y + (compact ? 8.0f : 16.0f));
     float top_row_1 = ui_text_pos(top_y + (compact ? 24.0f : 30.0f));
-    float top_row_2 = ui_text_pos(top_y + (compact ? 32.0f : 44.0f));
-    float top_row_3 = ui_text_pos(top_y + (compact ? 40.0f : 58.0f));
+    float top_row_2 = ui_text_pos(top_y + (compact ? 40.0f : 44.0f));
+    float top_row_3 = ui_text_pos(top_y + (compact ? 52.0f : 58.0f));
     char message_label[32] = { 0 };
     char message_text[320] = { 0 };
     /* Up to 4 wrapped lines for the subtitle. Long station hails land
@@ -6337,7 +6358,7 @@ void draw_hud(void) {
                  * the guide above them in portrait; landscape has a clear
                  * center lane above its bottom controls. Values are CSS px. */
                 float bottom_gap = onboarding_uses_touch_controls()
-                    ? (ui_window_height() < 520.0f ? 100.0f : 285.0f) / ui_scale()
+                    ? (ui_window_height() < 520.0f ? 100.0f : 316.0f) / ui_scale()
                     : 32.0f;
                 float msg_y = (screen_h - bottom_gap - (float)(count - 1 - vi) * cell * 1.25f) / cell;
                 sdtx_pos(msg_x, msg_y);

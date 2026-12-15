@@ -6201,17 +6201,8 @@ int signal_station_panel_digit_slot_count(void) {
         return n > 3 ? 3 : n;
     }
     case STATION_VIEW_YARD: {
-        if (!station_has_module(st, MODULE_SHIPYARD)) return 0;
-        int shown = 0;
-        for (int t = 0; t < MODULE_COUNT && shown < 5; t++) {
-            module_type_t kit = (module_type_t)t;
-            if (module_kind(kit) == MODULE_KIND_NONE) continue;
-            if (!station_has_module(st, kit)) continue;
-            if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit))
-                continue;
-            shown++;
-        }
-        return shown;
+        module_type_t kits[YARD_KIT_COUNT];
+        return station_yard_kits(st, kits);
     }
     case STATION_VIEW_HISTORY:
         return 4;
@@ -6261,16 +6252,12 @@ int signal_mobile_digit_mask(void) {
         break;
     }
     case STATION_VIEW_YARD: {
-        if (!station_has_module(st, MODULE_SHIPYARD)) break;
-        int shown = 0;
-        for (int t = 0; t < MODULE_COUNT && shown < 5; t++) {
-            module_type_t kit = (module_type_t)t;
-            if (module_kind(kit) == MODULE_KIND_NONE) continue;
-            if (!station_has_module(st, kit)) continue;
-            if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit))
-                continue;
-            mask |= (1 << shown);
-            shown++;
+        module_type_t kits[YARD_KIT_COUNT];
+        int count = station_yard_kits(st, kits);
+        if (st->pending_scaffold_count < 4) {
+            int balance = (int)lroundf(player_current_balance());
+            for (int i = 0; i < count; i++)
+                if (balance >= scaffold_order_fee(kits[i])) mask |= 1 << i;
         }
         break;
     }
@@ -6283,6 +6270,28 @@ int signal_mobile_digit_mask(void) {
     }
 
     return mask;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void signal_mobile_station_top(int top) {
+    g.input.mobile_station_top = top;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *signal_mobile_yard_label(int action) {
+    const station_t *st = current_station_ptr();
+    if (!LOCAL_PLAYER.docked || !st || g.station_view != STATION_VIEW_YARD) return "";
+    int index = action - 40;
+    if (index >= 0 && index < YARD_HULL_COUNT && st->pending_ship_build_count < 4) {
+        hull_class_t hull = yard_hulls[index].hull;
+        if (station_shipyard_can_commission_hull_local(st, hull))
+            return ship_loadout_name(hull);
+    }
+    module_type_t kits[YARD_KIT_COUNT];
+    index = action - 20;
+    if (index >= 0 && index < station_yard_kits(st, kits))
+        return module_type_name(kits[index]);
+    return "";
 }
 
 static sapp_keycode mobile_action_key(int action) {
@@ -6310,6 +6319,10 @@ static sapp_keycode mobile_action_key(int action) {
     case 22: return SAPP_KEYCODE_3;
     case 23: return SAPP_KEYCODE_4;
     case 24: return SAPP_KEYCODE_5;
+    case 25: return SAPP_KEYCODE_6;
+    case 26: return SAPP_KEYCODE_7;
+    case 27: return SAPP_KEYCODE_8;
+    case 28: return SAPP_KEYCODE_9;
     case 31: return SAPP_KEYCODE_ESCAPE;     /* back / close */
     case 33: return SAPP_KEYCODE_G;          /* guide focus */
     case 32: return SAPP_KEYCODE_ENTER;      /* confirm recovery */
@@ -6323,8 +6336,13 @@ void signal_mobile_key(int action, int down) {
         if (down) g.input.mobile_auto_pressed = true;
         return;
     }
+    if (action >= 40 && action < 40 + YARD_HULL_COUNT) {
+        if (down && LOCAL_PLAYER.docked && g.station_view == STATION_VIEW_YARD)
+            g.input.key_pressed[yard_hulls[action - 40].key] = true;
+        return;
+    }
     int kc = (int)mobile_action_key(action);
-    if (kc < 0 || kc >= KEY_COUNT) return;
+    if (kc <= 0 || kc >= KEY_COUNT) return;
 
     if (down) {
         g_mobile_virtual_key_down[kc] = true;
