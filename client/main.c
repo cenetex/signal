@@ -3037,6 +3037,14 @@ float get_player_angle(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+int get_player_hull_class(void) {
+    if (g.local_player_slot < 0 || !LOCAL_PLAYER.ship) return -1;
+    return (int)LOCAL_PLAYER.ship->hull_class;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 int get_player_docked(void) {
     if (g.local_player_slot < 0) return 0;
     return LOCAL_PLAYER.docked ? 1 : 0;

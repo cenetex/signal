@@ -2319,6 +2319,22 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('the personal starter survives launch, docking and reload', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'fresh isolated player');
+    const logs = installFatalCollectors(page);
+    const canvas = await loadGame(page, false, { singleplayer: true });
+    await canvas.click();
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await page.reload();
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    expectNoFatalErrors(logs);
+  });
+
   for (const allLoanersUsed of [false, true]) {
     test(`crash recovery handles ${allLoanersUsed ? 'all loaners in use' : 'an empty nearby dock'}`, async ({ page }) => {
       test.skip(usesLiveSmokeUrl(), 'crash recovery uses the local test world');
@@ -2337,14 +2353,10 @@ test.describe('Browser smoke tests', () => {
         timeout: 15_000,
       }).toBe(1);
       await tap(page, 'E');
-      if (allLoanersUsed) {
-        await expect.poll(() => hudHintText(page)).toContain('Waiting for a station loaner');
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(1);
-      } else {
-        await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
-        await page.waitForTimeout(1_000);
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
-      }
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await page.waitForTimeout(1_000);
+      expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+      expect(await wasmNumber(page, 'get_player_hull_class')).toBe(6);
       expect(await wasmNumber(page, 'get_net_reconcile_death_respawn_events')).toBe(1);
       expectNoFatalErrors(logs);
     });
