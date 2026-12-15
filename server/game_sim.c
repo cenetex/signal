@@ -1013,6 +1013,42 @@ const hull_def_t HULL_DEFS[HULL_CLASS_COUNT] = {
         .module_slots  = 1,
         .module_mask   = SHIP_MODULE_CARGO,
     },
+    [HULL_CLASS_TRIANGLE] = {
+        .name = "Pilot Triangle", .max_hull = 60.0f,
+        .accel = 360.0f, .turn_speed = 3.25f, .drag = 0.48f,
+        .cargo_capacity = 0.0f, .ingot_capacity = 0.0f,
+        .mining_rate = 20.0f, .tractor_range = 130.0f,
+        .ship_radius = 12.0f, .render_scale = 1.0f,
+        .module_slots = 2, .module_mask = SHIP_MODULE_TRACTOR | SHIP_MODULE_LASER,
+    },
+    [HULL_CLASS_HAULER_2] = {
+        .name = "Hauler", .max_hull = 125.0f,
+        .accel = 205.0f, .turn_speed = 2.15f, .drag = 0.50f,
+        .cargo_capacity = 48.0f, .ingot_capacity = 48.0f,
+        .tractor_range = 155.0f, .ship_radius = 19.0f, .render_scale = 1.0f,
+        .module_slots = 2, .module_mask = SHIP_MODULE_TRACTOR | SHIP_MODULE_CARGO,
+    },
+    [HULL_CLASS_BUILDER] = {
+        .name = "Builder", .max_hull = 155.0f,
+        .accel = 180.0f, .turn_speed = 1.80f, .drag = 0.54f,
+        .cargo_capacity = 48.0f, .ingot_capacity = 48.0f,
+        .tractor_range = 185.0f, .ship_radius = 22.0f, .render_scale = 1.0f,
+        .module_slots = 2, .module_mask = SHIP_MODULE_TRACTOR | SHIP_MODULE_CARGO,
+    },
+    [HULL_CLASS_TENDER] = {
+        .name = "Tender", .max_hull = 225.0f,
+        .accel = 125.0f, .turn_speed = 1.35f, .drag = 0.56f,
+        .cargo_capacity = 48.0f, .ingot_capacity = 48.0f,
+        .tractor_range = 215.0f, .ship_radius = 29.0f, .render_scale = 1.0f,
+        .module_slots = 2, .module_mask = SHIP_MODULE_TRACTOR | SHIP_MODULE_CARGO,
+    },
+    [HULL_CLASS_HEAVY] = {
+        .name = "Heavy Freighter", .max_hull = 250.0f,
+        .accel = 95.0f, .turn_speed = 1.10f, .drag = 0.58f,
+        .cargo_capacity = 156.0f, .ingot_capacity = 156.0f,
+        .tractor_range = 175.0f, .ship_radius = 29.0f, .render_scale = 1.0f,
+        .module_slots = 2, .module_mask = SHIP_MODULE_TRACTOR | SHIP_MODULE_CARGO,
+    },
 };
 
 /* ================================================================== */
