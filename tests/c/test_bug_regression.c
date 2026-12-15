@@ -901,6 +901,27 @@ TEST(test_net_turn_reversal_and_release_converge_to_authority) {
     ASSERT_EQ_FLOAT(angle, -2.4f, 0.00001f);
 }
 
+TEST(test_net_turn_long_hold_and_rebase) {
+    net_turn_t history = {0};
+    float angle = 0.0f;
+    float authority = 0.0f;
+    for (int i = 0; i < 700; i++) {
+        angle = net_turn_predict(&history, 3, 1.0f, angle,
+            wrap_angle(angle + 0.02f), 0.02f);
+        if (i == 624) authority = angle;
+    }
+    net_turn_reconcile(&history, 3, 100, 724, angle, authority, authority);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.0001f);
+    net_turn_reconcile(&history, 3, 100, 724, angle, authority + 0.3f, authority);
+    ASSERT_EQ_FLOAT(history.correction, 0.3f, 0.0001f);
+    net_turn_reset(&history);
+    ASSERT_EQ_INT(history.count, 0);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 3, 100, 725, angle,
+        authority, 0.9f), 0.9f, 0.00001f);
+    ASSERT_EQ_FLOAT(net_turn_predict(&history, 4, 0.0f, 0.9f,
+        0.9f, 0.02f), 0.9f, 0.00001f);
+}
+
 TEST(test_input_lead_policy_adapts_to_apply_error) {
     int32_t margin = NET_INPUT_LEAD_DEFAULT_MARGIN_TICKS;
     uint32_t exact = 0;
@@ -2887,6 +2908,7 @@ void register_bug_regression_batch4_tests(void) {
     RUN(test_latency_unacked_age_recovery_uses_rtt_floor);
     RUN(test_net_turn_replays_after_acknowledged_step);
     RUN(test_net_turn_reversal_and_release_converge_to_authority);
+    RUN(test_net_turn_long_hold_and_rebase);
     RUN(test_input_lead_policy_adapts_to_apply_error);
     RUN(test_bug37_mine_inactive_asteroid);
     RUN(test_bug38_dock_dampening_framerate_dependent);

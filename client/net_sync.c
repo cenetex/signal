@@ -209,12 +209,12 @@ static input_replay_frame_t *net_replay_frame_at(int offset) {
 }
 
 static void net_replay_clear_frames(void) {
+    net_turn_reset(&g.net_turn);
     g.net_replay_start = 0;
     g.net_replay_count = 0;
 }
 
 void net_replay_reset(void) {
-    net_turn_reset(&g.net_turn);
     g.net_prediction_tick = 0;
     g.net_prediction_tick_valid = false;
     net_replay_clear_frames();
@@ -3493,19 +3493,9 @@ static void add_local_player_render_correction(vec2 applied_delta,
 
 static void frame_camera_on_authoritative_undock(const server_player_t *sp,
                                                  bool state_docked) {
-    if (!sp || state_docked) return;
-    if (!(g.was_docked || g.action_predict_timer > 0.0f)) return;
-
-    vec2 offset = v2_sub(sp->ship->pos, g.camera_pos);
-    if (v2_len_sq(offset) < 140.0f * 140.0f) return;
-
-    g.camera_pos = sp->ship->pos;
-    g.camera_initialized = true;
-    g.camera_station_index = -1;
-    g.camera_station_side = 0;
-    g.camera_station_v_side = 0;
-    g.camera_drift_timer = 0.0f;
-    g.local_player_render_offset = v2(0.0f, 0.0f);
+    if (!sp || state_docked || !g.was_docked) return;
+    if (v2_dist_sq(sp->ship->pos, g.camera_pos) >= 140.0f * 140.0f)
+        frame_camera_on_authoritative_baseline(sp);
 }
 
 void apply_remote_player_state(const NetPlayerState* state) {
@@ -3704,7 +3694,8 @@ void apply_remote_player_state(const NetPlayerState* state) {
         if (!used_replay && !defer_motion_correction &&
             !has_local_turn_prediction)
             sp->ship->angle = lerp_angle(sp->ship->angle, state->angle, 0.3f);
-        if (state_docked || force_rebase || sp->autopilot_mode || !net_replay_enabled()) {
+        if (state_docked || force_rebase || sp->autopilot_mode ||
+            !net_replay_enabled()) {
             net_turn_reset(&g.net_turn);
         } else {
             sp->ship->angle = net_turn_reconcile(

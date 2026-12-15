@@ -9,7 +9,7 @@
 
 typedef struct {
     uint16_t seq;
-    uint32_t age;
+    uint16_t age;
     float delta;
 } net_turn_step_t;
 
@@ -37,16 +37,19 @@ static inline float net_turn_predict(net_turn_t *history, uint16_t seq,
     }
     if (turn != 0.0f) {
         int prev = (history->next + NET_REPLAY_FRAME_CAP - 1) % NET_REPLAY_FRAME_CAP;
-        net_turn_step_t *last = &history->steps[prev];
+        const net_turn_step_t *last = &history->steps[prev];
+        uint16_t age = 0;
+        if (history->count && last->seq == seq)
+            age = last->age == UINT16_MAX ? UINT16_MAX : (uint16_t)(last->age + 1u);
         float delta = wrap_angle(angle - before);
         history->steps[history->next] = (net_turn_step_t){
             .seq = seq,
-            .age = history->count && last->seq == seq ? last->age + 1u : 0u,
+            .age = age,
             .delta = delta,
         };
         history->next = (history->next + 1) % NET_REPLAY_FRAME_CAP;
         if (history->count < NET_REPLAY_FRAME_CAP) history->count++;
-        max_step = fabsf(delta) * 0.25f;
+        if (delta != 0.0f) max_step = fabsf(delta) * 0.25f;
     }
     if (history->correction == 0.0f) return angle;
     float step = clampf(history->correction, -max_step, max_step);
