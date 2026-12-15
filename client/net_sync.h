@@ -45,6 +45,7 @@ void net_replay_reset(void);
 void net_replay_record_prediction(const input_intent_t *intent, float dt);
 uint32_t net_estimated_server_tick_now(uint32_t server_tick);
 void net_observe_server_tick(uint32_t server_tick);
+void net_note_dock_transition(uint32_t server_tick);
 void net_anchor_prediction_tick(uint32_t server_tick, bool clear_replay);
 void net_observe_transport_latency_sample(float rtt_ms,
                                           float server_turnaround_ms,
@@ -53,6 +54,7 @@ void net_observe_transport_latency_sample(float rtt_ms,
 void net_adopt_local_tow_prediction(float dt);
 int net_smoke_local_tow_replay_stability_check(void);
 void net_advance_asteroid_interpolation(float dt);
+void net_advance_player_interpolation(float dt);
 void net_advance_npc_interpolation(float dt);
 void net_advance_scaffold_interpolation(float dt);
 void net_advance_cargo_pod_interpolation(float dt);
@@ -179,6 +181,7 @@ int get_local_asteroid_motion_class_samples(int motion_class);
 int local_asteroid_motion_within_thresholds(void);
 
 /* Get interpolated remote player states for rendering. */
+NetPlayerState net_get_interpolated_player(int slot);
 const NetPlayerState* net_get_interpolated_players(void);
 
 #endif /* NET_SYNC_H */

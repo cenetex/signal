@@ -392,6 +392,13 @@ TEST(test_ws_outbox_control_overtakes_normal_without_displacement) {
     uint8_t scratch[WS_OUTBOX_MAX_FRAME_BYTES];
     outbox_capture_t capture = {0};
     ASSERT_EQ_INT((int)ws_outbox_pump(
+                      outbox, WS_OUTBOX_TRANSPORT_LIMIT_BYTES,
+                      WS_OUTBOX_TRANSPORT_LIMIT_BYTES, 2u,
+                      scratch, sizeof(scratch), capture_send, &capture),
+                  0);
+    ASSERT_EQ_INT((int)capture.count, 0);
+    ASSERT_EQ_INT((int)outbox->frame_count, 3);
+    ASSERT_EQ_INT((int)ws_outbox_pump(
                       outbox, 0u, WS_OUTBOX_TRANSPORT_LIMIT_BYTES, 3u,
                       scratch, sizeof(scratch), capture_send, &capture),
                   2);

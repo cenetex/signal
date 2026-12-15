@@ -1792,7 +1792,7 @@ static void sim_step(float dt) {
     net_advance_npc_interpolation(dt);
     net_advance_scaffold_interpolation(dt);
     net_advance_cargo_pod_interpolation(dt);
-    g.player_interp.t += dt / fmaxf(g.player_interp.interval, 0.01f);
+    net_advance_player_interpolation(dt);
 
     /* Thrust flame: local input for manual, server input for autopilot.
      * PLAYER_STATE flags carry bit0=thrust, decoded into
@@ -3090,6 +3090,22 @@ int reset_net_motion_telemetry(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+float get_net_motion_authority_angle(void) {
+    return g.net_motion.authority_angle;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int get_net_motion_authority_angle_current(void) {
+    uint16_t ack = g.net_motion.authority_angle_seq;
+    uint16_t release = g.net_motion.turn_release_seq;
+    return ack && release && (ack == release || net_input_seq_after_u16(ack, release));
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 float get_net_motion_max_correction(void) {
     return g.net_motion.max_correction_run;
 }
@@ -3936,6 +3952,37 @@ int signal_smoke_tow_lifecycle_state(void) {
     return state;
 }
 
+static bool smoke_remote_pilot_tether(void) {
+    int slot = NET_MAX_PLAYERS - 1;
+    while (slot == g.local_player_slot || slot == net_local_id()) slot--;
+    NetPlayerState prev = g.player_interp.prev[slot];
+    NetPlayerState curr = g.player_interp.curr[slot];
+    float elapsed = g.player_interp.elapsed[slot];
+    g.player_interp.prev[slot] = (NetPlayerState){0};
+    g.player_interp.curr[slot] = (NetPlayerState){0};
+    NetPlayerState pilot = {.active = true, .player_id = (uint8_t)slot,
+                            .x = 500.0f, .vx = 100.0f};
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.1f;
+    pilot.x = 510.0f;
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.05f;
+    pilot.flags = NET_PLAYER_STATE_STATUS_ONLY | 1u;
+    apply_remote_player_state(&pilot);
+    cargo_pod_t pod = {0};
+    cargo_pod_set_player_tractor(&pod, slot);
+    vec2 source;
+    NetPlayerState pose = net_get_interpolated_player(slot);
+    bool ok = fabsf(pose.x - 515.0f) < 0.01f && pose.vx == 100.0f &&
+              g.player_interp.elapsed[slot] == 0.05f &&
+              cargo_pod_tractor_source_pos(&pod, &source) &&
+              source.x == pose.x && source.y == pose.y;
+    g.player_interp.prev[slot] = prev;
+    g.player_interp.curr[slot] = curr;
+    g.player_interp.elapsed[slot] = elapsed;
+    return ok;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_remote_towable_interp_check(void) {
     world_t *local_authority = local_server_world(&g.local_server);
@@ -4107,6 +4154,11 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.scaffold_interp.elapsed[3] = 0.1f;
     interpolate_world_for_render();
     float scaffold_first_x = g.world.scaffolds[3].pos.x;
+    scaffold.pos_x = 10.0f;
+    apply_remote_scaffolds(&scaffold, 1);
+    net_advance_scaffold_interpolation(0.05f);
+    interpolate_world_for_render();
+    bool scaffold_cruise_ok = fabsf(g.world.scaffolds[3].pos.x - 15.0f) < 0.01f;
     scaffold.pos_x = 100.0f;
     scaffold.vel_x = 0.0f;
     apply_remote_scaffolds(&scaffold, 1);
@@ -4157,6 +4209,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.cargo_pod_interp.elapsed[5] = 0.1f;
     interpolate_world_for_render();
     float pod_first_x = g.world.cargo_pods[5].pos.x;
+    float pod_first_vx = g.world.cargo_pods[5].vel.x;
     pod.pos_x = 100.0f;
     pod.vel_x = 0.0f;
     apply_remote_cargo_pods(&pod, 1);
@@ -4192,6 +4245,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     net_advance_cargo_pod_interpolation(0.05f);
     interpolate_world_for_render();
     float pod_after_unrelated_x = g.world.cargo_pods[5].pos.x;
+    net_advance_cargo_pod_interpolation(5.85f);
+    interpolate_world_for_render();
+    bool free_pod_gap_ok = fabsf(g.world.cargo_pods[5].pos.x - 251.34f) < 0.1f &&
+                           fabsf(g.world.cargo_pods[5].vel.x - 12.28f) < 0.1f;
 
     g.net_authority_enabled = true;
     g.local_player_slot = 0;
@@ -4283,7 +4340,9 @@ int signal_smoke_remote_towable_interp_check(void) {
         g.world.tow_links[0].active &&
         cargo_pod_player_tractor(&g.cargo_pod_interp.curr[11]) == 0;
     apply_remote_tow_links(NULL, 0, 41, 404);
+    interpolate_world_for_render();
     bool newer_release_applied =
+        fabsf(g.world.cargo_pods[11].pos.x - local_towed_pod_predicted_x) < 0.01f &&
         !g.world.tow_links[0].active &&
         g.tow_snapshot_revision == 41 &&
         g.tow_snapshot_server_tick == 404 &&
@@ -4521,6 +4580,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.asteroid_interp.elapsed[9] = 2.0f;
     interpolate_world_for_render();
     float same_tick_correction_x = g.world.asteroids[7].pos.x;
+    correction_a.vx = correction_a.vy = NAN;
+    apply_remote_asteroid_motion(&correction_a, 1);
+    bool correction_velocity_ok = g.asteroid_interp.curr[7].vel.x == 0.0f;
+    g.asteroid_interp.elapsed[7] = 0.18f;
     float long_gap_drag_x = g.world.asteroids[9].pos.x;
     float long_gap_drag_vx = g.world.asteroids[9].vel.x;
     net_advance_asteroid_interpolation(0.55f);
@@ -4675,7 +4738,8 @@ int signal_smoke_remote_towable_interp_check(void) {
     bool loopback_prediction_ok =
         !net_is_loopback() || net_local_prediction_enabled();
 
-    int ok = scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
+    int ok = smoke_remote_pilot_tether() && scaffold_cruise_ok &&
+             scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
              npc_before_unrelated_visible &&
              npc_after_unrelated_visible &&
              npc_before_unrelated_pos.x > 9.0f &&
@@ -4692,8 +4756,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              scaffold_after_unrelated_x > 14.0f &&
              scaffold_after_unrelated_x < 16.0f &&
              pod_first_x > 9.0f && pod_first_x < 11.5f &&
-             pod_correction_start_vx > 99.9f &&
-             pod_correction_start_vx < 100.1f &&
+             free_pod_gap_ok && fabsf(pod_correction_start_vx - pod_first_vx) < 0.01f &&
              pod_blended_x > pod_first_x &&
              pod_blended_x < 95.0f &&
              pod_before_unrelated_x > 9.0f &&
@@ -4715,7 +4778,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              loose_asteroid_after_unrelated_x < 16.0f &&
              loose_asteroid_after_unrelated_motion_x > 19.0f &&
              loose_asteroid_after_unrelated_motion_x < 21.0f &&
-             same_tick_correction_x > 88.0f &&
+             correction_velocity_ok && same_tick_correction_x > 88.0f &&
              same_tick_correction_x < 94.0f &&
              long_gap_drag_x > 26.0f && long_gap_drag_x < 28.5f &&
              long_gap_drag_vx > 8.0f && long_gap_drag_vx < 9.5f &&
@@ -4798,6 +4861,61 @@ int signal_smoke_remote_towable_interp_check(void) {
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
+}
+
+static int smoke_run_dock_state_ordering(void) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .has_input_tick_ack = true, .flags = 4, .server_tick = 150
+    };
+    net_reset_local_input_stream();
+    apply_remote_player_state(&pose);
+    on_remote_action_result(1, 1, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 219);
+    NetPlayerShipState ship = {.player_id = pose.player_id};
+    apply_remote_player_ship(&ship);
+    pose.server_tick = 159;
+    apply_remote_player_state(&pose);
+    if (sp->docked) return 0;
+    on_remote_action_result(2, 2, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 251);
+    if (sp->docked) return 0;
+    ship.docked = true;
+    apply_remote_player_ship(&ship);
+    pose.flags = 0;
+    pose.server_tick = 240;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    pose.server_tick = 263;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    sp->docked = false;
+    pose.flags = 4;
+    pose.server_tick = 269;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    pose.flags = 0;
+    pose.server_tick = 270;
+    apply_remote_player_state(&pose);
+    if (sp->docked) return 0;
+    net_reset_local_input_stream();
+    pose.server_tick = 1;
+    pose.flags = 4;
+    apply_remote_player_state(&pose);
+    return sp->docked && g.net_local_state_ready;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_dock_state_ordering_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+    g.local_server.active = false;
+    int result = smoke_run_dock_state_ordering();
+    g.local_server.active = true;
+    return result;
 }
 
 /* Isolated recovery gate: each case starts with a valid server pose and
@@ -5078,6 +5196,9 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             g.station_balance,
             (unsigned)g.net_action_queue_count);
     if (server_tick != 0) {
+        if (status == NET_ACTION_RESULT_OK &&
+            (action == NET_ACTION_DOCK || action == NET_ACTION_LAUNCH))
+            net_note_dock_transition(server_tick);
         net_observe_server_tick(server_tick);
         if (!g.net_prediction_tick_valid) {
             net_anchor_prediction_tick(server_tick, false);
@@ -5520,12 +5641,13 @@ static void frame(void) {
     }
 
     /* --- Network authority: poll incoming and send input before sim. --- */
+    bool gameplay_ready = false;
     if (g.net_authority_enabled) {
         bool was_connected = net_is_connected();
         net_poll();
         handle_net_protocol_mismatch();
         legacy_recovery_ui_update_adapter();
-        bool gameplay_ready =
+        gameplay_ready =
             !g.net_protocol_incompatible &&
             net_is_gameplay_ready() &&
             !legacy_recovery_ui_blocks_gameplay(
@@ -5699,6 +5821,11 @@ static void frame(void) {
                 g.net_input_timer = active_controls
                     ? NET_ACTIVE_INPUT_HEARTBEAT_SEC
                     : NET_INPUT_HEARTBEAT_SEC;
+                uint8_t turn_flags = NET_INPUT_LEFT | NET_INPUT_RIGHT;
+                if (flags & turn_flags)
+                    g.net_motion.turn_release_seq = 0;
+                else if (g.net_last_sent_flags & turn_flags)
+                    g.net_motion.turn_release_seq = g.net_input_seq;
                 g.net_input_have_last = true;
                 g.net_last_sent_flags = flags;
                 g.net_last_sent_mining_target = mining_target;
@@ -5712,6 +5839,13 @@ static void frame(void) {
     death_cinematic_update_clock();
     double simulation_started = gameplay_observability_phase_begin();
     advance_simulation_frame(frame_dt);
+    /* sim_step samples station interactions after this frame's input send. */
+    if (gameplay_ready &&
+        (g.pending_net_action == NET_ACTION_DOCK ||
+         g.pending_net_action == NET_ACTION_LAUNCH) &&
+        !net_is_loopback() && net_has_identity_pubkey()) {
+        net_queue_pending_action_if_any();
+    }
     gameplay_observability_phase_end(
         GAMEPLAY_PHASE_SIMULATION, simulation_started);
 

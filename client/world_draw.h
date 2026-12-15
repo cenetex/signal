@@ -53,6 +53,7 @@ void draw_beam(void);
 void draw_collision_sparks(void);
 void draw_spark_burst(vec2 pos, float intensity, bool red, float seed);
 void draw_autopilot_path(void);
+bool cargo_pod_tractor_source_pos(const cargo_pod_t *pod, vec2 *out_source);
 void draw_towed_tethers(void);
 
 /* --- Module visuals --- */

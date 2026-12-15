@@ -21,6 +21,7 @@
 #include "local_server.h"
 #include "net.h"
 #include "net_latency.h"
+#include "net_turn.h"
 #include "episode.h"
 #include "story_loop.h"
 #include "hud_attention.h"
@@ -274,14 +275,15 @@ typedef struct {
     float accumulator;
 } runtime_state_t;
 
-#define NET_REPLAY_FRAME_CAP 512
 #define NET_ACTION_QUEUE_CAP 8
 #define NET_INPUT_TIMING_CAP 128
 
 typedef struct {
     uint32_t tick;
     uint16_t input_seq;
+    uint16_t input_age;
     float dt;
+    float boost_hold_timer;
     input_intent_t intent;
 } input_replay_frame_t;
 
@@ -496,6 +498,8 @@ typedef struct {
     float net_last_server_tick_time;
     bool net_input_tick_protocol;
     bool net_local_state_ready;
+    bool net_launch_pose_pending;
+    float net_launch_heading;
     float net_last_ack_rtt;
     float net_last_ping_raw_rtt;
     float net_last_ping_rtt;
@@ -533,8 +537,11 @@ typedef struct {
     uint8_t net_handoff_last_status;
     uint8_t net_handoff_last_reason;
     net_input_timing_t net_input_timing[NET_INPUT_TIMING_CAP];
+    net_turn_t net_turn;
     uint32_t net_prediction_tick;
     bool net_prediction_tick_valid;
+    uint16_t net_replay_input_seq;
+    uint16_t net_replay_input_age;
     uint16_t net_replay_start;
     uint16_t net_replay_count;
     input_replay_frame_t net_replay[NET_REPLAY_FRAME_CAP];
@@ -764,6 +771,9 @@ typedef struct {
         uint32_t deferred_samples;
         uint32_t replayed_samples;
         uint32_t replayed_frames;
+        float authority_angle;
+        uint16_t authority_angle_seq;
+        uint16_t turn_release_seq;
         float max_correction_run;
         float max_applied_correction_run;
         float max_velocity_error_run;
@@ -821,6 +831,7 @@ typedef struct {
     struct {
         NetPlayerState prev[NET_MAX_PLAYERS];
         NetPlayerState curr[NET_MAX_PLAYERS];
+        float elapsed[NET_MAX_PLAYERS];
         float t;
         float interval;
     } player_interp;

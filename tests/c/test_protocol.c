@@ -5510,6 +5510,37 @@ TEST(test_pending_input_ack_adaptive_prefers_tiny_clean_ack) {
     ASSERT_EQ_INT(cap.len[0], NET_INPUT_APPLIED_SIZE);
 }
 
+TEST(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal) {
+    WORLD_DECL;
+    test_world_bind_ship_slots(&w);
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    sp->session_ready = true;
+    player_init_ship(sp, &w);
+    sp->docked = false;
+
+    const float turns[] = {1.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f};
+    const uint8_t expected[] = {
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED
+    };
+    for (uint16_t i = 0; i < sizeof(expected); ++i) {
+        input_intent_t intent = {.turn = turns[i]};
+        server_player_queue_movement_input(sp, &intent, i + 1, w.tick + 1);
+        world_sim_step(&w, SIM_DT);
+        server_pending_input_ack_t pending = {0};
+        ASSERT(server_pending_input_ack_note(&pending, sp, i, w.tick));
+        packet_capture_t cap = {0};
+        ASSERT(server_emit_pending_input_ack_adaptive(
+            &pending, sp, 0, false, packet_capture_sink, &cap));
+        ASSERT_EQ_INT(cap.count, 1);
+        ASSERT_EQ_INT(cap.type[0], expected[i]);
+    }
+    world_cleanup(&w);
+}
+
 TEST(test_pending_input_ack_adaptive_promotes_first_or_forced_state) {
     SERVER_PLAYER_DECL(sp);
     sp.id = 2;
@@ -6015,6 +6046,18 @@ TEST(test_private_snapshot_emits_idle_authoritative_heartbeat) {
     ASSERT_EQ_INT(cap.len[0], NET_STATE_AUTH_SIZE);
     ASSERT_EQ_INT((int)sp->replication->input_ack_state_tick,
                   100 + INPUT_ACK_STATE_HEARTBEAT_TICKS);
+
+    sp->docked = true;
+    w.tick++;
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT_EQ_INT(cap.type[0], NET_MSG_STATE);
+    ASSERT_EQ_INT(sp->replication->input_ack_state_tick, w.tick);
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT(!packet_capture_has_type(&cap, NET_MSG_STATE));
 }
 
 TEST(test_station_snapshot_emitter_sequence_shared) {
@@ -7790,6 +7833,23 @@ TEST(test_station_identity_serializes_faction_trailer) {
     ASSERT_EQ_INT(buf[moff++], 2);
     ASSERT_EQ_INT(buf[moff++], STATION_POLICY_CARD_PROVENANCE_SCREENING);
     ASSERT_EQ_INT(buf[moff++], STATION_POLICY_CARD_BLACK_MARKET);
+}
+
+TEST(test_station_ring_refresh_tracks_prediction_error) {
+    station_t st = {0};
+    st.arm_count = 1;
+    station_ring_baseline_t sent = {.tick = 40u, .rotation = {1.0f}, .omega = {0.04f}};
+    st.arm_rotation[0] = 1.4f + TWO_PI_F;
+    st.arm_omega[0] = 0.04f;
+    ASSERT(!station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] += 0.02f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] = 1.4f;
+    st.arm_omega[0] = 0.03f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    ASSERT(!station_ring_refresh_due(&sent, &st, 159u));
+    sent.tick = UINT32_MAX - 99u;
+    ASSERT(station_ring_refresh_due(&sent, &st, 20u));
 }
 
 TEST(test_station_identity_semantic_hash_ignores_ring_drift) {
@@ -10243,6 +10303,7 @@ void register_protocol_main_tests(void) {
     RUN(test_pending_input_ack_coalesces_to_latest_sequence);
     RUN(test_authoritative_player_state_emitter_sends_only_on_sequence_change);
     RUN(test_pending_input_ack_emits_single_authoritative_state);
+    RUN(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal);
     RUN(test_pending_input_ack_adaptive_prefers_tiny_clean_ack);
     RUN(test_pending_input_ack_adaptive_promotes_first_or_forced_state);
     RUN(test_pending_input_ack_adaptive_promotes_drifted_state);
@@ -10271,6 +10332,7 @@ void register_protocol_main_tests(void) {
     RUN(test_station_identity_q_compacts_sparse_text_and_lists);
     RUN(test_station_identity_serializes_pending_ship_builds_without_owners);
     RUN(test_station_identity_serializes_faction_trailer);
+    RUN(test_station_ring_refresh_tracks_prediction_error);
     RUN(test_station_identity_semantic_hash_ignores_ring_drift);
     RUN(test_payload_cache_suppresses_unchanged_station_identity_per_connection);
     RUN(test_deferable_snapshot_classification_preserves_ack_lane);

@@ -1299,6 +1299,51 @@ async function hold(page: Page, key: string, ms: number): Promise<void> {
   await page.waitForTimeout(80);
 }
 
+async function expectHeldSteering(page: Page): Promise<void> {
+  await expect.poll(() => wasmNumber(page, 'get_player_docked'), { timeout: 10_000 }).toBe(0);
+  for (const key of ['A', 'D']) {
+    await page.keyboard.down(key);
+    try {
+      const trace = await page.evaluate(async direction => {
+        const mod = (window as unknown as { Module: Record<string, () => number> }).Module;
+        const start = performance.now();
+        const acks = mod._get_net_motion_total_input_acks();
+        let prev = mod._get_player_angle();
+        let frames = 0;
+        let sweep = 0;
+        let worstBackstep = 0;
+        while (performance.now() - start < 1_350) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const angle = mod._get_player_angle();
+          const step = direction * Math.atan2(Math.sin(angle - prev), Math.cos(angle - prev));
+          sweep += step;
+          worstBackstep = Math.max(worstBackstep, -step);
+          prev = angle;
+          frames++;
+        }
+        return { frames, sweep, worstBackstep, acks: mod._get_net_motion_total_input_acks() - acks };
+      }, key === 'A' ? 1 : -1);
+      expect(trace.frames).toBeGreaterThan(5);
+      expect(trace.acks).toBeGreaterThan(0);
+      expect(trace.sweep).toBeGreaterThan(0.4);
+      expect(trace.worstBackstep, key + ' held ' + JSON.stringify(trace)).toBeLessThan(Math.PI / 180);
+    } finally {
+      await page.keyboard.up(key);
+    }
+  }
+  await expectReleasedHeading(page);
+}
+
+async function expectReleasedHeading(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    const current = await wasmNumber(page, 'get_net_motion_authority_angle_current');
+    const server = await wasmNumber(page, 'get_net_motion_authority_angle');
+    const local = await wasmNumber(page, 'get_player_angle');
+    return current && server !== null && local !== null ? playerAngleDistance(local, server) : Infinity;
+  }, { timeout: 10_000, message: 'released steering should settle to acknowledged server heading' })
+    .toBeLessThan(Math.PI / 180);
+}
+
 async function holdChord(page: Page, keys: string[], ms: number): Promise<void> {
   for (const key of keys) await page.keyboard.down(key);
   try {
@@ -3216,6 +3261,15 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('keeps dock and launch in order across delayed poses and reconnect', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await loadGame(page, false, { singleplayer: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await wasmNumber(page, 'signal_smoke_dock_state_ordering_check')).toBe(1);
+    }
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
@@ -4263,4 +4317,28 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxCorrection).toBeLessThan(160);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
+
+  for (const [profile, flag] of [
+    ['high-latency', 'SMOKE_LATENCY_ASSERT'],
+    ['low-ping high-ack', 'SMOKE_ACK_LAG_ASSERT'],
+  ]) {
+    test(`${profile} held steering follows input and settles on release`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      test.setTimeout(70_000);
+      const logs = installFatalCollectors(page);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expectHeldSteering(page);
+      await holdChord(page, ['W', 'A'], 850);
+      await expectReleasedHeading(page);
+      const motion = await netMotionSnapshot(page);
+      expect(motion.maxAppliedCorrection).toBeLessThan(80);
+      expect(motion.maxCorrection).toBeLessThan(160);
+      expect(motion.snapSamples).toBe(0);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+  }
 });

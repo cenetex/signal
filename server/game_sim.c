@@ -7718,7 +7718,7 @@ static void try_apply_ship_upgrade(world_t *w, server_player_t *sp, ship_upgrade
  * the hull, route through emergency_recover_ship so the usual
  * death/respawn UX fires. */
 static void step_ship_boost_drain(world_t *w, server_player_t *sp, float dt, bool boost, float turn_input) {
-    if (!boost || sp->ship->hull <= 0.0f) return;
+    if (w->player_only_mode || !boost || sp->ship->hull <= 0.0f) return;
     float turn_abs = turn_input < 0.0f ? -turn_input : turn_input;
     float drain = (0.02f + 1.4f * turn_abs) * dt;
     sp->ship->hull = fmaxf(0.0f, sp->ship->hull - drain);
@@ -15586,6 +15586,10 @@ static input_intent_t movement_intent_from_input(const input_intent_t *intent) {
 static void apply_movement_intent(server_player_t *sp,
                                   const input_intent_t *intent) {
     if (!sp || !intent) return;
+    /* A short turn can end below the adaptive angle threshold. */
+    if (sp->replication && sp->input.turn != 0.0f &&
+        sp->input.turn != intent->turn)
+        sp->replication->input_ack_state_valid = false;
     sp->input.turn = intent->turn;
     sp->input.thrust = intent->thrust;
     sp->input.mine = intent->mine;

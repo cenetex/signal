@@ -167,6 +167,26 @@ static inline uint64_t net_station_identity_semantic_hash(const uint8_t *data,
     return h;
 }
 
+typedef struct {
+    uint32_t tick;
+    float rotation[MAX_ARMS];
+    float omega[MAX_ARMS];
+} station_ring_baseline_t;
+
+static inline bool station_ring_refresh_due(const station_ring_baseline_t *sent,
+                                            const station_t *st, uint32_t tick) {
+    uint32_t age = tick - sent->tick;
+    if (age < 120u) return false;
+    float elapsed = (float)age * SIM_DT;
+    for (int i = 0; i < st->arm_count && i < MAX_ARMS; i++) {
+        float predicted = sent->rotation[i] + elapsed * sent->omega[i];
+        if (fabsf(st->arm_omega[i] - sent->omega[i]) >= 0.006f ||
+            fabsf(remainderf(st->arm_rotation[i] - predicted, TWO_PI_F)) >= 0.015f)
+            return true;
+    }
+    return false;
+}
+
 static inline bool net_msg_is_deferable_snapshot(uint8_t msg) {
     switch (msg) {
     case NET_MSG_WORLD_PLAYERS:
@@ -7276,7 +7296,8 @@ static inline void server_emit_private_snapshot_for_player(
      * no-input path to the timed heartbeat; movement/angle thresholds belong
      * to input acknowledgements, whose tick is the replay baseline. */
     bool state_invalid = !sp->replication ||
-                         !sp->replication->input_ack_state_valid;
+                         !sp->replication->input_ack_state_valid ||
+                         ((sp->replication->input_ack_state_flags & 4u) != 0) != sp->docked;
     bool heartbeat_due = include_authoritative_heartbeat &&
         server_player_authoritative_ack_heartbeat_required(sp, w->tick);
     if (server_player_is_gameplay_ready(sp) &&

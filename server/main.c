@@ -333,6 +333,7 @@ typedef struct {
     uint64_t observed_recovery_events;
     uint64_t initial_started_ms;
     uint64_t backpressure_close_deadline_ms;
+    station_ring_baseline_t station_rings[MAX_STATIONS];
     uint64_t initial_station_identity_generation[MAX_STATIONS];
     uint64_t initial_station_diag_generation[MAX_STATIONS];
     uint64_t initial_station_manifest_generation[MAX_STATIONS];
@@ -1465,7 +1466,7 @@ static bool ws_send_station_identity_if_changed(struct mg_connection *c,
         return ws_send(c, data, len);
     }
     int station_idx = data[1];
-    if (station_idx < 0 || station_idx >= MAX_STATIONS) {
+    if (sp->id >= MAX_PLAYERS || station_idx < 0 || station_idx >= MAX_STATIONS) {
         return ws_send(c, data, len);
     }
     uint8_t compact[STATION_IDENTITY_Q_MAX_SIZE];
@@ -1478,16 +1479,21 @@ static bool ws_send_station_identity_if_changed(struct mg_connection *c,
         wire_len = (size_t)compact_len;
     }
     net_payload_cache_t *cache = &sp->replication->station_identity_cache[station_idx];
+    station_ring_baseline_t *rings = &ws_clients[sp->id].station_rings[station_idx];
+    const station_t *st = &world.stations[station_idx];
     uint64_t hash = net_station_identity_semantic_hash(data, (int)len);
     if (cache->valid &&
         cache->conn == c &&
         cache->len == (uint16_t)wire_len &&
-        cache->hash == hash) {
+        cache->hash == hash && !station_ring_refresh_due(rings, st, world.tick)) {
         net_tx_record_suppressed(wire_data, wire_len);
         return false;
     }
     if (!ws_send(c, wire_data, wire_len))
         return false;
+    rings->tick = world.tick;
+    memcpy(rings->rotation, st->arm_rotation, sizeof(rings->rotation));
+    memcpy(rings->omega, st->arm_omega, sizeof(rings->omega));
     cache->valid = true;
     cache->conn = c;
     cache->len = (uint16_t)wire_len;
@@ -6390,13 +6396,7 @@ static bool serve_static_http(struct mg_connection *c,
 #include "fly_shop_http.inc"
 
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
-    if (ev == MG_EV_POLL) {
-        if (c->is_websocket) {
-            uint64_t now_ms = ev_data
-                ? *(uint64_t *)ev_data : mg_millis();
-            ws_service_connection(c, now_ms);
-        }
-    } else if (ev == MG_EV_WRITE) {
+    if (ev == MG_EV_WRITE) {
         int pid = server_connection_player_slot(c);
         if (pid >= 0 && ev_data) {
             long written = *(long *)ev_data;
@@ -8319,8 +8319,20 @@ static void broadcast_dirty_station_data(uint64_t now, uint64_t *last_station_id
     broadcast_dirty_station_diag(now);
     /* Re-broadcast dirty station identities only to players in signal range. */
     for (int s = 0; s < MAX_STATIONS; s++) {
-        if (!station_identity_dirty[s]) continue;
-        if (!station_exists(&world.stations[s])) continue;
+        const station_t *st = &world.stations[s];
+        if (!station_exists(st)) continue;
+        if (!station_identity_dirty[s]) {
+            for (int p = 0; p < MAX_PLAYERS; p++) {
+                const server_player_t *sp = &world.players[p];
+                if (server_player_is_gameplay_ready(sp) && sp->connection->conn &&
+                    v2_dist_sq(sp->ship->pos, st->pos) <= st->signal_range * st->signal_range &&
+                    station_ring_refresh_due(&ws_clients[p].station_rings[s], st, world.tick)) {
+                    station_identity_dirty[s] = true;
+                    break;
+                }
+            }
+            if (!station_identity_dirty[s]) continue;
+        }
         uint64_t generation = station_snapshot_advance_generation(
             &station_identity_generation[s]);
         uint8_t id_buf[STATION_IDENTITY_SIZE + 4];
@@ -8703,6 +8715,13 @@ int main(void) {
     float sim_accum = 0.0f;
 
     while (running) {
+        /* Mongoose decides write readiness before firing MG_EV_POLL. */
+        uint64_t service_now = mg_millis();
+        for (int pid = 0; pid < MAX_PLAYERS; ++pid) {
+            if (!ws_clients[pid].active) continue;
+            struct mg_connection *c = world.players[pid].connection->conn;
+            if (c && c->is_websocket) ws_service_connection(c, service_now);
+        }
         uint64_t poll_now = mg_millis();
         mg_mgr_poll(&mgr, server_poll_timeout_ms(
             poll_now, last_sim, last_state, last_world, last_ship,
