@@ -167,6 +167,26 @@ static inline uint64_t net_station_identity_semantic_hash(const uint8_t *data,
     return h;
 }
 
+typedef struct {
+    uint32_t tick;
+    float rotation[MAX_ARMS];
+    float omega[MAX_ARMS];
+} station_ring_baseline_t;
+
+static inline bool station_ring_refresh_due(const station_ring_baseline_t *sent,
+                                            const station_t *st, uint32_t tick) {
+    uint32_t age = tick - sent->tick;
+    if (age < 120u) return false;
+    float elapsed = (float)age * SIM_DT;
+    for (int i = 0; i < st->arm_count && i < MAX_ARMS; i++) {
+        float predicted = sent->rotation[i] + elapsed * sent->omega[i];
+        if (fabsf(st->arm_omega[i] - sent->omega[i]) >= 0.006f ||
+            fabsf(remainderf(st->arm_rotation[i] - predicted, TWO_PI_F)) >= 0.015f)
+            return true;
+    }
+    return false;
+}
+
 static inline bool net_msg_is_deferable_snapshot(uint8_t msg) {
     switch (msg) {
     case NET_MSG_WORLD_PLAYERS:

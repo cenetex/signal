@@ -7792,6 +7792,23 @@ TEST(test_station_identity_serializes_faction_trailer) {
     ASSERT_EQ_INT(buf[moff++], STATION_POLICY_CARD_BLACK_MARKET);
 }
 
+TEST(test_station_ring_refresh_tracks_prediction_error) {
+    station_t st = {0};
+    st.arm_count = 1;
+    station_ring_baseline_t sent = {.tick = 40u, .rotation = {1.0f}, .omega = {0.04f}};
+    st.arm_rotation[0] = 1.4f + TWO_PI_F;
+    st.arm_omega[0] = 0.04f;
+    ASSERT(!station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] += 0.02f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] = 1.4f;
+    st.arm_omega[0] = 0.03f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    ASSERT(!station_ring_refresh_due(&sent, &st, 159u));
+    sent.tick = UINT32_MAX - 99u;
+    ASSERT(station_ring_refresh_due(&sent, &st, 20u));
+}
+
 TEST(test_station_identity_semantic_hash_ignores_ring_drift) {
     station_t st;
     memset(&st, 0, sizeof(st));
@@ -10271,6 +10288,7 @@ void register_protocol_main_tests(void) {
     RUN(test_station_identity_q_compacts_sparse_text_and_lists);
     RUN(test_station_identity_serializes_pending_ship_builds_without_owners);
     RUN(test_station_identity_serializes_faction_trailer);
+    RUN(test_station_ring_refresh_tracks_prediction_error);
     RUN(test_station_identity_semantic_hash_ignores_ring_drift);
     RUN(test_payload_cache_suppresses_unchanged_station_identity_per_connection);
     RUN(test_deferable_snapshot_classification_preserves_ack_lane);
