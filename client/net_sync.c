@@ -212,6 +212,7 @@ static input_replay_frame_t *net_replay_frame_at(int offset) {
 
 static void net_replay_clear_frames(void) {
     net_turn_reset(&g.net_turn);
+    g.net_launch_pose_pending = false;
     g.net_replay_start = 0;
     g.net_replay_count = 0;
 }
@@ -3632,6 +3633,18 @@ void apply_remote_player_state(const NetPlayerState* state) {
             accept_docked_local_player_state(state, sp);
             return;
         }
+        if (!state_docked && g.net_launch_pose_pending) {
+            g.net_launch_pose_pending = false;
+            if (!g.net_turn.edge_seq) {
+                accept_authoritative_local_launch_state(state, sp);
+                return;
+            }
+            if (!state->input_seq_ack ||
+                net_input_seq_after(g.net_turn.edge_seq, state->input_seq_ack)) {
+                float turn = wrap_angle(before_angle - g.net_launch_heading);
+                before_angle = wrap_angle(state->angle + turn);
+            }
+        }
         if (!state_docked && sp->docked) {
             accept_authoritative_local_launch_state(state, sp);
             return;
@@ -3845,6 +3858,19 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
      * - Server says docked  -> only accept if we locally agree
      *   or the predict window has expired. */
     if (!state->docked) {
+        /* PLAYER_SHIP may confirm launch before the first flight pose. */
+        if (sp->docked && g.net_local_state_ready && net_replay_enabled() &&
+            sp->current_station >= 0 && sp->current_station < MAX_STATIONS) {
+            const station_t *st = &g.world.stations[sp->current_station];
+            vec2 radial = v2_sub(sp->ship->pos, st->pos);
+            if (station_exists(st) && v2_len_sq(radial) > 1.0f) {
+                vec2 lane = player_launch_lane_for_berth(
+                    st, sp->dock_berth, g.local_player_slot, radial);
+                g.net_launch_heading = fixp_atan2f(lane.y, lane.x);
+                sp->ship->angle = g.net_launch_heading;
+                g.net_launch_pose_pending = true;
+            }
+        }
         sp->docked = false;
         sp->docking_approach = false;
         sync_local_undocked_dock_proximity(sp);

@@ -496,6 +496,8 @@ typedef struct {
     float net_last_server_tick_time;
     bool net_input_tick_protocol;
     bool net_local_state_ready;
+    bool net_launch_pose_pending;
+    float net_launch_heading;
     float net_last_ack_rtt;
     float net_last_ping_raw_rtt;
     float net_last_ping_rtt;
