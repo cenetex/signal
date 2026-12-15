@@ -252,6 +252,7 @@ void trade_page_range(const trade_row_t *rows, int row_count,
 typedef struct {
     bool key_down[KEY_COUNT];
     bool key_pressed[KEY_COUNT];
+    bool mobile_auto_pressed;
     float tractor_press_time;  /* client monotonic time when Space was pressed */
     bool tractor_press_active;
     bool tractor_press_had_tow; /* a short press releases only an existing tow */

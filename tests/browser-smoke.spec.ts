@@ -3341,6 +3341,33 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('station hails advance worker story once and in order over the wire', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'mock transport requires the local browser bundle');
+    await installAuthFixture(page);
+    const remoteUrl = 'ws://signal-story.invalid/ws';
+    let hail: (station: number) => void = () => { throw new Error('not connected'); };
+    await page.routeWebSocket(remoteUrl, ws => {
+      hail = station => ws.send(Buffer.from([0x25, station, 0, 0, 0, 0, 0xff]));
+      ws.onMessage(message => {
+        const packet = Buffer.from(message);
+        if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+        if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+      });
+      ws.send(Buffer.from([0x01, 0x00]));
+      ws.send(protocolInfoPacket(currentProtocolVersion));
+    });
+    await page.goto(`/play.html?smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    const progress = async () => (await wasmNumber(page, 'signal_debug_player_progress')) & 0xff;
+    expect(await progress()).toBe(0);
+    hail(1);
+    hail(2);
+    hail(2);
+    await expect.poll(progress).toBe(1);
+    hail(1);
+    await expect.poll(progress).toBe(3);
+  });
+
   test('remote empty tractor tap sends pickup input through the websocket', async ({ page }) => {
     test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
     await installAuthFixture(page);

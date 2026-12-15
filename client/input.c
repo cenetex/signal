@@ -84,6 +84,7 @@ static float action_predict_window_sec(void) {
 
 void clear_input_state(void) {
     memset(g.input.key_down, 0, sizeof(g.input.key_down));
+    g.input.mobile_auto_pressed = false;
     memset(g.input.key_pressed, 0, sizeof(g.input.key_pressed));
     g.input.tractor_press_time = 0.0f;
     g.input.tractor_press_active = false;
@@ -94,6 +95,7 @@ void clear_input_state(void) {
 }
 
 void consume_pressed_input(void) {
+    g.input.mobile_auto_pressed = false;
     memset(g.input.key_pressed, 0, sizeof(g.input.key_pressed));
 }
 
@@ -528,12 +530,13 @@ void station_panel_input_yard(input_intent_t *intent) {
     };
     for (size_t i = 0; i < sizeof(ship_keys) / sizeof(ship_keys[0]); i++) {
         if (!is_key_pressed(ship_keys[i].key)) continue;
-        if (!station_shipyard_can_commission_hull_local(st, ship_keys[i].hull)) {
+        if (st && st->pending_ship_build_count >= 4) {
+            set_notice("Shipyard queue full.");
+        } else if (!station_shipyard_can_commission_hull_local(st, ship_keys[i].hull)) {
             set_notice("Ship commission needs yard stock or hopper-staged pods.");
         } else {
             intent->commission_ship = true;
             intent->commission_hull_class = ship_keys[i].hull;
-            set_notice("Commissioned %s.", ship_loadout_name(ship_keys[i].hull));
         }
         return;
     }
@@ -552,7 +555,6 @@ void station_panel_input_yard(input_intent_t *intent) {
             } else {
                 intent->buy_scaffold_kit = true;
                 intent->scaffold_kit_module = kit;
-                set_notice("Ordered %s scaffold.", module_type_name(kit));
             }
             return;
         }
@@ -1264,7 +1266,8 @@ static void sample_hail(input_intent_t *intent) {
  * the player's ship. Manual movement / mine input cancels it. Works
  * docked or undocked. */
 static void sample_autopilot(input_intent_t *intent) {
-    if (!is_key_pressed(SAPP_KEYCODE_O)) return;
+    bool yard = LOCAL_PLAYER.docked && g.station_view == STATION_VIEW_YARD;
+    if (!g.input.mobile_auto_pressed && (yard || !is_key_pressed(SAPP_KEYCODE_O))) return;
     if (LOCAL_PLAYER.autopilot_mode) {
         intent->toggle_autopilot = true; /* always allow turning off */
         return;

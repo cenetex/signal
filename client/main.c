@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "client.h"
+#include "ship.h"
 #include "audio.h"
 #include "camera_model.h"
 #include "npc.h"
@@ -1387,19 +1388,7 @@ static void sim_on_hail_response(const sim_event_t *ev) {
                                           step, sizeof(step))) {
         set_notice("Tracking: %s", step);
     }
-    onboarding_mark_hailed();
-
-    char story_notice[192];
-    if (story_runtime_mark_hail(hs, story_notice, sizeof(story_notice)))
-        set_notice("%s", story_notice);
-
-    /* The first scan should lead straight to the first mineable rock. The
-     * station response and tracked job remain available in their own panels. */
-    if (!g.onboarding.complete) {
-        char label[64], guide[256];
-        if (onboarding_hint(label, sizeof(label), guide, sizeof(guide)))
-            set_notice("%s", guide);
-    }
+    onboarding_mark_hailed(hs);
 }
 
 static void sim_on_module_activated(const sim_event_t *ev) {
@@ -5094,8 +5083,20 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_anchor_prediction_tick(server_tick, false);
         }
     }
-    if (action == NET_ACTION_PRESENT_POD &&
-        status == NET_ACTION_RESULT_OK) {
+    if (action >= NET_ACTION_COMMISSION_SHIP &&
+        action < NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT) {
+        if (status == NET_ACTION_RESULT_OK)
+            set_notice("Commissioned %s.", ship_loadout_name(
+                (hull_class_t)(action - NET_ACTION_COMMISSION_SHIP)));
+        else if (status == NET_ACTION_RESULT_NOOP)
+            set_notice("%s", order_reject_message(ORDER_REJECT_GENERIC));
+    } else if (action >= NET_ACTION_BUY_SCAFFOLD_TYPED &&
+               action < NET_ACTION_BUY_SCAFFOLD_TYPED + MODULE_COUNT &&
+               status == NET_ACTION_RESULT_OK) {
+        set_notice("Ordered %s scaffold.", module_type_name(
+            (module_type_t)(action - NET_ACTION_BUY_SCAFFOLD_TYPED)));
+    } else if (action == NET_ACTION_PRESENT_POD &&
+               status == NET_ACTION_RESULT_OK) {
         set_notice(
             "Pod cargo unpacked with station-issued receipt continuity.");
     }
@@ -6050,8 +6051,9 @@ int signal_mobile_control_flags(void) {
 
     if (LOCAL_PLAYER.autopilot_mode) {
         flags |= MOBILE_CTRL_AUTOPILOT_ON | MOBILE_CTRL_AUTOPILOT_READY;
-    } else if (signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos) >=
-               SIGNAL_BAND_OPERATIONAL) {
+    } else if (onboarding_autopilot_unlocked() &&
+               signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos) >=
+                   SIGNAL_BAND_OPERATIONAL) {
         flags |= MOBILE_CTRL_AUTOPILOT_READY;
     }
 
@@ -6308,7 +6310,6 @@ static sapp_keycode mobile_action_key(int action) {
     case 22: return SAPP_KEYCODE_3;
     case 23: return SAPP_KEYCODE_4;
     case 24: return SAPP_KEYCODE_5;
-    case 30: return SAPP_KEYCODE_O;          /* autopilot */
     case 31: return SAPP_KEYCODE_ESCAPE;     /* back / close */
     case 33: return SAPP_KEYCODE_G;          /* guide focus */
     case 32: return SAPP_KEYCODE_ENTER;      /* confirm recovery */
@@ -6318,6 +6319,10 @@ static sapp_keycode mobile_action_key(int action) {
 
 EMSCRIPTEN_KEEPALIVE
 void signal_mobile_key(int action, int down) {
+    if (action == 30) {
+        if (down) g.input.mobile_auto_pressed = true;
+        return;
+    }
     int kc = (int)mobile_action_key(action);
     if (kc < 0 || kc >= KEY_COUNT) return;
 
