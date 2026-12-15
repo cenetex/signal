@@ -8444,7 +8444,28 @@ static void step_towed_pod_forces(world_t *w, server_player_t *sp, float dt) {
 static bool cargo_pod_module_tractor_player_collectible(const world_t *w,
                                                         const cargo_pod_t *pod);
 
-static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt) {
+static bool station_input_pickup_allowed(const world_t *w, const cargo_pod_t *pod,
+                                         int player_idx, bool fresh_press) {
+    int station = cargo_pod_custody_station(pod);
+    if (station < 0) return true;
+    int owner = -1, module = -1;
+    if (cargo_pod_module_tractor_indices(pod, &owner, &module) &&
+        owner == station && owner < MAX_STATIONS &&
+        module >= 0 && module < MAX_MODULES_PER_STATION &&
+        module < w->stations[owner].module_count &&
+        w->stations[owner].modules[module].type == MODULE_DOCK)
+        return true;
+    if (!fresh_press) return false;
+    for (int i = 0; i < w->events.count; i++) {
+        const sim_event_t *ev = &w->events.events[i];
+        if (ev->type == SIM_EVENT_SELL && ev->player_id == player_idx &&
+            ev->sell.station == station) return false;
+    }
+    return true;
+}
+
+static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt,
+                                      bool fresh_press) {
     step_towed_pod_forces(w, sp, dt);
 
     if (!sp->ship->tractor_active || ship_tow_body_space(sp->ship) <= 0) return;
@@ -8460,7 +8481,7 @@ static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt)
         if (tractor_player >= 0 && tractor_player != player_idx) continue;
         int trade_owner = cargo_pod_station_trade_owner(w, pod);
         if (!cargo_pod_module_tractor_player_collectible(w, pod) &&
-            trade_owner < 0) {
+            (trade_owner < 0 || !station_input_pickup_allowed(w, pod, player_idx, fresh_press))) {
             continue;
         }
         if (tow_filter != COMMODITY_COUNT && pod->commodity != tow_filter) continue;
@@ -8685,7 +8706,8 @@ tractor_feedback_t player_tractor_feedback(const world_t *w,
         int owner = cargo_pod_player_tractor(pod);
         bool held = (owner >= 0 && owner != player_idx) ||
             (!tractor_feedback_module_output_collectible(w, pod) &&
-             cargo_pod_station_trade_owner(w, pod) < 0);
+             (cargo_pod_station_trade_owner(w, pod) < 0 ||
+              !station_input_pickup_allowed(w, pod, player_idx, !sp->ship->tractor_active)));
         tractor_feedback_kind_t kind = held ? TRACTOR_FEEDBACK_HELD
             : tractor_feedback_cargo_reserved(pod, sp) ? TRACTOR_FEEDBACK_RESERVED
             : distance > range ? TRACTOR_FEEDBACK_CLOSER
@@ -9696,6 +9718,13 @@ static bool cargo_pod_current_module_tractor_link(
     const station_module_t *held_module = &st->modules[module_idx];
     vec2 mouth = station_module_cargo_mouth(st, held_module, pod);
     vec2 anchor = mouth;
+    if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
+        vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
+        vec2 radial = v2_sub(center, st->pos);
+        if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
+            v2_dist_sq(pod->pos, st->pos) < v2_len_sq(radial))
+            anchor = v2_sub(center, v2_sub(mouth, center));
+    }
     int pulse_module = module_idx;
     bool compact_lane = false;
     if (station_module_input_hopper_for_pod(st, module_idx, pod,
@@ -9965,6 +9994,22 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
     }
     if (station_idx < 0 || station_idx >= MAX_STATIONS) return false;
     station_t *st = &w->stations[station_idx];
+    if (module_idx < 0 || module_idx >= st->module_count ||
+        module_idx >= MAX_MODULES_PER_STATION) return false;
+    const station_module_t *module = &st->modules[module_idx];
+    if (module->type == MODULE_SHIPYARD && pod->commodity == COMMODITY_FRAME) {
+        float radius_sq = v2_dist_sq(pod->pos, st->pos);
+        for (int h = 0; h < st->module_count && h < MAX_MODULES_PER_STATION; h++) {
+            const station_module_t *hopper = &st->modules[h];
+            if (hopper->ring <= module->ring || hopper->ring > STATION_NUM_RINGS ||
+                !station_hopper_can_tractor_pod(st, h, pod)) continue;
+            float wall = STATION_RING_RADIUS[hopper->ring];
+            if (radius_sq < wall * wall) continue;
+            vec2 mouth = station_module_cargo_mouth(st, hopper, pod);
+            if (v2_dist_sq(pod->pos, mouth) <= HOPPER_PULL_RANGE * HOPPER_PULL_RANGE)
+                return world_cargo_pod_set_module_tractor(w, pod_idx, station_idx, h);
+        }
+    }
     bool dock_owner = station_dock_can_tractor_trade_pod(
         st, module_idx, pod);
     bool producer_owner = station_producer_can_tractor_output_pod(
@@ -11500,9 +11545,15 @@ static void step_station_interaction_system(world_t *w, server_player_t *sp, con
             }
         }
     }
-    if (intent->commission_ship && sp->docked && !w->player_only_mode) {
-        (void)shipyard_queue_ship_commission(w, sp->current_station, sp->id,
-                                             intent->commission_hull_class);
+    if (intent->commission_ship && sp->docked && !w->player_only_mode &&
+        !shipyard_queue_ship_commission(w, sp->current_station, sp->id,
+                                        intent->commission_hull_class)) {
+        int station = sp->current_station;
+        bool full = station >= 0 && station < MAX_STATIONS &&
+                    w->stations[station].pending_ship_build_count >= 4;
+        emit_event(w, (sim_event_t){.type = SIM_EVENT_ORDER_REJECTED, .player_id = sp->id,
+            .order_rejected = { .reason = full ? ORDER_REJECT_SHIPYARD_QUEUE_FULL
+                                                : ORDER_REJECT_GENERIC }});
     }
     /* Outpost / module placement via towed scaffold + reticle. */
     if (intent->place_outpost && !sp->docked && sp->ship->towed_scaffold >= 0) {
@@ -11904,6 +11955,7 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                 step_predicted_towed_body_forces(w, sp, dt);
             } else {
                 /* Hold Space = tractor active; tap Space = release towed bodies. */
+                bool fresh_press = !sp->ship->tractor_active;
                 if (sp->input.release_tow) {
                     /* A release action can arrive on the one-shot lane before
                      * the continuous key-up packet clears tractor_hold. Future
@@ -11923,7 +11975,7 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                 step_towed_cleanup(w, sp);
                 if (sp->ship->tractor_active) {
                     step_fragment_collection(w, sp, dt);
-                    step_cargo_pod_collection(w, sp, dt);
+                    step_cargo_pod_collection(w, sp, dt, fresh_press);
                 } else {
                     if (ship_has_towed_pods(sp->ship))
                         step_leashed_cargo_pods(w, sp, dt);
@@ -18159,7 +18211,7 @@ void world_reset(world_t *w) {
      * Matters for test isolation when many world_t instances are reset
      * back-to-back in the same process. */
     nav_caches_reset();
-    belt_field_init(&w->belt, w->rng, BELT_SCALE);
+    belt_field_init(&w->belt, w->belt_seed, BELT_SCALE);
     for (int i = 0; i < MAX_STATIONS; i++) {
         (void)station_manifest_bootstrap(&w->stations[i]);
         w->stations[i].hnn_experience_last_source_station = 0xffu;
@@ -18421,7 +18473,7 @@ void world_reset(world_t *w) {
                     int32_t cx = scx + dx;
                     int32_t cy = scy + dy;
                     chunk_asteroid_t rocks[CHUNK_MAX_ASTEROIDS];
-                    int count = chunk_generate(&w->belt, w->rng, cx, cy,
+                    int count = chunk_generate(&w->belt, w->belt_seed, cx, cy,
                                                 rocks, CHUNK_MAX_ASTEROIDS);
                     for (int ri = 0; ri < count && slot < budget; ri++) {
                         materialize_asteroid(w, slot, &rocks[ri], cx, cy, (uint16_t)ri);

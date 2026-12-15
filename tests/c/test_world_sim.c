@@ -1511,6 +1511,38 @@ TEST(test_ship_death_drops_cargo_pods) {
     ASSERT_EQ_INT(total, 45);
 }
 
+TEST(test_held_pickup_leaves_sold_cargo_until_fresh_press) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[1];
+    int hopper = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(hopper >= 0);
+    vec2 center = module_world_pos_ring(st, st->modules[hopper].ring, st->modules[hopper].slot);
+    vec2 radial = v2_norm(v2_sub(center, st->pos));
+    vec2 mouth = v2_add(center, v2_scale(radial, 65.0f));
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, v2_add(mouth, v2_scale(radial, 70)));
+    int pod = test_spawn_exact_pod(&w, mouth, COMMODITY_FERRITE_INGOT, 7);
+    ASSERT(pod >= 0);
+    ASSERT(world_cargo_pod_set_player_tractor(&w, pod, 0));
+    float before = ledger_balance(st, sp->session_token);
+    world_sim_step(&w, SIM_DT);
+    float paid = ledger_balance(st, sp->session_token);
+    ASSERT(paid > before);
+    for (int i = 0; i < 12; i++) {
+        ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pod]), -1);
+        ASSERT_EQ_INT(cargo_pod_custody_station(&w.cargo_pods[pod]), 1);
+        world_sim_step(&w, SIM_DT);
+    }
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+    sp->input.tractor_hold = false;
+    world_sim_step(&w, SIM_DT);
+    sp->input.tractor_hold = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pod]), 0);
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+}
+
 TEST(test_towed_cargo_pod_sells_at_matching_intake) {
     WORLD_DECL;
     world_reset(&w);
@@ -12827,6 +12859,54 @@ TEST(test_chunk_determinism) {
     }
 }
 
+static void test_reload_belt_view(world_t *w) {
+    memset(w->asteroids, 0, sizeof(w->asteroids));
+    memset(w->asteroid_origin, 0, sizeof(w->asteroid_origin));
+    server_player_t *sp = &w->players[0];
+    player_init_ship(sp, w);
+    sp->connected = true;
+    sp->session_ready = true;
+    sp->ship->pos = v2(1000, -800);
+    w->field_spawn_timer = 1e6f;
+    maintain_asteroid_field(w, SIM_DT);
+}
+
+TEST(test_chunk_revisit_and_restart_use_belt_seed) {
+    WORLD_HEAP w = calloc(1, sizeof(*w));
+    WORLD_HEAP loaded = calloc(1, sizeof(*loaded));
+    ASSERT(w && loaded);
+    w->rng = 4242;
+    world_reset(w);
+    test_reload_belt_view(w);
+    enum { SAMPLE = 32 };
+    asteroid_t initial[SAMPLE];
+    memcpy(initial, w->asteroids, sizeof(initial));
+    ASSERT(initial[SAMPLE - 1].active);
+    uint32_t before = w->rng;
+    ASSERT(spawn_scaffold(w, MODULE_SIGNAL_RELAY, v2(0, 0), -1) >= 0);
+    ASSERT(w->rng != before);
+    ASSERT(world_save_legacy_v88_for_test(w, TMP("terrain88.sav")));
+    world_reset(loaded);
+    ASSERT(world_load(loaded, TMP("terrain88.sav")));
+    ASSERT(loaded->rng == w->rng);
+    ASSERT(loaded->belt_seed == w->belt_seed);
+    for (int pass = 0; pass < 2; pass++) {
+        world_t *view = pass == 0 ? w : loaded;
+        test_reload_belt_view(view);
+        for (int i = 0; i < SAMPLE; i++) {
+            const asteroid_t *rock = &view->asteroids[i];
+            ASSERT(rock->active);
+            ASSERT(memcmp(rock->rock_pub, initial[i].rock_pub, 32) == 0);
+            ASSERT_EQ_FLOAT(rock->pos.x, initial[i].pos.x, 0.001f);
+            ASSERT_EQ_FLOAT(rock->pos.y, initial[i].pos.y, 0.001f);
+            ASSERT_EQ_INT(rock->tier, initial[i].tier);
+            ASSERT_EQ_INT(rock->commodity, initial[i].commodity);
+            ASSERT_EQ_FLOAT(rock->radius, initial[i].radius, 0.001f);
+        }
+    }
+    remove(TMP("terrain88.sav"));
+}
+
 TEST(test_chunk_different_coords_differ) {
     belt_field_t bf;
     belt_field_init(&bf, 2037, 50000.0f);
@@ -13088,6 +13168,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_neural_worker_refits_only_from_home_credit_and_modules);
     RUN(test_neural_worker_posts_home_refit_import_contract);
     RUN(test_ship_death_drops_cargo_pods);
+    RUN(test_held_pickup_leaves_sold_cargo_until_fresh_press);
     RUN(test_towed_cargo_pod_sells_at_matching_intake);
     RUN(test_kepler_ingot_hopper_auto_trades_and_feeds_frame_press);
     RUN(test_towed_shell_pod_keeps_shell_after_intake_custody_sale);
@@ -13514,6 +13595,7 @@ TEST(test_destroyed_rocks_stays_sorted_after_inserts) {
 void register_world_sim_chunk_tests(void) {
     TEST_SECTION("\nChunk terrain generation:\n");
     RUN(test_chunk_determinism);
+    RUN(test_chunk_revisit_and_restart_use_belt_seed);
     RUN(test_chunk_different_coords_differ);
     RUN(test_chunk_respects_belt_density);
     RUN(test_rock_pub_assigned_at_first_contact);

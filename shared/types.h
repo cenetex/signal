@@ -1083,6 +1083,7 @@ typedef struct {
     /* Nascent state: built at station center while NASCENT */
     int built_at_station;       /* station building this scaffold (-1 if not nascent) */
     float build_amount;         /* material accumulated, complete at module_build_cost() */
+    actor_principal_t pending_tow;
 } scaffold_t;
 
 static inline int scaffold_tractor_player(const scaffold_t *scaffold) {

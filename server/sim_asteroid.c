@@ -1126,7 +1126,7 @@ void maintain_asteroid_field(world_t *w, float dt) {
                  * back — that's the "permanent floating terrain"
                  * invariant from #285. */
                 chunk_asteroid_t rocks[CHUNK_MAX_ASTEROIDS];
-                int count = chunk_generate(&w->belt, w->rng, cx, cy,
+                int count = chunk_generate(&w->belt, w->belt_seed, cx, cy,
                                             rocks, CHUNK_MAX_ASTEROIDS);
                 bool chunk_inserted = false;
                 for (int r = 0; r < count; r++) {

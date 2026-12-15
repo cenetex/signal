@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "persistence_generation.h"
 #include "actor_principal_resolver.h"
 #include "chain_log.h"
 #include "cargo_receipt_issue.h"
@@ -3934,6 +3935,64 @@ TEST(test_shipyard_player_commission_rejects_inventory_without_yard_hoppers) {
     ASSERT_EQ_INT(station_finished_count(st, COMMODITY_TRACTOR_MODULE), tractors);
 }
 
+TEST(test_shipyard_rejects_failed_commission_input) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = sp->session_ready = sp->docked = true;
+    sp->current_station = 1;
+    sp->input.commission_ship = true;
+    sp->input.commission_hull_class = HULL_CLASS_MINER;
+    world_sim_step(&w, SIM_DT);
+    int rejected = 0;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *event = &w.events.events[i];
+        if (event->type == SIM_EVENT_ORDER_REJECTED && event->player_id == sp->id)
+            rejected++;
+    }
+    ASSERT_EQ_INT(rejected, 1);
+    ASSERT_EQ_INT(w.stations[1].pending_ship_build_count, 0);
+}
+
+TEST(test_shipyard_consumes_frames_from_both_sides_of_rotating_ring) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[1];
+    int hopper = station_find_hopper_for(st, COMMODITY_FRAME);
+    int yard = -1;
+    for (int m = 0; m < st->module_count; m++)
+        if (st->modules[m].type == MODULE_SHIPYARD && st->modules[m].ring == 1)
+            yard = m;
+    ASSERT(hopper >= 0 && yard >= 0);
+    ASSERT(test_set_station_finished_units(st, COMMODITY_FRAME, 0));
+    vec2 center = module_world_pos_ring(st, st->modules[hopper].ring, st->modules[hopper].slot);
+    vec2 radial = v2_norm(v2_sub(center, st->pos));
+    vec2 along = v2(-radial.y, radial.x);
+    int pods[2];
+    for (int i = 0; i < 2; i++) {
+        vec2 pos = v2_add(center, v2_scale(radial, i ? 65.0f : -65.0f));
+        pos = v2_add(pos, v2_scale(along, 95.0f));
+        pods[i] = construction_spawn_loose_material_pod(
+            &w, pos, COMMODITY_FRAME, 3, (const uint8_t *)(i ? "RINGOUT1" : "RINGINS1"));
+        ASSERT(pods[i] >= 0);
+        ASSERT(test_anchor_pod_legacy_cargo(&w, 1, pods[i]));
+        ASSERT(world_cargo_pod_set_module_tractor(&w, pods[i], 1, i ? yard : hopper));
+        ASSERT(!cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pods[i]], 1, i ? yard : hopper));
+    }
+    st->pending_scaffolds[0].type = MODULE_SIGNAL_RELAY;
+    st->pending_scaffolds[0].owner = -1;
+    st->pending_scaffold_count = 1;
+    for (int i = 0; i < 1200 && (w.cargo_pods[pods[0]].active || w.cargo_pods[pods[1]].active); i++)
+        world_sim_step(&w, SIM_DT);
+    ASSERT(!w.cargo_pods[pods[0]].active);
+    ASSERT(!w.cargo_pods[pods[1]].active);
+    int relay = station_nascent_scaffold_index(w.scaffolds, MAX_SCAFFOLDS, 1);
+    ASSERT(relay >= 0);
+    ASSERT_EQ_FLOAT(w.scaffolds[relay].build_amount, 6.0f, 0.001f);
+}
+
 TEST(test_shipyard_manufacture_consumes_staged_material_pod) {
     WORLD_DECL;
     world_reset(&w);
@@ -5552,6 +5611,63 @@ TEST(test_hauler_delivers_to_planned_outpost) {
     ASSERT(materialized);
 }
 
+TEST(test_save_scaffold_material_conservation) {
+    char dir[256], root[256];
+    snprintf(dir, sizeof(dir), "%s", TMP("relay_history"));
+    snprintf(root, sizeof(root), "%s", TMP("relay_generations"));
+    chain_log_set_disk_enabled(true);
+    chain_log_set_dir(dir);
+    WORLD_HEAP w = calloc(1, sizeof(*w));
+    ASSERT(w);
+    world_reset(w);
+    for (int i = 0; i < MAX_STATIONS; i++) chain_log_reset(&w->stations[i]);
+    memset(w->cargo_pods, 0, sizeof(w->cargo_pods));
+    station_t *yard = &w->stations[1];
+    ASSERT(test_set_station_finished_units(yard, COMMODITY_FRAME, 0));
+    yard->pending_scaffold_count = 1;
+    yard->pending_scaffolds[0].type = MODULE_SIGNAL_RELAY;
+    yard->pending_scaffolds[0].owner = 0;
+    int relay = -1;
+    for (int pass = 0; pass < 2; pass++) {
+        vec2 pos;
+        ASSERT(construction_hopper_pos_for(yard, COMMODITY_FRAME, &pos));
+        int units = pass == 0 ? 24 : 8;
+        int pod = construction_spawn_loose_material_pod(w, pos, COMMODITY_FRAME,
+                  units, (const uint8_t *)(pass == 0 ? "RELAY024" : "RELAY008"));
+        ASSERT(pod >= 0);
+        ASSERT(test_anchor_pod_legacy_cargo(w, 1, pod));
+        uint64_t before = yard->chain_event_count;
+        for (int i = 0; i < 1200 && w->cargo_pods[pod].active; i++)
+            world_sim_step(w, SIM_DT);
+        ASSERT(!w->cargo_pods[pod].active);
+        ASSERT_EQ_INT((int)(yard->chain_event_count - before), units);
+        if (pass == 0)
+            relay = station_nascent_scaffold_index(w->scaffolds, MAX_SCAFFOLDS, 1);
+        ASSERT(relay >= 0);
+        uint8_t head[32];
+        memcpy(head, yard->chain_last_hash, sizeof(head));
+        persistence_generation_paths_t saved;
+        bool slots[MAX_PLAYERS] = {false};
+        ASSERT(persistence_generation_commit(root, NULL, w, slots,
+               PERSISTENCE_GENERATION_FAULT_NONE, &saved));
+        ASSERT_EQ_INT(persistence_generation_resolve(root, &saved), PERSISTENCE_GENERATION_CURRENT);
+        world_reset(w);
+        ASSERT(station_catalog_load_all(w->stations, MAX_STATIONS, saved.catalog_dir) > 0);
+        ASSERT(world_load(w, saved.world_path));
+        ASSERT(w->scaffolds[relay].active);
+        ASSERT_EQ_INT(w->scaffolds[relay].owner, 0);
+        ASSERT_EQ_INT(w->scaffolds[relay].state, pass == 0 ? SCAFFOLD_NASCENT : SCAFFOLD_LOOSE);
+        ASSERT_EQ_FLOAT(w->scaffolds[relay].build_amount, pass == 0 ? 24.0f : 0.0f, 0.001f);
+        ASSERT_EQ_INT(yard->pending_scaffold_count, 1 - pass);
+        ASSERT_EQ_INT(station_finished_count(yard, COMMODITY_FRAME), 0);
+        ASSERT(memcmp(head, yard->chain_last_hash, sizeof(head)) == 0);
+        uint64_t walked = 0;
+        ASSERT(chain_log_verify(yard, &walked, NULL));
+        ASSERT(walked == yard->chain_event_count);
+    }
+    chain_log_set_dir(NULL);
+}
+
 TEST(test_save_preserves_pending_scaffolds) {
     /* Save/load round-trip should preserve shipyard pending orders,
      * per-module buffers, and active scaffolds. */
@@ -5559,7 +5675,7 @@ TEST(test_save_preserves_pending_scaffolds) {
     world_reset(w);
 
     /* Add a pending order at Kepler (station 1, has shipyard) */
-    w->stations[1].pending_scaffolds[0].type = MODULE_FURNACE;
+    w->stations[1].pending_scaffolds[0].type = MODULE_SIGNAL_RELAY;
     w->stations[1].pending_scaffolds[0].owner = 0;
     w->stations[1].pending_scaffold_count = 1;
     w->stations[1].pending_ship_builds[0].hull_class = HULL_CLASS_HAULER;
@@ -5578,11 +5694,11 @@ TEST(test_save_preserves_pending_scaffolds) {
     w->stations[1].modules[3].input_buffer = 42.5f;
     w->stations[1].modules[5].output_buffer = 17.0f;
     /* Spawn a nascent scaffold */
-    int sidx = spawn_scaffold(w, MODULE_FRAME_PRESS, w->stations[1].pos, 0);
+    int sidx = spawn_scaffold(w, MODULE_SIGNAL_RELAY, w->stations[1].pos, 0);
     ASSERT(sidx >= 0);
     w->scaffolds[sidx].state = SCAFFOLD_NASCENT;
     w->scaffolds[sidx].built_at_station = 1;
-    w->scaffolds[sidx].build_amount = 17.0f;
+    w->scaffolds[sidx].build_amount = 24.0f;
 
     ASSERT(station_catalog_save_all(w->stations, MAX_STATIONS, TMP("test_pendcat")));
     ASSERT(world_save(w, TMP("test_pending.sav")));
@@ -5593,7 +5709,7 @@ TEST(test_save_preserves_pending_scaffolds) {
 
     /* Verify pending order survived (session-tier data) */
     ASSERT_EQ_INT(loaded->stations[1].pending_scaffold_count, 1);
-    ASSERT_EQ_INT(loaded->stations[1].pending_scaffolds[0].type, MODULE_FURNACE);
+    ASSERT_EQ_INT(loaded->stations[1].pending_scaffolds[0].type, MODULE_SIGNAL_RELAY);
     ASSERT_EQ_INT(loaded->stations[1].pending_scaffolds[0].owner, 0);
     ASSERT_EQ_INT(loaded->stations[1].pending_ship_build_count, 1);
     ASSERT_EQ_INT(loaded->stations[1].pending_ship_builds[0].hull_class,
@@ -5608,9 +5724,11 @@ TEST(test_save_preserves_pending_scaffolds) {
     ASSERT_EQ_FLOAT(loaded->stations[1].modules[3].input_buffer, 42.5f, 0.01f);
     ASSERT_EQ_FLOAT(loaded->stations[1].modules[5].output_buffer, 17.0f, 0.01f);
 
-    /* Scaffolds are transient in v24 — not persisted in world save.
-     * Nascent scaffolds are regenerated from pending orders on restart. */
-    (void)sidx;
+    ASSERT(loaded->scaffolds[sidx].active);
+    ASSERT_EQ_INT(loaded->scaffolds[sidx].state, SCAFFOLD_NASCENT);
+    ASSERT_EQ_INT(loaded->scaffolds[sidx].built_at_station, 1);
+    ASSERT_EQ_INT(loaded->scaffolds[sidx].owner, 0);
+    ASSERT_EQ_FLOAT(loaded->scaffolds[sidx].build_amount, 24.0f, 0.001f);
 
     /* loaded auto-freed by WORLD_HEAP cleanup */
     /* w auto-freed by WORLD_HEAP cleanup */
@@ -7734,6 +7852,8 @@ void register_construction_modules_tests(void) {
     RUN(test_shipyard_player_commission_rejects_split_yard_towed_materials);
     RUN(test_shipyard_station_request_rejects_inventory_without_yard_hoppers);
     RUN(test_shipyard_player_commission_rejects_inventory_without_yard_hoppers);
+    RUN(test_shipyard_rejects_failed_commission_input);
+    RUN(test_shipyard_consumes_frames_from_both_sides_of_rotating_ring);
     RUN(test_shipyard_manufacture_consumes_staged_material_pod);
     RUN(test_shipyard_commission_rejects_invalid_owner_without_draining_materials);
     RUN(test_shipyard_commission_rejects_session_only_owner_without_draining);
@@ -7781,6 +7901,7 @@ void register_construction_scaffold_tests(void) {
     RUN(test_frontier_virtual_pilots_scale_planned_queue);
     RUN(test_frontier_virtual_pilots_execute_growth_loop);
     RUN(test_hauler_delivers_to_planned_outpost);
+    RUN(test_save_scaffold_material_conservation);
     RUN(test_save_preserves_pending_scaffolds);
     RUN(test_shipyard_queue_waits_for_loose_scaffold_to_clear);
 }
