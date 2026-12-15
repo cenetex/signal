@@ -3397,7 +3397,6 @@ void draw_ui_panel_colored(float x, float y, float width, float height, float ar
     vec2 center = v2(x + (width * 0.5f), y + (height * 0.5f));
     draw_rect_centered(center, width * 0.5f, height * 0.5f, 0.015f, 0.028f, 0.05f, 0.94f);
     draw_rect_centered(center, (width * 0.5f) - 2.0f, (height * 0.5f) - 2.0f, 0.018f, 0.044f, 0.072f, 0.86f);
-    draw_ui_scanlines(x, y, width, height, 8.0f, 0.06f);
     draw_rect_outline(center, width * 0.5f, height * 0.5f, 0.09f, 0.18f, 0.28f, 0.34f);
     draw_ui_corner_brackets(x, y, width, height, ar, ag, ab, 0.82f);
     draw_ui_rule(x + 14.0f, x + fminf(116.0f, width * 0.28f), y + 14.0f, ar, ag, ab, 0.82f);
@@ -3422,6 +3421,14 @@ void get_station_panel_rect(float* x, float* y, float* width, float* height) {
         available_h = fmaxf(64.0f, screen_h - (hud_margin * 2.0f));
     float panel_height = fminf(compact ? STATION_PANEL_COMPACT_HEIGHT : STATION_PANEL_HEIGHT,
                                available_h);
+    if ((g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD)
+        && g.input.mobile_station_top <= 0 && screen_w >= 520.0f) {
+        *width = fminf(860.0f, screen_w - 32.0f);
+        *height = fminf(570.0f, screen_h - 32.0f);
+        *x = (screen_w - *width) * 0.5f;
+        *y = (screen_h - *height) * 0.5f;
+        return;
+    }
     if (g.input.mobile_station_top > 0) {
         float top = (float)g.input.mobile_station_top / ui_scale();
         float bottom = 118.0f / ui_scale();
@@ -6329,6 +6336,13 @@ void draw_hud(void) {
     } else {
         const uint8_t c[3] = { PAL_SIGNAL_OPERATIONAL };
         sig_r = c[0]; sig_g = c[1]; sig_b = c[2];
+    }
+
+    if (LOCAL_PLAYER.docked && g.dock_settle_timer <= 0.0f &&
+        (g.station_view == STATION_VIEW_DOCK || g.station_view == STATION_VIEW_YARD)) {
+        draw_station_services(&ui);
+        hud_draw_shared_panels(screen_w, screen_h, sig_quality, compact);
+        return;
     }
 
     if (compact) {
