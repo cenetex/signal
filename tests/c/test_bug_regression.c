@@ -901,6 +901,16 @@ TEST(test_net_turn_reversal_and_release_converge_to_authority) {
     ASSERT_EQ_FLOAT(angle, -2.4f, 0.00001f);
 }
 
+TEST(test_net_turn_motion_ack_boundary) {
+    ASSERT(!net_input_step_pending(9, 20, 10, 0));
+    ASSERT(!net_input_step_pending(10, 0, 10, 0));
+    ASSERT(!net_input_step_pending(10, 4, 10, 4));
+    ASSERT(net_input_step_pending(10, 5, 10, 4));
+    ASSERT(net_input_step_pending(11, 0, 10, 4));
+    ASSERT(net_input_step_pending(1, 0, 65535, 4));
+    ASSERT(!net_input_step_pending(65535, 8, 1, 4));
+}
+
 TEST(test_net_turn_long_hold_and_rebase) {
     net_turn_t history = {0};
     float angle = 0.0f;
@@ -2908,6 +2918,7 @@ void register_bug_regression_batch4_tests(void) {
     RUN(test_latency_unacked_age_recovery_uses_rtt_floor);
     RUN(test_net_turn_replays_after_acknowledged_step);
     RUN(test_net_turn_reversal_and_release_converge_to_authority);
+    RUN(test_net_turn_motion_ack_boundary);
     RUN(test_net_turn_long_hold_and_rebase);
     RUN(test_input_lead_policy_adapts_to_apply_error);
     RUN(test_bug37_mine_inactive_asteroid);

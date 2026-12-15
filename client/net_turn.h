@@ -59,6 +59,12 @@ static inline float net_turn_predict(net_turn_t *history, uint16_t seq,
     return wrap_angle(angle + step);
 }
 
+static inline bool net_input_step_pending(uint16_t seq, uint16_t step_age,
+                                          uint16_t ack, uint32_t ack_age) {
+    if (seq == ack) return step_age > ack_age;
+    return seq != 0 && (int16_t)(seq - ack) > 0;
+}
+
 static inline float net_turn_reconcile(net_turn_t *history, uint16_t ack,
                                        uint32_t applied, uint32_t snapshot,
                                        float before, float authority,
@@ -74,8 +80,11 @@ static inline float net_turn_reconcile(net_turn_t *history, uint16_t ack,
         for (int i = 1; i <= history->count; i++) {
             int index = (history->next + NET_REPLAY_FRAME_CAP - i) % NET_REPLAY_FRAME_CAP;
             const net_turn_step_t *step = &history->steps[index];
-            if (step->seq == ack && step->age <= age) break;
-            if ((int16_t)(step->seq - ack) < 0 || i == history->count) return before;
+            if (!net_input_step_pending(step->seq, step->age, ack, age)) {
+                if (step->seq != ack) return before;
+                break;
+            }
+            if (i == history->count) return before;
             pending += step->delta;
         }
     }

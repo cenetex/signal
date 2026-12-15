@@ -213,6 +213,8 @@ static input_replay_frame_t *net_replay_frame_at(int offset) {
 static void net_replay_clear_frames(void) {
     net_turn_reset(&g.net_turn);
     g.net_launch_pose_pending = false;
+    g.net_replay_input_seq = 0;
+    g.net_replay_input_age = 0;
     g.net_replay_start = 0;
     g.net_replay_count = 0;
 }
@@ -244,24 +246,31 @@ void net_replay_record_prediction(const input_intent_t *intent, float dt) {
     if (!g.net_prediction_tick_valid) return;
 
     g.net_prediction_tick++;
+    if (g.net_replay_input_seq != g.net_input_seq) {
+        g.net_replay_input_seq = g.net_input_seq;
+        g.net_replay_input_age = 0;
+    } else if (g.net_replay_input_age < UINT16_MAX) {
+        g.net_replay_input_age++;
+    }
     input_replay_frame_t frame = {
         .tick = g.net_prediction_tick,
         .input_seq = g.net_input_seq,
+        .input_age = g.net_replay_input_age,
         .dt = dt,
         .intent = replay_movement_intent(intent),
     };
     net_replay_append(&frame);
 }
 
-static void net_replay_prune_through(uint32_t server_tick) {
-    while (g.net_replay_count > 0) {
-        input_replay_frame_t *frame = net_replay_frame_at(0);
-        if (replay_tick_after(frame->tick, server_tick)) break;
-        g.net_replay_start =
-            (uint16_t)((g.net_replay_start + 1u) % NET_REPLAY_FRAME_CAP);
-        g.net_replay_count--;
+static int net_replay_first_unapplied(const NetPlayerState *state) {
+    uint32_t age = state->server_tick - state->input_tick_ack;
+    for (int i = 0; i < g.net_replay_count; i++) {
+        const input_replay_frame_t *frame = net_replay_frame_at(i);
+        if (net_input_step_pending(frame->input_seq, frame->input_age,
+                                   state->input_seq_ack, age))
+            return i;
     }
-    if (g.net_replay_count == 0) g.net_replay_start = 0;
+    return -1;
 }
 
 static int net_replay_first_after(uint32_t server_tick) {
@@ -868,6 +877,13 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     if (first_after < 0 && replay_tick_after(g.net_prediction_tick, server_tick))
         return false;
     if (net_replay_missing_prefix(server_tick, first_after)) return false;
+    if (state->input_seq_ack && state->input_tick_ack &&
+        !replay_tick_after(state->input_tick_ack, server_tick) &&
+        !sp->autopilot_mode && !sp->docking_approach &&
+        !sp->ship->towed_count && !sp->ship->towed_pod_count &&
+        sp->ship->towed_scaffold < 0 && !net_is_loopback()) {
+        first_after = net_replay_first_unapplied(state);
+    }
 
     sim_events_t saved_events = g.world.events;
     net_local_tow_replay_guard_t tow_guard;
@@ -875,11 +891,20 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     apply_authoritative_local_motion(state, sp);
     uint32_t last_tick = server_tick;
     int replay_count = (int)g.net_replay_count;
+    vec2 coast = sp->ship->vel;
     for (int i = first_after; i >= 0 && i < replay_count; i++) {
         input_replay_frame_t *frame = net_replay_frame_at(i);
         sp->input = frame->intent;
+        if (!replay_tick_after(frame->tick, server_tick)) {
+            /* The snapshot includes base drift. Advance the additional input
+             * displacement over one way of the pending round trip. */
+            float drag = ship_hull_def(sp->ship)->drag;
+            coast = v2_scale(coast, 1.0f / (1.0f + drag * frame->dt));
+            vec2 drift = v2_scale(v2_add(coast, sp->ship->vel), frame->dt * 0.5f);
+            sp->ship->pos = v2_sub(sp->ship->pos, drift);
+        }
         world_sim_step_player_only(&g.world, g.local_player_slot, frame->dt);
-        last_tick = frame->tick;
+        if (replay_tick_after(frame->tick, last_tick)) last_tick = frame->tick;
         (*out_replayed)++;
     }
     /* Player snapshots and towable motion use independent streams. The
@@ -892,7 +917,9 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
 
     g.net_prediction_tick = last_tick;
     g.net_prediction_tick_valid = true;
-    net_replay_prune_through(server_tick);
+    int consumed = replay_count - *out_replayed;
+    g.net_replay_start = (g.net_replay_start + consumed) % NET_REPLAY_FRAME_CAP;
+    g.net_replay_count = (uint16_t)*out_replayed;
     return true;
 }
 
