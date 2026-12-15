@@ -3794,6 +3794,13 @@ int signal_smoke_prepare_tow_lifecycle(void) {
         return 0;
     }
 
+    /* This fixture attaches both a fragment and a pod at the same time. */
+    ship_asset_t *asset = world_ship_asset_by_id(authority, server_player->ship_asset_id);
+    if (!asset) return 0;
+    asset->hull_class = HULL_CLASS_MINER;
+    server_player->ship->hull_class = HULL_CLASS_MINER;
+    client_player->ship->hull_class = HULL_CLASS_MINER;
+
     const int target_idx = MAX_ASTEROIDS - 1;
     const int pod_idx = MAX_CARGO_PODS - 1;
     const vec2 test_pos = {

@@ -3099,7 +3099,7 @@ test.describe('Browser smoke tests', () => {
     expect(await hudActionText(page)).toContain('Hold [Space] tractor // 3 nearby');
 
     await setSmokeLoopState(page, smokeLoopState.tractorReaching);
-    expect(await hudActionText(page)).toContain('Move closer // target center inside 150u');
+    expect(await hudActionText(page)).toContain('Move closer // target center inside 130u');
 
     await setSmokeLoopState(page, smokeLoopState.tractorLock);
     expect(await hudActionText(page)).toContain('Target in range // tractor active');
