@@ -1657,15 +1657,19 @@ void net_advance_cargo_pod_interpolation(float dt) {
 }
 
 static uint32_t dock_transition_tick;
+static bool awaiting_berth_pose;
 
 void net_note_dock_transition(uint32_t server_tick) {
     if (server_tick && (!dock_transition_tick ||
-                        replay_tick_after(server_tick, dock_transition_tick)))
+                        replay_tick_after(server_tick, dock_transition_tick))) {
         dock_transition_tick = server_tick;
+        awaiting_berth_pose = false;
+    }
 }
 
 void net_reset_local_input_stream(void) {
     dock_transition_tick = 0;
+    awaiting_berth_pose = false;
     g.pending_net_action = NET_ACTION_NONE;
     g.pending_net_buy_grade = MINING_GRADE_COUNT;
     g.pending_net_place_station = -1;
@@ -3583,6 +3587,10 @@ void apply_remote_player_state(const NetPlayerState* state) {
     if (state->player_id == net_local_id()) {
         if (dock_transition_tick && state->server_tick) {
             if (replay_tick_after(dock_transition_tick, state->server_tick)) return;
+            /* A dock result may start a glide. PLAYER_SHIP can report its
+             * completion before the last in-flight pose reaches us. */
+            if (awaiting_berth_pose && !(state->flags & 4)) return;
+            awaiting_berth_pose = false;
             net_note_dock_transition(state->server_tick);
         }
         /* Reconcile local prediction with server-authoritative position. */
@@ -3889,6 +3897,7 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
      * - Server says docked  -> only accept if we locally agree
      *   or the predict window has expired. */
     if (!state->docked) {
+        awaiting_berth_pose = false;
         /* PLAYER_SHIP may confirm launch before the first flight pose. */
         if (sp->docked && g.net_local_state_ready && net_replay_enabled() &&
             sp->current_station >= 0 && sp->current_station < MAX_STATIONS) {
@@ -3906,6 +3915,7 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
         sp->docking_approach = false;
         sync_local_undocked_dock_proximity(sp);
     } else if (sp->docked || g.action_predict_timer <= 0.0f) {
+        if (!sp->docked && dock_transition_tick) awaiting_berth_pose = true;
         sp->docked = true;
         sp->current_station = (int)state->current_station;
         sp->in_dock_range = true;

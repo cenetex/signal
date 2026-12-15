@@ -7296,7 +7296,8 @@ static inline void server_emit_private_snapshot_for_player(
      * no-input path to the timed heartbeat; movement/angle thresholds belong
      * to input acknowledgements, whose tick is the replay baseline. */
     bool state_invalid = !sp->replication ||
-                         !sp->replication->input_ack_state_valid;
+                         !sp->replication->input_ack_state_valid ||
+                         ((sp->replication->input_ack_state_flags & 4u) != 0) != sp->docked;
     bool heartbeat_due = include_authoritative_heartbeat &&
         server_player_authoritative_ack_heartbeat_required(sp, w->tick);
     if (server_player_is_gameplay_ready(sp) &&

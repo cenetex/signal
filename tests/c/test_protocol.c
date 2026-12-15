@@ -6046,6 +6046,18 @@ TEST(test_private_snapshot_emits_idle_authoritative_heartbeat) {
     ASSERT_EQ_INT(cap.len[0], NET_STATE_AUTH_SIZE);
     ASSERT_EQ_INT((int)sp->replication->input_ack_state_tick,
                   100 + INPUT_ACK_STATE_HEARTBEAT_TICKS);
+
+    sp->docked = true;
+    w.tick++;
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT_EQ_INT(cap.type[0], NET_MSG_STATE);
+    ASSERT_EQ_INT(sp->replication->input_ack_state_tick, w.tick);
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT(!packet_capture_has_type(&cap, NET_MSG_STATE));
 }
 
 TEST(test_station_snapshot_emitter_sequence_shared) {

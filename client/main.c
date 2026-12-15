@@ -4886,6 +4886,9 @@ static int smoke_run_dock_state_ordering(void) {
     pose.server_tick = 240;
     apply_remote_player_state(&pose);
     if (!sp->docked) return 0;
+    pose.server_tick = 263;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
     sp->docked = false;
     pose.flags = 4;
     pose.server_tick = 269;
