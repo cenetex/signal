@@ -3270,6 +3270,16 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('keeps steering through a clock rebase and settles after release', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await loadGame(page, false, { singleplayer: true });
+    const result = (await wasmNumber(page, 'signal_smoke_heading_rebase_check')) ?? 0;
+    expect(result & 1, 'position and velocity snap to the authoritative tick').toBe(1);
+    expect(result & 2, 'held D continues clockwise through the snap').toBe(2);
+    expect(result & 4, 'released heading settles to authority').toBe(4);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
