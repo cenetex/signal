@@ -59,7 +59,6 @@ static asteroid_presentation_diagnostics_t
     local_asteroid_presentation_diagnostics;
 static bool local_asteroid_presentation_feed_active;
 
-static void net_replay_clear_frames(void);
 static void net_clear_tow_projections(void);
 static void net_reproject_tow_snapshot(void);
 static bool net_local_player_towing_asteroid(int idx);
@@ -176,12 +175,12 @@ static void net_record_prediction_tick_skew(uint32_t server_tick) {
 
 void net_anchor_prediction_tick(uint32_t server_tick, bool clear_replay) {
     if (server_tick == 0) return;
+    if (clear_replay) net_replay_reset();
     net_observe_server_tick(server_tick);
     /* Replay frames must be contiguous from the authoritative snapshot tick.
      * Input scheduling uses net_estimated_server_tick_now() separately. */
     g.net_prediction_tick = server_tick;
     g.net_prediction_tick_valid = true;
-    if (clear_replay) net_replay_clear_frames();
 }
 
 static bool net_latest_input_unacked(const NetPlayerState *state) {
@@ -210,8 +209,10 @@ static input_replay_frame_t *net_replay_frame_at(int offset) {
     return &g.net_replay[index];
 }
 
-static void net_replay_clear_frames(void) {
-    net_turn_reset(&g.net_turn);
+/* Steering is keyed by input sequence and survives a position clock rebase. */
+static void net_reset_position_replay(void) {
+    g.net_prediction_tick = 0;
+    g.net_prediction_tick_valid = false;
     g.net_launch_pose_pending = false;
     g.net_replay_input_seq = 0;
     g.net_replay_input_age = 0;
@@ -220,9 +221,8 @@ static void net_replay_clear_frames(void) {
 }
 
 void net_replay_reset(void) {
-    g.net_prediction_tick = 0;
-    g.net_prediction_tick_valid = false;
-    net_replay_clear_frames();
+    net_reset_position_replay();
+    net_turn_reset(&g.net_turn);
 }
 
 static void net_replay_append(const input_replay_frame_t *frame) {
@@ -3680,8 +3680,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             }
             if (!state->input_seq_ack ||
                 net_input_seq_after(g.net_turn.edge_seq, state->input_seq_ack)) {
-                float turn = wrap_angle(before_angle - g.net_launch_heading);
-                before_angle = wrap_angle(state->angle + turn);
+                g.net_turn.correction = wrap_angle(state->angle - g.net_launch_heading);
             }
         }
         if (!state_docked && sp->docked) {
@@ -3728,7 +3727,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             state_docked && !sp->docked && g.action_predict_timer > 0.0f;
         if (force_rebase) {
             apply_authoritative_local_motion(state, sp);
-            net_replay_clear_frames();
+            net_reset_position_replay();
             net_anchor_prediction_tick(state->server_tick, false);
             used_snap = true;
         } else if (defer_predicted_undock) {
@@ -3765,7 +3764,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
                 sp->ship->vel.x = lerpf(sp->ship->vel.x, state->vx, 0.2f);
                 sp->ship->vel.y = lerpf(sp->ship->vel.y, state->vy, 0.2f);
             }
-            net_replay_reset();
+            net_reset_position_replay();
             net_anchor_prediction_tick(state->server_tick, false);
         }
         if (used_snap) g.net_motion.total_snap_samples++;
@@ -3790,8 +3789,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
         if (!used_replay && !defer_motion_correction &&
             !has_local_turn_prediction)
             sp->ship->angle = lerp_angle(sp->ship->angle, state->angle, 0.3f);
-        if (state_docked || force_rebase || sp->autopilot_mode ||
-            !net_replay_enabled()) {
+        if (state_docked || sp->autopilot_mode || !net_replay_enabled()) {
             net_turn_reset(&g.net_turn);
         } else {
             sp->ship->angle = net_turn_reconcile(

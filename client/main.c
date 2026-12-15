@@ -4863,6 +4863,84 @@ int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
 }
 
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_heading_rebase_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+
+    net_reset_local_input_stream();
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .angle = 1.1163561f, .server_tick = 86416900,
+        .input_tick_ack = 86416900, .input_seq_ack = 65,
+        .has_input_tick_ack = true
+    };
+    apply_remote_player_state(&pose);
+    float step = 2.75f * SIM_DT;
+    sp->input.turn = -1.0f;
+    g.net_input_seq = 66;
+    for (int i = 0; i < 48; i++) {
+        float angle = sp->ship->angle;
+        net_replay_record_prediction(&sp->input, SIM_DT);
+        sp->ship->angle = net_turn_predict(&g.net_turn, 66, -1.0f,
+            angle, angle - step, step);
+    }
+    float before = sp->ship->angle;
+    pose.x += 10.0f;
+    pose.vx = 5.0f;
+    pose.input_seq_ack = 66;
+    apply_remote_player_state(&pose);
+    int result = g.net_motion.total_snap_samples == 1 &&
+        sp->ship->pos.x == pose.x && sp->ship->vel.x == pose.vx &&
+        !g.net_replay_count && g.net_prediction_tick == pose.server_tick;
+    float angle = sp->ship->angle;
+    angle = net_turn_predict(&g.net_turn, 66, -1.0f, angle, angle - step, step);
+    if (angle < before && before - angle < 2.0f * step) result |= 2;
+
+    sp->input.turn = 0.0f;
+    g.net_input_seq = 67;
+    sp->ship->angle = net_turn_predict(&g.net_turn, 67, 0.0f, angle, angle, step);
+    pose.server_tick++;
+    pose.input_tick_ack = pose.server_tick;
+    pose.input_seq_ack = 67;
+    pose.angle = 0.35f;
+    apply_remote_player_state(&pose);
+    angle = sp->ship->angle;
+    for (int i = 0; i < 60; i++)
+        angle = net_turn_predict(&g.net_turn, 67, 0.0f, angle, angle, step);
+    if (fabsf(angle - pose.angle) < 0.0001f) result |= 4;
+
+    net_reset_local_input_stream();
+    pose.flags = 4;
+    pose.x = g.world.stations[0].pos.x + 230.0f;
+    pose.y = g.world.stations[0].pos.y;
+    apply_remote_player_state(&pose);
+    NetPlayerShipState launch = {.player_id = pose.player_id, .hull = 100.0f};
+    apply_remote_player_ship(&launch);
+    if (g.net_launch_pose_pending) {
+        g.net_input_seq = 68;
+        sp->input.turn = 1.0f;
+        before = g.net_launch_heading;
+        angle = net_turn_predict(&g.net_turn, 68, 1.0f, before, before + step, step);
+        sp->ship->angle = angle;
+        pose.flags = 0;
+        pose.server_tick++;
+        pose.angle = wrap_angle(before - 0.21f);
+        apply_remote_player_state(&pose);
+        float next = net_turn_predict(&g.net_turn, 68, 1.0f,
+            sp->ship->angle, sp->ship->angle + step, step);
+        float delta = wrap_angle(next - angle);
+        if (delta > 0.0f && delta < step) result |= 8;
+    }
+    net_reset_local_input_stream();
+    return result;
+}
+
 static int smoke_run_dock_state_ordering(void) {
     server_player_t *sp = &LOCAL_PLAYER;
     NetPlayerState pose = {
