@@ -219,6 +219,7 @@ TEST(test_roundtrip_batched_player_states) {
     players[3].ship->angle = 3.14f;
     players[3].docked = true;
     players[3].ship->tractor_active = true;
+    players[3].ship->hull_class = HULL_CLASS_TENDER;
     players[3].ship->tractor_level = 2;
     players[3].ship->towed_count = 2;
     players[3].ship->towed_fragments[0] = 301;
@@ -249,7 +250,8 @@ TEST(test_roundtrip_batched_player_states) {
     ASSERT_EQ_FLOAT(read_f32_le(&p1[1]), -50.0f, 0.01f);
     ASSERT(p1[21] & 4); /* docked */
     ASSERT(p1[21] & 16); /* tractor active */
-    ASSERT_EQ_INT(p1[22], 2);
+    ASSERT_EQ_INT(p1[22] & 15, 2);
+    ASSERT_EQ_INT(p1[22] >> 4, HULL_CLASS_TENDER);
     ASSERT_EQ_INT(p1[23], 2);
     ASSERT_EQ_INT((int)((uint16_t)p1[24] | ((uint16_t)p1[25] << 8)), 301);
     ASSERT_EQ_INT((int)((uint16_t)p1[26] | ((uint16_t)p1[27] << 8)), 1024);
@@ -9126,6 +9128,12 @@ TEST(test_protocol_info_serializes_stream_map) {
     int len = serialize_protocol_info(buf, 8, 50, 100, 250, 300, 2000);
 
     ASSERT_EQ_INT(SIGNAL_PROTOCOL_VERSION, 9);
+    for (int h = 0; h < HULL_CLASS_COUNT; h++) {
+        uint8_t action = net_commission_action((hull_class_t)h);
+        ASSERT(action != NET_ACTION_PRESENT_POD);
+        ASSERT_EQ_INT(net_commission_hull(action), h);
+    }
+    ASSERT_EQ_INT(net_commission_hull(NET_ACTION_PRESENT_POD), HULL_CLASS_COUNT);
     ASSERT_EQ_INT(SIGNAL_PROTOCOL_CHALLENGE_PUBKEY_PROOF_VERSION, 3);
     ASSERT(len >= PROTOCOL_INFO_HEADER_SIZE);
     ASSERT(len <= PROTOCOL_INFO_SIZE);

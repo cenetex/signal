@@ -43,6 +43,7 @@ TEST(test_local_save_restart_restores_world_player_and_currency) {
     world_seed_station_manifests(&w);
     ASSERT(local_test_authenticate(&w, 0, 3));
     ASSERT(local_save_restore_player(save, &w, 0));
+    ASSERT_EQ_INT(w.players[0].ship->hull_class, HULL_CLASS_TRIANGLE);
     player_seed_credits(&w.players[0], &w);
     w.tick = 123u * 120u;
     w.time = world_time_from_tick(w.tick);
@@ -64,6 +65,7 @@ TEST(test_local_save_restart_restores_world_player_and_currency) {
     ASSERT(local_save_restore_player(save, &w, 0));
     ASSERT_EQ_FLOAT(w.players[0].ship->hull, 42.0f, 0.01f);
     ASSERT_EQ_INT(w.players[0].ship_asset_id, ship_id);
+    ASSERT_EQ_INT(w.players[0].ship->hull_class, HULL_CLASS_TRIANGLE);
     player_seed_credits(&w.players[0], &w);
     ASSERT_EQ_FLOAT(ledger_balance_by_pubkey(&w.stations[0], local_test_pubkey), balance, 0.01f);
     ASSERT(strcmp(w.stations[0].currency_name, "prospect vouchers") == 0);

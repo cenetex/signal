@@ -771,7 +771,7 @@ TEST(test_player_init_ignores_foreign_bound_asset) {
     ASSERT_EQ_INT(claimed->operator_slot, 0);
 }
 
-TEST(test_player_init_clears_stale_binding_when_waiting_for_hull) {
+TEST(test_player_init_issues_personal_triangle_without_claiming_foreign_hull) {
     WORLD_DECL;
     world_reset(&w);
     server_player_t *sp = &w.players[0];
@@ -791,28 +791,27 @@ TEST(test_player_init_clears_stale_binding_when_waiting_for_hull) {
         ASSERT(test_destroy_stored_station_loaners(&w, s) > 0);
     ASSERT_EQ_INT(world_station_stored_hull_count(&w, 0, HULL_CLASS_MINER), 0);
 
-    int frames = 0, lasers = 0, tractors = 0;
-    ASSERT(shipyard_hull_cost(HULL_CLASS_MINER, &frames, &lasers, &tractors));
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_FRAME, frames, NULL) == frames);
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_LASER_MODULE, lasers, NULL) == lasers);
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_TRACTOR_MODULE, tractors, NULL) == tractors);
-    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
     int asset_count_before = test_active_ship_asset_count(&w);
 
     player_init_ship(sp, &w);
 
-    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before);
-    ASSERT_EQ_INT(sp->ship_asset_id, SHIP_ASSET_ID_NONE);
+    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before + 1);
+    ship_asset_t *pilot = world_ship_asset_by_id(&w, sp->ship_asset_id);
+    ASSERT(pilot && !pilot->loaner && pilot->ship == sp->ship);
+    ASSERT(actor_principal_equal(&pilot->owner_principal, &player_owner));
+    ASSERT(player_issue_triangle(&w, sp));
+    ASSERT_EQ_INT(sp->ship_asset_id, pilot->asset_id);
+    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before + 1);
     ASSERT(sp->docked);
     ASSERT_EQ_INT(sp->current_station, 0);
     ASSERT_EQ_INT(sp->nearby_station, 0);
-    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_MINER);
-    ASSERT_EQ_FLOAT(sp->ship->hull, 0.0f, 0.001f);
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_TRIANGLE);
+    ASSERT_EQ_FLOAT(sp->ship->hull, ship_max_hull(sp->ship), 0.001f);
     ASSERT_EQ_INT(foreign->status, SHIP_ASSET_STATUS_STORED);
     ASSERT_EQ_INT(foreign->operator_kind, SHIP_ASSET_OPERATOR_NONE);
     ASSERT(actor_principal_equal(
         &foreign->owner_principal, &foreign_owner));
-    ASSERT(test_has_station_hull_request(&w, 0, HULL_CLASS_MINER));
+    ASSERT(!test_has_station_hull_request(&w, 0, HULL_CLASS_MINER));
 }
 
 TEST(test_player_reconnect_transfer_moves_ship_asset_binding) {
@@ -13149,7 +13148,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_token_only_session_claims_loaner_without_durable_ownership);
     RUN(test_player_init_bound_asset_preserves_custody_station);
     RUN(test_player_init_ignores_foreign_bound_asset);
-    RUN(test_player_init_clears_stale_binding_when_waiting_for_hull);
+    RUN(test_player_init_issues_personal_triangle_without_claiming_foreign_hull);
     RUN(test_player_reconnect_transfer_moves_ship_asset_binding);
     RUN(test_ship_asset_sync_rejects_non_world_player_pointer);
     RUN(test_server_player_clear_transient_input_resets_spawn_motion);

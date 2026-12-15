@@ -13995,6 +13995,19 @@ bool shipyard_hull_bill(hull_class_t hull_class, shipyard_bill_t *out_bill) {
     return true;
 }
 
+bool shipyard_bill_for_ship(const ship_t *ship, hull_class_t target,
+                            shipyard_bill_t *out) {
+    if (!shipyard_hull_bill(target, out)) return false;
+    if (ship && ship->hull_class == HULL_CLASS_TRIANGLE && target == HULL_CLASS_MINER) {
+        /* Reuse the pilot's drive, cutter and line. Press the frame in place. */
+        int struts = out->units[COMMODITY_FRAME];
+        *out = (shipyard_bill_t){0};
+        out->units[COMMODITY_FERRITE_INGOT] =
+            (struts + CELL_STRUTS_PER_INGOT - 1) / CELL_STRUTS_PER_INGOT;
+    }
+    return true;
+}
+
 bool shipyard_hull_cost(hull_class_t hull_class, int *out_frames,
                         int *out_lasers, int *out_tractors) {
     shipyard_bill_t bill = {0};
@@ -14055,7 +14068,7 @@ static bool shipyard_can_commission_hull_at_yard(const world_t *w,
     const station_module_t *yard = &st->modules[yard_idx];
     if (yard->scaffold || yard->type != MODULE_SHIPYARD) return false;
     shipyard_bill_t bill = {0};
-    if (!shipyard_hull_bill(hull_class, &bill)) return false;
+    if (!shipyard_bill_for_ship(ship, hull_class, &bill)) return false;
     for (int c = 0; c < COMMODITY_COUNT; c++) {
         if (bill.units[c] <= 0) continue;
         if (shipyard_material_available(
@@ -14348,12 +14361,21 @@ static bool shipyard_queue_hull_build(
         material_ship = sp->ship;
     }
 
+    ship_asset_t *pilot = NULL;
+    if (material_ship && material_ship->hull_class == HULL_CLASS_TRIANGLE) {
+        pilot = world_ship_asset_by_id(w, sp->ship_asset_id);
+        if (!pilot || !player_has_assigned_ship_asset(w, sp) || pilot->ship != material_ship ||
+            !actor_principal_equal(&pilot->owner_principal, owner_principal) ||
+            pilot->hull_class != HULL_CLASS_TRIANGLE || hull_class != HULL_CLASS_MINER)
+            return false;
+    }
     int yard_idx = -1;
     bool use_birth_assembly = false;
     if (!shipyard_find_ready_yard_for_hull(
             w, st, station_idx, material_ship,
             hull_class, include_towed_pods, &yard_idx)) {
-        if (station_active_shipyard_count(st) < 1 ||
+        if (pilot || (debit_player && ship_hull_grade(hull_class) > 1) ||
+            station_active_shipyard_count(st) < 1 ||
             !ship_birth_station_has_fragments(w, station_idx)) {
             return false;
         }
@@ -14369,7 +14391,7 @@ static bool shipyard_queue_hull_build(
         : (uint8_t)PENDING_SHIP_BUILD_MODE_MATERIAL;
 
     shipyard_bill_t bill = {0};
-    if (!shipyard_hull_bill(hull_class, &bill)) return false;
+    if (!shipyard_bill_for_ship(material_ship, hull_class, &bill)) return false;
     /* Quote against the same trusted, pre-consumption material state used by
      * the readiness check. Consuming first changes the stock curve and would
      * let the transaction charge a price the player never saw. */
@@ -14392,6 +14414,13 @@ static bool shipyard_queue_hull_build(
         if (server_player_is_gameplay_ready(sp) && sp->docked &&
             sp->current_station == station_idx)
             player_ledger_force_debit_at(sp, st, commission_cost);
+    }
+
+    if (pilot) {
+        float condition = material_ship->hull / ship_max_hull(material_ship);
+        pilot->hull_class = material_ship->hull_class = hull_class;
+        material_ship->hull = clampf(condition, 0.0f, 1.0f) * ship_max_hull(material_ship);
+        return true;
     }
 
     int idx = st->pending_ship_build_count++;

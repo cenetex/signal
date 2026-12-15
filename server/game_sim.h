@@ -1530,6 +1530,7 @@ typedef struct {
 } shipyard_bill_t;
 
 bool shipyard_hull_bill(hull_class_t hull_class, shipyard_bill_t *out_bill);
+bool shipyard_bill_for_ship(const ship_t *ship, hull_class_t target, shipyard_bill_t *out);
 /* Compatibility projection for callers that only display the legacy three
  * materials. New commission code must use shipyard_hull_bill(). */
 bool shipyard_hull_cost(hull_class_t hull_class, int *out_frames,
