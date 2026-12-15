@@ -3890,9 +3890,7 @@ static float draw_station_arrival_brief(const station_t *st,
             char heading[64];
             if (!g.onboarding.complete) {
                 snprintf(heading, sizeof(heading), "FIRST HAUL // EARN LOCALLY");
-                const char *prefix = "SIGNAL // GUIDE // ";
-                if (strncmp(message, prefix, strlen(prefix)) == 0)
-                    memmove(message, message + strlen(prefix), strlen(message + strlen(prefix)) + 1);
+                onboarding_compact_guide(message);
             } else {
                 snprintf(heading, sizeof(heading), "%s // [G] %s",
                          strncmp(label, "STORY", 5) == 0 ? "STORY" : "WORK",
@@ -4864,7 +4862,7 @@ static void draw_verbs_view(const station_ui_state_t *ui,
         inner_right += 14.0f;
     }
     float service_core_h = 16.0f + row_h * 4.0f;
-    bool wide = inner_right - cx >= 490.0f;
+    bool wide = inner_right - cx >= 440.0f;
     float room = content_bottom - my;
     float strip = fminf(room * (wide ? 0.35f : 0.28f), room - service_core_h - 64.0f);
     my = draw_hull_path(cx, my, inner_right, strip, ship->hull_class);

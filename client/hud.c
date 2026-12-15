@@ -3304,6 +3304,8 @@ float ui_window_height(void) {
 float ui_scale(void) {
     float width = ui_window_width();
     float height = ui_window_height();
+    if (width >= 640.0f && height < 520.0f && g.input.mobile_station_top > 0)
+        return clampf((height - 74.0f) / 344.0f, 0.90f, 1.0f);
     if (width < 560.0f) return 1.24f;
     if ((width < 900.0f) || (height < 620.0f)) {
         return UI_SCALE_TIGHT;
@@ -6249,6 +6251,7 @@ void draw_hud(void) {
         get_hud_message_panel_rect(&message_x, &message_y, &message_w, &message_h);
         build_hud_message(message_label, sizeof(message_label), message_text, sizeof(message_text), &message_r, &message_g, &message_b);
         message_cols = (int)((message_w - 28.0f) / (HUD_CELL * ui_text_zoom()));
+        onboarding_compact_guide(message_text);
         char full[360];
         snprintf(full, sizeof(full), "%s%s%s", message_label, message_label[0] ? " :: " : "", message_text);
         wrap_hud_message_lines(full, message_cols, message_lines, HUD_MSG_LINE_CAP, HUD_MSG_LINES);

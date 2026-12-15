@@ -84,6 +84,18 @@ void onboarding_toggle_focus(void) {
         : "Guide: Work. [G] switches to Story.");
 }
 
+void onboarding_compact_guide(char *message) {
+    const char prefix[] = "SIGNAL // GUIDE // ";
+    if (strncmp(message, prefix, sizeof(prefix) - 1) != 0) return;
+    char *body = message + sizeof(prefix) - 1;
+    memmove(message, body, strlen(body) + 1);
+    char *separator = strstr(message, ":::::");
+    if (separator) {
+        memcpy(separator, "//", 2);
+        memmove(separator + 2, separator + 5, strlen(separator + 5) + 1);
+    }
+}
+
 /* Translate the shared guide copy at its display boundary. The touch Tow
  * button toggles the held tractor input; keyboard Space remains a hold. */
 void onboarding_format_controls(char *message, size_t size) {
