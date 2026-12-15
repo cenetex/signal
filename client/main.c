@@ -4207,6 +4207,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.cargo_pod_interp.elapsed[5] = 0.1f;
     interpolate_world_for_render();
     float pod_first_x = g.world.cargo_pods[5].pos.x;
+    float pod_first_vx = g.world.cargo_pods[5].vel.x;
     pod.pos_x = 100.0f;
     pod.vel_x = 0.0f;
     apply_remote_cargo_pods(&pod, 1);
@@ -4242,6 +4243,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     net_advance_cargo_pod_interpolation(0.05f);
     interpolate_world_for_render();
     float pod_after_unrelated_x = g.world.cargo_pods[5].pos.x;
+    net_advance_cargo_pod_interpolation(5.85f);
+    interpolate_world_for_render();
+    bool free_pod_gap_ok = fabsf(g.world.cargo_pods[5].pos.x - 251.34f) < 0.1f &&
+                           fabsf(g.world.cargo_pods[5].vel.x - 12.28f) < 0.1f;
 
     g.net_authority_enabled = true;
     g.local_player_slot = 0;
@@ -4333,7 +4338,9 @@ int signal_smoke_remote_towable_interp_check(void) {
         g.world.tow_links[0].active &&
         cargo_pod_player_tractor(&g.cargo_pod_interp.curr[11]) == 0;
     apply_remote_tow_links(NULL, 0, 41, 404);
+    interpolate_world_for_render();
     bool newer_release_applied =
+        fabsf(g.world.cargo_pods[11].pos.x - local_towed_pod_predicted_x) < 0.01f &&
         !g.world.tow_links[0].active &&
         g.tow_snapshot_revision == 41 &&
         g.tow_snapshot_server_tick == 404 &&
@@ -4571,6 +4578,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.asteroid_interp.elapsed[9] = 2.0f;
     interpolate_world_for_render();
     float same_tick_correction_x = g.world.asteroids[7].pos.x;
+    correction_a.vx = correction_a.vy = NAN;
+    apply_remote_asteroid_motion(&correction_a, 1);
+    bool correction_velocity_ok = g.asteroid_interp.curr[7].vel.x == 0.0f;
+    g.asteroid_interp.elapsed[7] = 0.18f;
     float long_gap_drag_x = g.world.asteroids[9].pos.x;
     float long_gap_drag_vx = g.world.asteroids[9].vel.x;
     net_advance_asteroid_interpolation(0.55f);
@@ -4743,8 +4754,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              scaffold_after_unrelated_x > 14.0f &&
              scaffold_after_unrelated_x < 16.0f &&
              pod_first_x > 9.0f && pod_first_x < 11.5f &&
-             pod_correction_start_vx > 99.9f &&
-             pod_correction_start_vx < 100.1f &&
+             free_pod_gap_ok && fabsf(pod_correction_start_vx - pod_first_vx) < 0.01f &&
              pod_blended_x > pod_first_x &&
              pod_blended_x < 95.0f &&
              pod_before_unrelated_x > 9.0f &&
@@ -4766,7 +4776,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              loose_asteroid_after_unrelated_x < 16.0f &&
              loose_asteroid_after_unrelated_motion_x > 19.0f &&
              loose_asteroid_after_unrelated_motion_x < 21.0f &&
-             same_tick_correction_x > 88.0f &&
+             correction_velocity_ok && same_tick_correction_x > 88.0f &&
              same_tick_correction_x < 94.0f &&
              long_gap_drag_x > 26.0f && long_gap_drag_x < 28.5f &&
              long_gap_drag_vx > 8.0f && long_gap_drag_vx < 9.5f &&

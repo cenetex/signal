@@ -677,7 +677,7 @@ void sim_world_integrate_bodies(world_t *w, sim_body_phase_t phase,
             if (!pod->active) continue;
             sim_body_t body = sim_body_from_cargo_pod(pod);
             body.flags |= SIM_BODY_FLAG_DRAG;
-            body.velocity_multiplier = 1.0f / (1.0f + 0.35f * dt);
+            body.velocity_multiplier = 1.0f / (1.0f + CARGO_POD_AMBIENT_DRAG * dt);
             if (cargo_pod_has_player_tractor(pod) ||
                 cargo_pod_has_module_tractor(pod))
                 body.flags |= SIM_BODY_FLAG_TOWED;

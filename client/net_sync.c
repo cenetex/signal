@@ -12,6 +12,7 @@
 #include "net_clock.h"
 #include "remote_receipt_cache.h"
 #include "state_digest.h"
+#include "sim_physics.h"
 #include "asteroid_presentation.h"
 #include "gameplay_observability.h"
 
@@ -41,6 +42,7 @@
 #define SCAFFOLD_RENDER_EXTRAPOLATE_MAX_SEC 0.60f
 #define CARGO_POD_RENDER_CORRECTION_SEC 0.18f
 #define CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC 2.20f
+#define CARGO_POD_FREE_PREDICT_MAX_SEC 6.50f
 #define CARGO_POD_RENDER_CORRECTION_CUTOFF_SEC \
     (CARGO_POD_RENDER_CORRECTION_SEC * 4.0f)
 #define NET_INPUT_JITTER_BUFFER_TICKS 1u
@@ -1301,14 +1303,30 @@ bool net_remote_scaffold_presentation(
     return true;
 }
 
+static bool cargo_pod_free_motion(const cargo_pod_t *pod) {
+    return !cargo_pod_has_player_tractor(pod) && !cargo_pod_has_module_tractor(pod);
+}
+
+static void cargo_pod_predict_motion(cargo_pod_t *out, float elapsed, bool free_motion) {
+    if (free_motion) {
+        /* Sum the same fixed-step displacement series as sim_body_integrate. */
+        float step = 1.0f / (1.0f + CARGO_POD_AMBIENT_DRAG * SIM_DT);
+        float retained = powf(step, elapsed / SIM_DT);
+        float travel = SIM_DT * (1.0f - retained) / (1.0f - step);
+        out->pos = v2_add(out->pos, v2_scale(out->vel, travel));
+        out->vel = v2_scale(out->vel, retained);
+    } else {
+        out->pos = v2_add(out->pos, v2_scale(out->vel, elapsed));
+    }
+}
+
 static cargo_pod_t cargo_pod_render_state_at(int slot, float elapsed) {
     const cargo_pod_t *prev = &g.cargo_pod_interp.prev[slot];
     const cargo_pod_t *curr = &g.cargo_pod_interp.curr[slot];
     cargo_pod_t out = *curr;
     if (!curr->active) return out;
 
-    out.pos.x += curr->vel.x * elapsed;
-    out.pos.y += curr->vel.y * elapsed;
+    cargo_pod_predict_motion(&out, elapsed, cargo_pod_free_motion(curr));
 
     if (prev->active &&
         prev->kind == curr->kind &&
@@ -1335,9 +1353,7 @@ bool net_remote_cargo_pod_presentation(
         return false;
     }
     cargo_pod_t presented = cargo_pod_render_state_at(
-        index,
-        clampf(g.cargo_pod_interp.elapsed[index], 0.0f,
-               CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC));
+        index, g.cargo_pod_interp.elapsed[index]);
     if (!presented.active) return false;
     *out_pos = presented.pos;
     *out_vel = presented.vel;
@@ -1346,8 +1362,7 @@ bool net_remote_cargo_pod_presentation(
 
 static void cargo_pod_interp_begin_update(int idx) {
     if (idx < 0 || idx >= MAX_CARGO_PODS) return;
-    float elapsed = clampf(g.cargo_pod_interp.elapsed[idx], 0.0f,
-                           CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC);
+    float elapsed = g.cargo_pod_interp.elapsed[idx];
     g.cargo_pod_interp.prev[idx] =
         cargo_pod_render_state_at(idx, elapsed);
     g.cargo_pod_interp.elapsed[idx] = 0.0f;
@@ -1599,7 +1614,8 @@ void net_advance_cargo_pod_interpolation(float dt) {
         }
         float elapsed = g.cargo_pod_interp.elapsed[i] + dt;
         g.cargo_pod_interp.elapsed[i] = clampf(
-            elapsed, 0.0f, CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC);
+            elapsed, 0.0f, cargo_pod_free_motion(curr) ?
+                CARGO_POD_FREE_PREDICT_MAX_SEC : CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC);
         if (prev->active &&
             g.cargo_pod_interp.elapsed[i] >=
                 CARGO_POD_RENDER_CORRECTION_CUTOFF_SEC) {
@@ -1874,17 +1890,25 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
 
         asteroid_t* a = &g.asteroid_interp.curr[idx];
         if (!a->active) continue;
+        float elapsed = g.asteroid_interp.elapsed[idx];
         asteroid_t visual = asteroid_render_state_at(
-            (int)idx, g.asteroid_interp.elapsed[idx], asteroid_towed[idx]);
+            (int)idx, elapsed, asteroid_towed[idx]);
         g.asteroid_interp.prev[idx] = visual;
         g.asteroid_interp.elapsed[idx] = 0.0f;
 
         float carried_age = visual.age;
-        vec2 carried_vel = visual.vel;
         bool keep_velocity =
             !isfinite(asteroids[i].vx) || !isfinite(asteroids[i].vy);
-        float next_vx = keep_velocity ? carried_vel.x : asteroids[i].vx;
-        float next_vy = keep_velocity ? carried_vel.y : asteroids[i].vy;
+        vec2 velocity = v2(asteroids[i].vx, asteroids[i].vy);
+        if (keep_velocity) {
+            /* Position deltas omit velocity. Never feed a visual correction
+             * back into the next physics or acceleration baseline. */
+            vec2 ignored;
+            asteroid_presentation_predict_motion(
+                a, elapsed, asteroid_towed[idx], &ignored, &velocity);
+        }
+        float next_vx = velocity.x;
+        float next_vy = velocity.y;
         if (net_reconcile_motion_changed(
                 a->pos.x, a->pos.y, a->vel.x, a->vel.y, 0.0f,
                 asteroids[i].x, asteroids[i].y,
@@ -1897,8 +1921,11 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
                           v2(asteroids[i].x, asteroids[i].y))),
             v2_len(v2_sub(visual.vel, v2(next_vx, next_vy))),
             g.asteroid_interp.snapshot_elapsed[idx]);
-        asteroid_note_authoritative_motion(
-            (int)idx, v2(next_vx, next_vy), asteroid_towed[idx], true);
+        if (keep_velocity)
+            g.asteroid_interp.acceleration_valid[idx] = false;
+        else
+            asteroid_note_authoritative_motion(
+                (int)idx, velocity, asteroid_towed[idx], true);
         a->pos.x = asteroids[i].x;
         a->pos.y = asteroids[i].y;
         a->vel.x = next_vx;
@@ -3070,6 +3097,9 @@ static void net_project_tow_source(const tow_link_t *link) {
 }
 
 static void net_reproject_tow_snapshot(void) {
+    tractor_binding_t old_binding[MAX_CARGO_PODS];
+    for (int i = 0; i < MAX_CARGO_PODS; i++)
+        old_binding[i] = g.cargo_pod_interp.curr[i].tractor;
     net_clear_tow_projections();
     for (int i = 0; i < MAX_TOW_LINKS; i++) {
         const tow_link_t *link = &g.world.tow_links[i];
@@ -3082,6 +3112,20 @@ static void net_reproject_tow_snapshot(void) {
         net_project_tow_target(
             link->target,
             net_tow_binding_for_source(link->source));
+    }
+    /* A binding can change between pose packets. Finish the previous
+     * trajectory first, so a release never applies drag retroactively. */
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        cargo_pod_t *curr = &g.cargo_pod_interp.curr[i];
+        float elapsed = g.cargo_pod_interp.elapsed[i];
+        if (!curr->active || elapsed <= 0.0f || old_binding[i].kind == curr->tractor.kind)
+            continue;
+        tractor_binding_t binding = curr->tractor;
+        curr->tractor = old_binding[i];
+        cargo_pod_interp_begin_update(i);
+        cargo_pod_predict_motion(curr, elapsed, cargo_pod_free_motion(curr));
+        curr->tractor = binding;
+        g.cargo_pod_interp.prev[i].tractor = binding;
     }
 }
 
@@ -3934,9 +3978,7 @@ void interpolate_world_for_render_frame(float frame_dt) {
                 v2_len(v2_sub(prev->vel, curr->vel)),
                 fmaxf(g.cargo_pod_interp.elapsed[i], frame_dt));
         }
-        *dst = cargo_pod_render_state_at(
-            i, clampf(g.cargo_pod_interp.elapsed[i], 0.0f,
-                      CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC));
+        *dst = cargo_pod_render_state_at(i, g.cargo_pod_interp.elapsed[i]);
     }
     if (!g.tow_snapshot_received)
         sync_local_towed_pods_from_cargo_authority();
