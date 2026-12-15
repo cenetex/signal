@@ -3478,8 +3478,8 @@ void get_flight_hud_rects(float* top_x, float* top_y, float* top_w, float* top_h
     float screen_h = ui_screen_height();
     bool compact = ui_is_compact();
     float hud_margin = compact ? 16.0f : HUD_MARGIN;
-    float top_width = fminf(compact ? 336.0f : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
-    float top_height = compact ? 82.0f : HUD_TOP_PANEL_HEIGHT;
+    float top_width = fminf(compact ? HUD_TOP_PANEL_COMPACT_WIDTH : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
+    float top_height = compact ? HUD_TOP_PANEL_COMPACT_HEIGHT : HUD_TOP_PANEL_HEIGHT;
     float bottom_width = fminf(compact ? HUD_BOTTOM_PANEL_COMPACT_WIDTH : HUD_BOTTOM_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
     float bottom_height = compact ? 28.0f : HUD_BOTTOM_PANEL_HEIGHT;
 
@@ -6381,14 +6381,13 @@ void draw_hud(void) {
                     snprintf(full_msg, sizeof(full_msg), "%s", message_lines[li]);
                 float msg_w = (float)strlen(full_msg) * cell;
                 float msg_x = (screen_w * 0.5f - msg_w * 0.5f) / cell;
-                /* Stack upward so the newest line sits at the panel bottom. */
-                /* Touch actions occupy the lower sides of the screen. Keep
-                 * the guide above them in portrait; landscape has a clear
-                 * center lane above its bottom controls. Values are CSS px. */
-                float bottom_gap = onboarding_uses_touch_controls()
-                    ? (ui_window_height() < 520.0f ? 100.0f : 316.0f) / ui_scale()
-                    : 32.0f;
-                float msg_y = (screen_h - bottom_gap - (float)(count - 1 - vi) * cell * 1.25f) / cell;
+                bool touch = onboarding_uses_touch_controls();
+                float bottom_gap = touch ? 100.0f / ui_scale() : 32.0f;
+                float msg_y = (screen_h - bottom_gap) / cell - (float)(count - 1 - vi) * 1.25f;
+                if (touch && ui_window_height() >= 520.0f) {
+                    msg_x = ui_text_pos(top_x);
+                    msg_y = ui_text_pos(top_y + top_h + 34.0f) + (float)vi * 2.0f;
+                }
                 sdtx_pos(msg_x, msg_y);
                 sdtx_color3b(message_r, message_g, message_b);
                 sdtx_puts(full_msg);
