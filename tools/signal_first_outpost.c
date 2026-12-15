@@ -541,7 +541,9 @@ int main(int argc, char **argv) {
                 ? steer_through_lane(sp->ship, approach)
                 : flight_steer_to(w, sp->ship, &path, approach, 40, 70, dt);
             apply_flight(&sp->input, approach_cmd);
-            if (sp->in_dock_range && sp->nearby_station == home) {
+            if (sp->in_dock_range && sp->nearby_station == home &&
+                (!sp->ship->towed_pod_count ||
+                 (!settling_cargo && !cargo_tow_stretched(w, sp->ship)))) {
                 sp->input.dock = true;
                 sp->input.thrust = 0;
             }
@@ -623,6 +625,10 @@ int main(int argc, char **argv) {
             exit = v2_add(w->stations[home].pos, v2_scale(direction, 1700));
             apply_flight(&sp->input, flight_steer_to(w, sp->ship, &path, exit, 60,
                 sp->ship->towed_pod_count ? 70 : 200, dt));
+            /* PRESENT leaves an empty frame for the originating station. */
+            if (!sp->docked && sp->ship->towed_pod_count > 0 &&
+                w->cargo_pods[sp->ship->towed_pods[0]].commodity == COMMODITY_FRAME)
+                sp->input.release_tow = true;
             if (v2_dist_sq(sp->ship->pos, w->stations[home].pos) > 1450 * 1450) {
                 home = 1; stage = PHASE_DOCK; path = (nav_path_t){0};
             }
@@ -682,7 +688,8 @@ int main(int argc, char **argv) {
             if (hopper < 0) break;
             vec2 goal = module_world_pos_ring(st, st->modules[hopper].ring,
                                               st->modules[hopper].slot);
-            vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), 60));
+            float side = v2_dist_sq(sp->ship->pos, st->pos) < v2_dist_sq(goal, st->pos) ? -1 : 1;
+            vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), side * 75));
             float clearance = ship_hull_def(sp->ship)->ship_radius + 30.0f;
             if (!nav_station_segment_clear(w, sp->ship->pos, approach, clearance))
                 approach = dock_route_target(st, sp->ship);
