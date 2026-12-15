@@ -3078,8 +3078,8 @@ static void hull_pilot(hull_ink_t rim, float stroke, bool solo,
     hull_facet(v2(37, 0), v2(3, 0), v2(3, 7),
                (hull_ink_t){0.10f, 0.33f, 0.35f});
     for (int d = -1; d <= 1; d += 2) {
-        hull_facet(v2(1, d*9.5f), v2(10, d*7), v2(1, d*6.4f), hull_amber);
-        hull_stroke(v2(0, d*10), tip, stroke, rim);
+        hull_facet(v2(1, d*9.5f), v2(10, d*7.0f), v2(1, d*6.4f), hull_amber);
+        hull_stroke(v2(0, d*10.0f), tip, stroke, rim);
         hull_stroke(v2(30, 0), v2(12, d*3.2f), stroke*0.68f, hull_white);
         hull_stroke(v2(12, d*3.2f), v2(8, 0), stroke*0.68f, hull_white);
     }
@@ -3099,7 +3099,7 @@ static void hull_badge(cell_role_t role, hull_ink_t ink, float pen) {
             hull_stroke(v2(x, -9), v2(x, 9), 4, ink);
             hull_stroke(v2(x, -8), v2(x, 8), 2.4f, (hull_ink_t){0.29f,0.20f,0.10f});
             for (int d = -1; d <= 1; d += 2)
-                hull_stroke(v2(x-1, d*6), v2(x+1, d*6), pen, ink);
+                hull_stroke(v2(x-1, d*6.0f), v2(x+1, d*6.0f), pen, ink);
         }
         break;
     case CELL_ROLE_FAB:
@@ -3121,16 +3121,16 @@ static void hull_badge(cell_role_t role, hull_ink_t ink, float pen) {
         break;
     case CELL_ROLE_BERTH:
         for (int d = -1; d <= 1; d += 2) {
-            hull_stroke(v2(8, d*8), v2(-8, d*8), pen*1.5f, ink);
-            hull_stroke(v2(1, d*3), v2(-3, 0), pen, hull_mint);
+            hull_stroke(v2(8, d*8.0f), v2(-8, d*8.0f), pen*1.5f, ink);
+            hull_stroke(v2(1, d*3.0f), v2(-3, 0), pen, hull_mint);
         }
         hull_stroke(v2(-8, 8), v2(-8, -8), pen*1.5f, ink);
         hull_stroke(v2(10, 0), v2(-3, 0), pen, hull_mint);
         break;
     default:
         for (int d = -1; d <= 1; d += 2) {
-            hull_stroke(v2(9, 0), v2(-6, d*7), pen*1.35f, ink);
-            hull_stroke(v2(-6, d*7), v2(-2, 0), pen*1.35f, ink);
+            hull_stroke(v2(9, 0), v2(-6, d*7.0f), pen*1.35f, ink);
+            hull_stroke(v2(-6, d*7.0f), v2(-2, 0), pen*1.35f, ink);
         }
         hull_beacon(v2(1, 0), 1.35f, hull_white);
         break;
@@ -3173,8 +3173,8 @@ static void hull_fitting(cell_role_t role, float pen, bool thrusting,
     hull_facet(v2(0,-10), v2(0,10), v2(17.32f,0), hull_dark);
     hull_stroke(v2(0,-10), v2(0,10), pen, ink);
     for (int d = -1; d <= 1; d += 2) {
-        hull_stroke(v2(0,d*10), v2(17.32f,0), pen, ink);
-        if (!drive) hull_stroke(v2(3,d*5), v2(12,0), pen, ink);
+        hull_stroke(v2(0,d*10.0f), v2(17.32f,0), pen, ink);
+        if (!drive) hull_stroke(v2(3,d*5.0f), v2(12,0), pen, ink);
     }
     if (drive) {
         hull_stroke(v2(3,-6), v2(3,6), pen, hull_white);
