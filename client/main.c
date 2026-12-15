@@ -4861,20 +4861,13 @@ int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
 }
 
-EMSCRIPTEN_KEEPALIVE
-int signal_smoke_dock_state_ordering_check(void) {
-    if (!emscripten_run_script_int(
-            "new URLSearchParams(location.search).get('smoke') === '1'") ||
-        !g.local_server.active || !net_is_loopback() ||
-        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
-        return 0;
+static int smoke_run_dock_state_ordering(void) {
     server_player_t *sp = &LOCAL_PLAYER;
     NetPlayerState pose = {
         .player_id = (uint8_t)g.local_player_slot, .active = true,
         .x = sp->ship->pos.x, .y = sp->ship->pos.y,
         .has_input_tick_ack = true, .flags = 4, .server_tick = 150
     };
-    g.local_server.active = false;
     net_reset_local_input_stream();
     apply_remote_player_state(&pose);
     on_remote_action_result(1, 1, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 219);
@@ -4905,6 +4898,19 @@ int signal_smoke_dock_state_ordering_check(void) {
     pose.flags = 4;
     apply_remote_player_state(&pose);
     return sp->docked && g.net_local_state_ready;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_dock_state_ordering_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+    g.local_server.active = false;
+    int result = smoke_run_dock_state_ordering();
+    g.local_server.active = true;
+    return result;
 }
 
 /* Isolated recovery gate: each case starts with a valid server pose and
@@ -5630,12 +5636,13 @@ static void frame(void) {
     }
 
     /* --- Network authority: poll incoming and send input before sim. --- */
+    bool gameplay_ready = false;
     if (g.net_authority_enabled) {
         bool was_connected = net_is_connected();
         net_poll();
         handle_net_protocol_mismatch();
         legacy_recovery_ui_update_adapter();
-        bool gameplay_ready =
+        gameplay_ready =
             !g.net_protocol_incompatible &&
             net_is_gameplay_ready() &&
             !legacy_recovery_ui_blocks_gameplay(
@@ -5822,6 +5829,13 @@ static void frame(void) {
     death_cinematic_update_clock();
     double simulation_started = gameplay_observability_phase_begin();
     advance_simulation_frame(frame_dt);
+    /* sim_step samples station interactions after this frame's input send. */
+    if (gameplay_ready &&
+        (g.pending_net_action == NET_ACTION_DOCK ||
+         g.pending_net_action == NET_ACTION_LAUNCH) &&
+        !net_is_loopback() && net_has_identity_pubkey()) {
+        net_queue_pending_action_if_any();
+    }
     gameplay_observability_phase_end(
         GAMEPLAY_PHASE_SIMULATION, simulation_started);
 

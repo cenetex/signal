@@ -3260,7 +3260,9 @@ test.describe('Browser smoke tests', () => {
   rootBundleSmokeTest('keeps dock and launch in order across delayed poses and reconnect', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
-    expect(await wasmNumber(page, 'signal_smoke_dock_state_ordering_check')).toBe(1);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await wasmNumber(page, 'signal_smoke_dock_state_ordering_check')).toBe(1);
+    }
     expectNoFatalErrors(logs);
   });
 
