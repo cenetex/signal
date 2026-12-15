@@ -3739,6 +3739,30 @@ TEST(test_tractor_feedback_scaffold_uses_smaller_pickup_range) {
     ASSERT_EQ_INT(sp->ship->towed_scaffold, 0);
 }
 
+TEST(test_tender_picks_up_four_pods_and_leaves_the_fifth) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    vec2 pos = v2_add(w.stations[0].pos, v2(1100.0f, 0.0f));
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, pos);
+    ASSERT(sp != NULL);
+    sp->ship->hull_class = HULL_CLASS_TENDER;
+    int pods[5];
+    const commodity_t cargo[] = {COMMODITY_FRAME, COMMODITY_FERRITE_INGOT,
+        COMMODITY_CUPRITE_INGOT, COMMODITY_CRYSTAL_INGOT, COMMODITY_REPAIR_KIT};
+    for (int i = 0; i < 5; ++i) {
+        vec2 offset = v2_scale(v2_from_angle(i * TWO_PI_F / 5), 100.0f);
+        pods[i] = test_spawn_exact_pod(&w, v2_add(pos, offset), cargo[i], 1);
+        ASSERT(pods[i] >= 0);
+    }
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(sp->ship->towed_pod_count, 4);
+    ASSERT_EQ_INT(ship_tow_body_space(sp->ship), 0);
+    for (int i = 0; i < 5; ++i)
+        ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pods[i]]), i < 4 ? 0 : -1);
+}
+
 TEST(test_tow_capacity_counts_pods_against_fragment_pickup) {
     WORLD_DECL;
     world_reset(&w);
@@ -13205,6 +13229,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_claimed_raw_contract_rejects_other_player_fragment_delivery);
     RUN(test_claimed_manifest_contract_rejects_other_player_before_receipt_append);
     RUN(test_hauler_tractor_collects_loose_cargo_and_fragment);
+    RUN(test_tender_picks_up_four_pods_and_leaves_the_fifth);
     RUN(test_tow_capacity_counts_pods_against_fragment_pickup);
     RUN(test_tow_capacity_counts_fragments_against_pod_pickup);
     RUN(test_gas_rich_asteroid_emits_gas_pod);

@@ -4174,6 +4174,60 @@ TEST(test_kepler_starts_with_frame_pod_not_frame_inventory) {
     ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[frame_pod]), -1);
 }
 
+TEST(test_builder_assists_only_supplied_nearby_modules) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *st = &w.stations[1];
+    add_hopper_for(st, 3, 1, COMMODITY_FERRITE_ORE);
+    int slot = station_ring_free_slot(st, 2, STATION_RING_SLOTS[2]);
+    ASSERT(slot >= 0);
+    begin_module_construction_at(&w, st, 1, MODULE_FURNACE, 2, slot);
+    station_module_t *m = &st->modules[st->module_count - 1];
+    ASSERT_EQ_INT(m->type, MODULE_FURNACE);
+    vec2 target = module_world_pos_ring(st, m->ring, m->slot);
+    commodity_t material = module_build_material(MODULE_FURNACE);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    ASSERT(test_set_station_finished_units(st, material, 0));
+    for (int i = 0; i < 2; i++) {
+        server_player_t *player = &w.players[i];
+        player_init_ship(player, &w);
+        player->connected = true;
+        player->session_ready = true;
+        player->docked = false;
+        player->ship->hull_class = HULL_CLASS_BUILDER;
+        player->ship->hull = ship_max_hull(player->ship);
+        player->ship->pos = v2_add(target, v2(150, 0));
+    }
+    step_module_activation(&w, MODULE_BUILD_TIME_SEC);
+    ASSERT_EQ_INT(module_build_state(m), MODULE_BUILD_AWAITING_SUPPLY);
+    ASSERT_EQ_FLOAT(m->build_progress, 0, 0.001f);
+    ASSERT(test_set_station_finished_amount(st, material, module_build_cost(MODULE_FURNACE)));
+    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
+    float slice = MODULE_BUILD_TIME_SEC * 0.125f;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.25f, 0.001f);
+    server_player_t *pilot = &w.players[0];
+    w.players[1].connected = false;
+    pilot->docked = true;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.375f, 0.001f);
+    pilot->docked = false;
+    pilot->ship->hull = 0;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.5f, 0.001f);
+    pilot->ship->hull = 100;
+    pilot->ship->pos = v2_add(target, v2(220, 0));
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.625f, 0.001f);
+    pilot->ship->pos = target;
+    pilot->ship->hull_class = HULL_CLASS_HAULER;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.75f, 0.001f);
+    pilot->ship->hull_class = HULL_CLASS_BUILDER;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_INT(module_build_state(m), MODULE_BUILD_COMPLETE);
+}
+
 TEST(test_module_activation_does_not_spawn_free_worker_hull) {
     WORLD_DECL;
     world_reset(&w);
@@ -7867,6 +7921,7 @@ void register_construction_modules_tests(void) {
     RUN(test_shipyard_commission_rejects_session_only_owner_without_draining);
     RUN(test_world_seed_station_manifests_matches_float);
     RUN(test_kepler_starts_with_frame_pod_not_frame_inventory);
+    RUN(test_builder_assists_only_supplied_nearby_modules);
     RUN(test_module_activation_does_not_spawn_free_worker_hull);
 }
 

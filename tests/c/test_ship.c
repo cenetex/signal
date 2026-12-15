@@ -368,6 +368,21 @@ TEST(test_ship_fragment_tow_applies_ship_reaction) {
     ASSERT(ship.vel.x > 0.0f);
 }
 
+TEST(test_tender_supports_two_extra_tows_within_wire_limit) {
+    ship_t ship = {.hull_class = HULL_CLASS_TENDER};
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 4);
+    ship.towed_count = 1;
+    ship.towed_pod_count = 2;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 1);
+    ship.tractor_level = 1;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 3);
+    ship.tractor_level = 4;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 10);
+    ship.hull_class = HULL_CLASS_HEAVY;
+    ship.tractor_level = 0;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 2);
+}
+
 TEST(test_ship_tow_applies_to_ship_like_body) {
     ship_t tractor = {0};
     tractor.hull_class = HULL_CLASS_MINER;
@@ -619,6 +634,7 @@ void register_ship_tests(void) {
     RUN(test_ship_asteroid_pushback_deterministic_reference);
     RUN(test_ship_annular_pushback_uses_deterministic_angle_margin);
     RUN(test_ship_fragment_tow_applies_ship_reaction);
+    RUN(test_tender_supports_two_extra_tows_within_wire_limit);
     RUN(test_ship_tow_applies_to_ship_like_body);
     RUN(test_ship_tow_release_is_body_agnostic);
     RUN(test_hex_pod_mass_hardpoints_and_polygon_are_shape_aware);

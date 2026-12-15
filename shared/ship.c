@@ -239,6 +239,7 @@ float ship_collect_radius(const ship_t* ship) {
 int ship_tow_body_capacity(const ship_t *ship) {
     if (ship && ship->hull_class == HULL_CLASS_TRIANGLE) return 1;
     int cap = 2 + (ship ? ship->tractor_level : 0) * 2;
+    if (ship && ship->hull_class == HULL_CLASS_TENDER) cap += 2;
     if (cap < 0) cap = 0;
     if (cap > 10) cap = 10;
     return cap;
