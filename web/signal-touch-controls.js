@@ -257,7 +257,7 @@
       ".signal-touch-station{left:50%;top:var(--top-edge);transform:translateX(-50%);width:min(540px,calc(100vw - 20px));display:flex;flex-wrap:wrap;gap:5px}",
       ".signal-touch-station .signal-touch-button{flex:1 0 44px;height:44px;min-width:0;padding:0 3px;font-size:11px;background:rgba(8,16,21,.9)}",
       ".signal-touch-station .wide{flex-basis:74px}.signal-touch-station .yard{flex-basis:84px;font-size:10px}",
-      ".signal-touch-station .tab{flex:0 0 72px;color:#80ffd5}",
+      ".signal-touch-station [data-control=tab]{flex:0 0 92px;color:#80ffd5}",
       ".is-docked .signal-touch-right{grid-template-rows:48px 42px}.is-docked .signal-touch-right .scan,.is-docked .signal-touch-right .auto{grid-row:2}",
       ".is-docked .signal-touch-guide{bottom:var(--edge)}.is-recovery .signal-touch-guide{display:none}",
       "@media (max-height:519px) and (min-width:640px){.is-docked .signal-touch-station{left:var(--left-side);transform:none;width:138px}.is-docked .signal-touch-station .signal-touch-button{flex-basis:64px;min-height:32px;height:34px;font-size:9px}.is-docked .signal-touch-guide{left:auto;right:var(--side);bottom:calc(var(--edge) + 104px)}}",
