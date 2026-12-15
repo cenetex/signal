@@ -18186,7 +18186,7 @@ void world_reset(world_t *w) {
      * Matters for test isolation when many world_t instances are reset
      * back-to-back in the same process. */
     nav_caches_reset();
-    belt_field_init(&w->belt, w->rng, BELT_SCALE);
+    belt_field_init(&w->belt, w->belt_seed, BELT_SCALE);
     for (int i = 0; i < MAX_STATIONS; i++) {
         (void)station_manifest_bootstrap(&w->stations[i]);
         w->stations[i].hnn_experience_last_source_station = 0xffu;
@@ -18448,7 +18448,7 @@ void world_reset(world_t *w) {
                     int32_t cx = scx + dx;
                     int32_t cy = scy + dy;
                     chunk_asteroid_t rocks[CHUNK_MAX_ASTEROIDS];
-                    int count = chunk_generate(&w->belt, w->rng, cx, cy,
+                    int count = chunk_generate(&w->belt, w->belt_seed, cx, cy,
                                                 rocks, CHUNK_MAX_ASTEROIDS);
                     for (int ri = 0; ri < count && slot < budget; ri++) {
                         materialize_asteroid(w, slot, &rocks[ri], cx, cy, (uint16_t)ri);

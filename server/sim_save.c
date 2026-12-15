@@ -4398,7 +4398,7 @@ static bool world_load_payload(
         return false;
     }
 
-    belt_field_init(&w->belt, w->rng, BELT_SCALE);
+    belt_field_init(&w->belt, w->belt_seed, BELT_SCALE);
     rebuild_signal_chain(w);
     if (!characters_rebuilt)
         rebuild_characters_from_npcs(w);

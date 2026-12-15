@@ -12827,6 +12827,54 @@ TEST(test_chunk_determinism) {
     }
 }
 
+static void test_reload_belt_view(world_t *w) {
+    memset(w->asteroids, 0, sizeof(w->asteroids));
+    memset(w->asteroid_origin, 0, sizeof(w->asteroid_origin));
+    server_player_t *sp = &w->players[0];
+    player_init_ship(sp, w);
+    sp->connected = true;
+    sp->session_ready = true;
+    sp->ship->pos = v2(1000, -800);
+    w->field_spawn_timer = 1e6f;
+    maintain_asteroid_field(w, SIM_DT);
+}
+
+TEST(test_chunk_revisit_and_restart_use_belt_seed) {
+    WORLD_HEAP w = calloc(1, sizeof(*w));
+    WORLD_HEAP loaded = calloc(1, sizeof(*loaded));
+    ASSERT(w && loaded);
+    w->rng = 4242;
+    world_reset(w);
+    test_reload_belt_view(w);
+    enum { SAMPLE = 32 };
+    asteroid_t initial[SAMPLE];
+    memcpy(initial, w->asteroids, sizeof(initial));
+    ASSERT(initial[SAMPLE - 1].active);
+    uint32_t before = w->rng;
+    ASSERT(spawn_scaffold(w, MODULE_SIGNAL_RELAY, v2(0, 0), -1) >= 0);
+    ASSERT(w->rng != before);
+    ASSERT(world_save_legacy_v88_for_test(w, TMP("terrain88.sav")));
+    world_reset(loaded);
+    ASSERT(world_load(loaded, TMP("terrain88.sav")));
+    ASSERT(loaded->rng == w->rng);
+    ASSERT(loaded->belt_seed == w->belt_seed);
+    for (int pass = 0; pass < 2; pass++) {
+        world_t *view = pass == 0 ? w : loaded;
+        test_reload_belt_view(view);
+        for (int i = 0; i < SAMPLE; i++) {
+            const asteroid_t *rock = &view->asteroids[i];
+            ASSERT(rock->active);
+            ASSERT(memcmp(rock->rock_pub, initial[i].rock_pub, 32) == 0);
+            ASSERT_EQ_FLOAT(rock->pos.x, initial[i].pos.x, 0.001f);
+            ASSERT_EQ_FLOAT(rock->pos.y, initial[i].pos.y, 0.001f);
+            ASSERT_EQ_INT(rock->tier, initial[i].tier);
+            ASSERT_EQ_INT(rock->commodity, initial[i].commodity);
+            ASSERT_EQ_FLOAT(rock->radius, initial[i].radius, 0.001f);
+        }
+    }
+    remove(TMP("terrain88.sav"));
+}
+
 TEST(test_chunk_different_coords_differ) {
     belt_field_t bf;
     belt_field_init(&bf, 2037, 50000.0f);
@@ -13514,6 +13562,7 @@ TEST(test_destroyed_rocks_stays_sorted_after_inserts) {
 void register_world_sim_chunk_tests(void) {
     TEST_SECTION("\nChunk terrain generation:\n");
     RUN(test_chunk_determinism);
+    RUN(test_chunk_revisit_and_restart_use_belt_seed);
     RUN(test_chunk_different_coords_differ);
     RUN(test_chunk_respects_belt_density);
     RUN(test_rock_pub_assigned_at_first_contact);
