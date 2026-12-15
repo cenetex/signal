@@ -1760,6 +1760,26 @@ TEST(test_bug45_player_only_still_mines) {
     ASSERT_EQ_FLOAT(w.asteroids[target].hp, hp_before, 0.01f);
 }
 
+TEST(test_player_only_boost_does_not_repeat_hull_cost) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = true;
+    sp->docked = false;
+    sp->ship->pos = v2(5000.0f, 0.0f);
+    sp->input.boost = true;
+    sp->input.thrust = 1.0f;
+    sp->input.turn = 1.0f;
+    float hull = sp->ship->hull;
+    for (int i = 0; i < 12; i++)
+        world_sim_step_player_only(&w, 0, SIM_DT);
+    ASSERT(sp->boost_hold_timer > 0.0f);
+    ASSERT_EQ_FLOAT(sp->ship->hull, hull, 0.00001f);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->ship->hull < hull);
+}
+
 TEST(test_bug46_player_only_advances_time) {
     WORLD_DECL;
     world_reset(&w);
@@ -2952,6 +2972,7 @@ void register_bug_regression_batch5_tests(void) {
     RUN(test_bug43_fracture_children_inside_station);
     RUN(test_bug44_gravity_collision_oscillation);
     RUN(test_bug45_player_only_still_mines);
+    RUN(test_player_only_boost_does_not_repeat_hull_cost);
     RUN(test_bug46_player_only_advances_time);
     RUN(test_bug47_interference_uses_world_rng);
     RUN(test_player_only_predicts_asteroid_collision_geometry);

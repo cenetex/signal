@@ -256,6 +256,7 @@ void net_replay_record_prediction(const input_intent_t *intent, float dt) {
         .tick = g.net_prediction_tick,
         .input_seq = g.net_input_seq,
         .input_age = g.net_replay_input_age,
+        .boost_hold_timer = LOCAL_PLAYER.boost_hold_timer,
         .dt = dt,
         .intent = replay_movement_intent(intent),
     };
@@ -892,9 +893,11 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     uint32_t last_tick = server_tick;
     int replay_count = (int)g.net_replay_count;
     vec2 coast = sp->ship->vel;
+    float live_boost_timer = sp->boost_hold_timer;
     for (int i = first_after; i >= 0 && i < replay_count; i++) {
         input_replay_frame_t *frame = net_replay_frame_at(i);
         sp->input = frame->intent;
+        sp->boost_hold_timer = frame->boost_hold_timer;
         if (!replay_tick_after(frame->tick, server_tick)) {
             /* The snapshot includes base drift. Advance the additional input
              * displacement over one way of the pending round trip. */
@@ -911,6 +914,7 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
      * towable is already predicted to the local present when an older player
      * baseline arrives, so replay may use a temporary copy for its reaction
      * on the ship but must not advance that live towable a second time. */
+    sp->boost_hold_timer = live_boost_timer;
     net_local_tow_replay_guard_restore(&tow_guard);
     net_adopt_local_tow_prediction(0.0f);
     g.world.events = saved_events;

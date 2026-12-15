@@ -283,6 +283,7 @@ typedef struct {
     uint16_t input_seq;
     uint16_t input_age;
     float dt;
+    float boost_hold_timer;
     input_intent_t intent;
 } input_replay_frame_t;
 
