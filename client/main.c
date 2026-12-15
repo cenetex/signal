@@ -4914,6 +4914,29 @@ int signal_smoke_heading_rebase_check(void) {
     for (int i = 0; i < 60; i++)
         angle = net_turn_predict(&g.net_turn, 67, 0.0f, angle, angle, step);
     if (fabsf(angle - pose.angle) < 0.0001f) result |= 4;
+
+    net_reset_local_input_stream();
+    pose.flags = 4;
+    pose.x = g.world.stations[0].pos.x + 230.0f;
+    pose.y = g.world.stations[0].pos.y;
+    apply_remote_player_state(&pose);
+    NetPlayerShipState launch = {.player_id = pose.player_id, .hull = 100.0f};
+    apply_remote_player_ship(&launch);
+    if (g.net_launch_pose_pending) {
+        g.net_input_seq = 68;
+        sp->input.turn = 1.0f;
+        before = g.net_launch_heading;
+        angle = net_turn_predict(&g.net_turn, 68, 1.0f, before, before + step, step);
+        sp->ship->angle = angle;
+        pose.flags = 0;
+        pose.server_tick++;
+        pose.angle = wrap_angle(before - 0.21f);
+        apply_remote_player_state(&pose);
+        float next = net_turn_predict(&g.net_turn, 68, 1.0f,
+            sp->ship->angle, sp->ship->angle + step, step);
+        float delta = wrap_angle(next - angle);
+        if (delta > 0.0f && delta < step) result |= 8;
+    }
     net_reset_local_input_stream();
     return result;
 }

@@ -1312,16 +1312,23 @@ async function expectHeldSteering(page: Page): Promise<void> {
         let frames = 0;
         let sweep = 0;
         let worstBackstep = 0;
+        let worstFrame;
+        let server = mod._get_net_motion_authority_angle();
         while (performance.now() - start < 1_350) {
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
           const angle = mod._get_player_angle();
           const step = direction * Math.atan2(Math.sin(angle - prev), Math.cos(angle - prev));
           sweep += step;
-          worstBackstep = Math.max(worstBackstep, -step);
+          if (-step > worstBackstep) {
+            worstBackstep = -step;
+            worstFrame = { frames, prev, angle, server, nextServer: mod._get_net_motion_authority_angle(),
+              snaps: mod._get_net_motion_total_snap_samples() };
+          }
+          server = mod._get_net_motion_authority_angle();
           prev = angle;
           frames++;
         }
-        return { frames, sweep, worstBackstep, acks: mod._get_net_motion_total_input_acks() - acks };
+        return { frames, sweep, worstBackstep, worstFrame, acks: mod._get_net_motion_total_input_acks() - acks };
       }, key === 'A' ? 1 : -1);
       expect(trace.frames).toBeGreaterThan(5);
       expect(trace.acks).toBeGreaterThan(0);
@@ -3277,6 +3284,7 @@ test.describe('Browser smoke tests', () => {
     expect(result & 1, 'position and velocity snap to the authoritative tick').toBe(1);
     expect(result & 2, 'held D continues clockwise through the snap').toBe(2);
     expect(result & 4, 'released heading settles to authority').toBe(4);
+    expect(result & 8, 'held A absorbs the first launch heading correction without reversing').toBe(8);
     expectNoFatalErrors(logs);
   });
 

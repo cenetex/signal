@@ -3680,8 +3680,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             }
             if (!state->input_seq_ack ||
                 net_input_seq_after(g.net_turn.edge_seq, state->input_seq_ack)) {
-                float turn = wrap_angle(before_angle - g.net_launch_heading);
-                before_angle = wrap_angle(state->angle + turn);
+                g.net_turn.correction = wrap_angle(state->angle - g.net_launch_heading);
             }
         }
         if (!state_docked && sp->docked) {
