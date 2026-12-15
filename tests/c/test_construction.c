@@ -3935,6 +3935,64 @@ TEST(test_shipyard_player_commission_rejects_inventory_without_yard_hoppers) {
     ASSERT_EQ_INT(station_finished_count(st, COMMODITY_TRACTOR_MODULE), tractors);
 }
 
+TEST(test_shipyard_rejects_failed_commission_input) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = sp->session_ready = sp->docked = true;
+    sp->current_station = 1;
+    sp->input.commission_ship = true;
+    sp->input.commission_hull_class = HULL_CLASS_MINER;
+    world_sim_step(&w, SIM_DT);
+    int rejected = 0;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *event = &w.events.events[i];
+        if (event->type == SIM_EVENT_ORDER_REJECTED && event->player_id == sp->id)
+            rejected++;
+    }
+    ASSERT_EQ_INT(rejected, 1);
+    ASSERT_EQ_INT(w.stations[1].pending_ship_build_count, 0);
+}
+
+TEST(test_shipyard_consumes_frames_from_both_sides_of_rotating_ring) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[1];
+    int hopper = station_find_hopper_for(st, COMMODITY_FRAME);
+    int yard = -1;
+    for (int m = 0; m < st->module_count; m++)
+        if (st->modules[m].type == MODULE_SHIPYARD && st->modules[m].ring == 1)
+            yard = m;
+    ASSERT(hopper >= 0 && yard >= 0);
+    ASSERT(test_set_station_finished_units(st, COMMODITY_FRAME, 0));
+    vec2 center = module_world_pos_ring(st, st->modules[hopper].ring, st->modules[hopper].slot);
+    vec2 radial = v2_norm(v2_sub(center, st->pos));
+    vec2 along = v2(-radial.y, radial.x);
+    int pods[2];
+    for (int i = 0; i < 2; i++) {
+        vec2 pos = v2_add(center, v2_scale(radial, i ? 65.0f : -65.0f));
+        pos = v2_add(pos, v2_scale(along, 95.0f));
+        pods[i] = construction_spawn_loose_material_pod(
+            &w, pos, COMMODITY_FRAME, 3, (const uint8_t *)(i ? "RINGOUT1" : "RINGINS1"));
+        ASSERT(pods[i] >= 0);
+        ASSERT(test_anchor_pod_legacy_cargo(&w, 1, pods[i]));
+        ASSERT(world_cargo_pod_set_module_tractor(&w, pods[i], 1, i ? yard : hopper));
+        ASSERT(!cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pods[i]], 1, i ? yard : hopper));
+    }
+    st->pending_scaffolds[0].type = MODULE_SIGNAL_RELAY;
+    st->pending_scaffolds[0].owner = -1;
+    st->pending_scaffold_count = 1;
+    for (int i = 0; i < 1200 && (w.cargo_pods[pods[0]].active || w.cargo_pods[pods[1]].active); i++)
+        world_sim_step(&w, SIM_DT);
+    ASSERT(!w.cargo_pods[pods[0]].active);
+    ASSERT(!w.cargo_pods[pods[1]].active);
+    int relay = station_nascent_scaffold_index(w.scaffolds, MAX_SCAFFOLDS, 1);
+    ASSERT(relay >= 0);
+    ASSERT_EQ_FLOAT(w.scaffolds[relay].build_amount, 6.0f, 0.001f);
+}
+
 TEST(test_shipyard_manufacture_consumes_staged_material_pod) {
     WORLD_DECL;
     world_reset(&w);
@@ -7794,6 +7852,8 @@ void register_construction_modules_tests(void) {
     RUN(test_shipyard_player_commission_rejects_split_yard_towed_materials);
     RUN(test_shipyard_station_request_rejects_inventory_without_yard_hoppers);
     RUN(test_shipyard_player_commission_rejects_inventory_without_yard_hoppers);
+    RUN(test_shipyard_rejects_failed_commission_input);
+    RUN(test_shipyard_consumes_frames_from_both_sides_of_rotating_ring);
     RUN(test_shipyard_manufacture_consumes_staged_material_pod);
     RUN(test_shipyard_commission_rejects_invalid_owner_without_draining_materials);
     RUN(test_shipyard_commission_rejects_session_only_owner_without_draining);

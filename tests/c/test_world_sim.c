@@ -1511,6 +1511,38 @@ TEST(test_ship_death_drops_cargo_pods) {
     ASSERT_EQ_INT(total, 45);
 }
 
+TEST(test_held_pickup_leaves_sold_cargo_until_fresh_press) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[1];
+    int hopper = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(hopper >= 0);
+    vec2 center = module_world_pos_ring(st, st->modules[hopper].ring, st->modules[hopper].slot);
+    vec2 radial = v2_norm(v2_sub(center, st->pos));
+    vec2 mouth = v2_add(center, v2_scale(radial, 65.0f));
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, v2_add(mouth, v2_scale(radial, 70)));
+    int pod = test_spawn_exact_pod(&w, mouth, COMMODITY_FERRITE_INGOT, 7);
+    ASSERT(pod >= 0);
+    ASSERT(world_cargo_pod_set_player_tractor(&w, pod, 0));
+    float before = ledger_balance(st, sp->session_token);
+    world_sim_step(&w, SIM_DT);
+    float paid = ledger_balance(st, sp->session_token);
+    ASSERT(paid > before);
+    for (int i = 0; i < 12; i++) {
+        ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pod]), -1);
+        ASSERT_EQ_INT(cargo_pod_custody_station(&w.cargo_pods[pod]), 1);
+        world_sim_step(&w, SIM_DT);
+    }
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+    sp->input.tractor_hold = false;
+    world_sim_step(&w, SIM_DT);
+    sp->input.tractor_hold = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pod]), 0);
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+}
+
 TEST(test_towed_cargo_pod_sells_at_matching_intake) {
     WORLD_DECL;
     world_reset(&w);
@@ -13136,6 +13168,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_neural_worker_refits_only_from_home_credit_and_modules);
     RUN(test_neural_worker_posts_home_refit_import_contract);
     RUN(test_ship_death_drops_cargo_pods);
+    RUN(test_held_pickup_leaves_sold_cargo_until_fresh_press);
     RUN(test_towed_cargo_pod_sells_at_matching_intake);
     RUN(test_kepler_ingot_hopper_auto_trades_and_feeds_frame_press);
     RUN(test_towed_shell_pod_keeps_shell_after_intake_custody_sale);
