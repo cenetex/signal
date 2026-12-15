@@ -3776,6 +3776,9 @@ static bool world_load_payload(
         return false;
     }
     g_loaded_save_version = (int)version;
+    bool has_station_layout = false;
+    for (int i = 0; i < MAX_STATIONS; i++)
+        has_station_layout |= w->stations[i].module_count > 0;
 
     READ_FIELD(f, w->rng);
     if (version >= 88) {
@@ -4535,7 +4538,8 @@ static bool world_load_payload(
     /* Physical pod stock is derived and deliberately absent from the save.
      * Rebuild it from the loaded custody/manifest state before any UI,
      * pricing, replay digest, or automation can observe the world. */
-    world_tow_links_reconcile(w);
+    /* Catalog-free decoding retains bindings until module slots exist. */
+    if (has_station_layout) world_tow_links_reconcile(w);
     for (int i = 0; i < MAX_SCAFFOLDS; i++) {
         const scaffold_t *sc = &w->scaffolds[i];
         if (sc->active && sc->state == SCAFFOLD_TOWING &&
