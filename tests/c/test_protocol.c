@@ -5510,6 +5510,37 @@ TEST(test_pending_input_ack_adaptive_prefers_tiny_clean_ack) {
     ASSERT_EQ_INT(cap.len[0], NET_INPUT_APPLIED_SIZE);
 }
 
+TEST(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal) {
+    WORLD_DECL;
+    test_world_bind_ship_slots(&w);
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    sp->session_ready = true;
+    player_init_ship(sp, &w);
+    sp->docked = false;
+
+    const float turns[] = {1.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f};
+    const uint8_t expected[] = {
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED
+    };
+    for (uint16_t i = 0; i < sizeof(expected); ++i) {
+        input_intent_t intent = {.turn = turns[i]};
+        server_player_queue_movement_input(sp, &intent, i + 1, w.tick + 1);
+        world_sim_step(&w, SIM_DT);
+        server_pending_input_ack_t pending = {0};
+        ASSERT(server_pending_input_ack_note(&pending, sp, i, w.tick));
+        packet_capture_t cap = {0};
+        ASSERT(server_emit_pending_input_ack_adaptive(
+            &pending, sp, 0, false, packet_capture_sink, &cap));
+        ASSERT_EQ_INT(cap.count, 1);
+        ASSERT_EQ_INT(cap.type[0], expected[i]);
+    }
+    world_cleanup(&w);
+}
+
 TEST(test_pending_input_ack_adaptive_promotes_first_or_forced_state) {
     SERVER_PLAYER_DECL(sp);
     sp.id = 2;
@@ -10260,6 +10291,7 @@ void register_protocol_main_tests(void) {
     RUN(test_pending_input_ack_coalesces_to_latest_sequence);
     RUN(test_authoritative_player_state_emitter_sends_only_on_sequence_change);
     RUN(test_pending_input_ack_emits_single_authoritative_state);
+    RUN(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal);
     RUN(test_pending_input_ack_adaptive_prefers_tiny_clean_ack);
     RUN(test_pending_input_ack_adaptive_promotes_first_or_forced_state);
     RUN(test_pending_input_ack_adaptive_promotes_drifted_state);

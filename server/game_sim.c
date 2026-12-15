@@ -15586,6 +15586,10 @@ static input_intent_t movement_intent_from_input(const input_intent_t *intent) {
 static void apply_movement_intent(server_player_t *sp,
                                   const input_intent_t *intent) {
     if (!sp || !intent) return;
+    /* A short turn can end below the adaptive angle threshold. */
+    if (sp->replication && sp->input.turn != 0.0f &&
+        sp->input.turn != intent->turn)
+        sp->replication->input_ack_state_valid = false;
     sp->input.turn = intent->turn;
     sp->input.thrust = intent->thrust;
     sp->input.mine = intent->mine;
