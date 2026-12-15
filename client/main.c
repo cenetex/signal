@@ -3098,7 +3098,9 @@ float get_net_motion_authority_angle(void) {
 EMSCRIPTEN_KEEPALIVE
 #endif
 int get_net_motion_authority_angle_current(void) {
-    return g.net_input_seq && g.net_motion.authority_angle_seq == g.net_input_seq;
+    uint16_t ack = g.net_motion.authority_angle_seq;
+    uint16_t release = g.net_motion.turn_release_seq;
+    return ack && release && (ack == release || net_input_seq_after_u16(ack, release));
 }
 
 #ifdef __EMSCRIPTEN__
@@ -5816,6 +5818,11 @@ static void frame(void) {
                 g.net_input_timer = active_controls
                     ? NET_ACTIVE_INPUT_HEARTBEAT_SEC
                     : NET_INPUT_HEARTBEAT_SEC;
+                uint8_t turn_flags = NET_INPUT_LEFT | NET_INPUT_RIGHT;
+                if (flags & turn_flags)
+                    g.net_motion.turn_release_seq = 0;
+                else if (g.net_last_sent_flags & turn_flags)
+                    g.net_motion.turn_release_seq = g.net_input_seq;
                 g.net_input_have_last = true;
                 g.net_last_sent_flags = flags;
                 g.net_last_sent_mining_target = mining_target;

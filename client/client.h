@@ -281,6 +281,7 @@ typedef struct {
 typedef struct {
     uint32_t tick;
     uint16_t input_seq;
+    uint16_t input_age;
     float dt;
     input_intent_t intent;
 } input_replay_frame_t;
@@ -538,6 +539,8 @@ typedef struct {
     net_turn_t net_turn;
     uint32_t net_prediction_tick;
     bool net_prediction_tick_valid;
+    uint16_t net_replay_input_seq;
+    uint16_t net_replay_input_age;
     uint16_t net_replay_start;
     uint16_t net_replay_count;
     input_replay_frame_t net_replay[NET_REPLAY_FRAME_CAP];
@@ -769,6 +772,7 @@ typedef struct {
         uint32_t replayed_frames;
         float authority_angle;
         uint16_t authority_angle_seq;
+        uint16_t turn_release_seq;
         float max_correction_run;
         float max_applied_correction_run;
         float max_velocity_error_run;
