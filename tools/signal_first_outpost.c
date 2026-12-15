@@ -803,7 +803,8 @@ int main(int argc, char **argv) {
                     yard->pending_scaffolds[i].type == MODULE_SIGNAL_RELAY)
                     orders++;
             for (int i = 0; i < MAX_SCAFFOLDS; i++)
-                if (w->scaffolds[i].active && w->scaffolds[i].owner == sp->id &&
+                if (w->scaffolds[i].active && w->scaffolds[i].state != SCAFFOLD_NASCENT &&
+                    w->scaffolds[i].owner == sp->id &&
                     w->scaffolds[i].module_type == MODULE_SIGNAL_RELAY)
                     orders++;
             float debit = sp->ship->stat_credits_spent - spent;
