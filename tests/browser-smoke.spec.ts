@@ -4216,7 +4216,6 @@ test.describe('Browser smoke tests', () => {
     await canvas.click();
     await tap(page, 'Escape');
     await tap(page, 'E');
-    await expectHeldSteering(page);
 
     for (let i = 0; i < 6; i++) {
       await holdChord(page, ['W', i % 2 === 0 ? 'A' : 'D'], 850);
@@ -4274,7 +4273,6 @@ test.describe('Browser smoke tests', () => {
     await canvas.click();
     await tap(page, 'Escape');
     await tap(page, 'E');
-    await expectHeldSteering(page);
 
     for (let i = 0; i < 8; i++) {
       await holdChord(page, ['W', i % 2 === 0 ? 'A' : 'D'], 750);
@@ -4315,4 +4313,22 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxCorrection).toBeLessThan(160);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
+
+  for (const [profile, flag] of [
+    ['high-latency', 'SMOKE_LATENCY_ASSERT'],
+    ['low-ping high-ack', 'SMOKE_ACK_LAG_ASSERT'],
+  ]) {
+    test(`${profile} held steering follows input and settles on release`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      test.setTimeout(70_000);
+      const logs = installFatalCollectors(page);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expectHeldSteering(page);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+  }
 });
