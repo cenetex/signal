@@ -5107,7 +5107,7 @@ static int smoke_apply_loop_state(int state) {
         vec2 source_b = module_world_pos_ring(
             st, st->modules[source_modules[1]].ring,
             st->modules[source_modules[1]].slot);
-        vec2 midpoint = v2_scale(v2_add(source_a, source_b), 0.5f);
+        vec2 midpoint = station_smelt_cradle(st, source_modules[0], source_modules[1]);
         vec2 axis = v2_norm(v2_sub(source_b, source_a));
         vec2 normal = v2(-axis.y, axis.x);
         vec2 target = midpoint;

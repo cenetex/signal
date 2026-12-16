@@ -3936,7 +3936,7 @@ int signal_smoke_place_smelter_tow(void) {
         const station_module_t *f = &st->modules[m], *h = &st->modules[hopper];
         vec2 a = module_world_pos_ring(st, f->ring, f->slot);
         vec2 b = module_world_pos_ring(st, h->ring, h->slot);
-        vec2 center = v2_scale(v2_add(a, b), 0.5f);
+        vec2 center = station_smelt_cradle(st, m, hopper);
         vec2 axis = v2_norm(v2_sub(b, a));
         vec2 normal = v2(-axis.y, axis.x);
         rock->pos = v2_add(center, v2_scale(normal, 158.0f));

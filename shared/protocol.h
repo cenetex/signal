@@ -1715,6 +1715,8 @@ _Static_assert(CARGO_POD_Q_RECORD_SIZE ==
 enum {
     CARGO_POD_SUMMARY_EXACT_MATERIAL = 1u << 0, /* exact, unbound manifest matching commodity */
     CARGO_POD_SUMMARY_SHIPMENT_BOUND = 1u << 1,
+    CARGO_POD_SUMMARY_BILLET = 1u << 2,
+    CARGO_POD_SUMMARY_HOT = 1u << 3,
 };
 
 /* NPC record: [id:1][flags:1][pos:2xf32][vel:2xf32][angle:f32]
