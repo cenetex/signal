@@ -203,6 +203,27 @@ static vec2 frame_intake_target(const world_t *w, const station_t *st,
         ? approach : dock_route_target(st, ship);
 }
 
+/* Take the outside lane to the frame rack, then line up with the dock
+ * before engaging autopilot so it never tows a load across the core. */
+static bool yard_frame_detour(const station_t *st, const ship_t *ship, bool loaded, vec2 *goal) {
+    if (!ship->hold_level || !station_has_yard_berths(st)) return false;
+    vec2 rel = v2_sub(ship->pos, st->pos);
+    float angle = fixp_atan2f(rel.y, rel.x);
+    float lane = loaded ? module_angle_ring(st, 1, 0) :
+        station_dock_lane_angle(st, 1, 0) - TWO_PI_F / 3.0f;
+    float delta = wrap_angle(lane - angle);
+    if (fabsf(delta) < 0.16f) {
+        if (loaded) *goal = module_world_pos_ring(st, 1, 0);
+        return false;
+    }
+    float radius = station_collision_envelope_radius(st) + 170.0f;
+    vec2 direction = v2_len(rel) < radius - 80.0f
+        ? v2_norm(v2_sub(station_exit_target(st, ship->pos), st->pos))
+        : v2_from_angle(angle + clampf(delta, -0.3f, 0.3f));
+    *goal = v2_add(st->pos, v2_scale(direction, radius));
+    return true;
+}
+
 static vec2 exit_route_target(const station_t *st, const ship_t *ship) {
     if (station_has_yard_berths(st)) {
         vec2 exit = station_exit_target(st, ship->pos);
@@ -554,11 +575,15 @@ int main(int argc, char **argv) {
             if (sp->docked && sp->current_station != home)
                 sp->input.launch = true;
             vec2 approach = dock_route_target(st, sp->ship);
+            int frames = home == 1 && sp->ship->hold_level && sp->ship->towed_pod_count
+                ? local_frame_pod(w, sp->ship, true) : -1;
+            bool detour = frames >= 0 && !sp->docking_approach &&
+                yard_frame_detour(st, sp->ship, true, &approach);
             flight_cmd_t approach_cmd = v2_dist_sq(sp->ship->pos, st->pos) < 1000 * 1000
                 ? steer_through_lane(sp->ship, approach)
                 : flight_steer_to(w, sp->ship, &path, approach, 40, 70, dt);
             apply_flight(&sp->input, approach_cmd);
-            if (sp->in_dock_range && sp->nearby_station == home &&
+            if (!detour && sp->in_dock_range && sp->nearby_station == home &&
                 (!sp->ship->towed_pod_count ||
                  (!settling_cargo && !cargo_tow_stretched(w, sp->ship)))) {
                 sp->input.dock = true;
@@ -737,8 +762,10 @@ int main(int argc, char **argv) {
                         w->cargo_pods[pod].pos, 30, 100, dt));
             } else {
                 int pod = local_frame_pod(w, sp->ship, false);
-                if (pod >= 0) {
-                    vec2 goal = w->cargo_pods[pod].pos;
+                vec2 goal = pod >= 0 ? w->cargo_pods[pod].pos : sp->ship->pos;
+                if (pod >= 0 && yard_frame_detour(&w->stations[1], sp->ship, false, &goal)) {
+                    apply_flight(&sp->input, steer_through_lane(sp->ship, goal));
+                } else if (pod >= 0) {
                     float pickup_range = ship_tractor_range(sp->ship);
                     bool approaching_pickup = v2_dist_sq(sp->ship->pos, goal) <=
                         4.0f * pickup_range * pickup_range;

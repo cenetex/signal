@@ -29,6 +29,8 @@ int           station_active_shipyard_count(const station_t *st);
 bool          station_can_order_scaffold(const station_t *st, module_type_t type);
 int           station_max_ring(const station_t *st);
 bool          station_has_refinery_cluster(const station_t *st);
+enum { REFINERY_FRAME_BERTH, REFINERY_OUTPUT_BERTH };
+vec2          station_refinery_berth_position(const station_t *st, int berth);
 bool          station_has_yard_berths(const station_t *st);
 float         station_collision_envelope_radius(const station_t *st);
 int           station_spawn_fee(const station_t *st);
@@ -92,6 +94,10 @@ commodity_t   station_primary_buy(const station_t *st);
 commodity_t   station_primary_sell(const station_t *st);
 
 /* ----- Ring rotation / module world geometry ----- */
+vec2          station_hex_offset(int ring, int slot);
+bool          station_uses_hex_grid(const station_t *st);
+bool          station_modules_adjacent(const station_t *st, int a, int b);
+vec2          station_smelt_cradle(const station_t *st, int furnace, int hopper);
 float         station_ring_rotation(const station_t *st, int ring);
 vec2          module_world_pos_ring(const station_t *st, int ring, int slot);
 vec2          station_ring_point_velocity(const station_t *st, int ring,
@@ -146,6 +152,7 @@ typedef enum {
     STATION_PLACEMENT_MISSING_INPUT_PAIR,
 } station_placement_status_t;
 
+int station_placement_plan_at(const station_t *st, int ring, int slot);
 station_placement_status_t station_placement_validate(
     const station_t *st, module_type_t type, int ring, int slot,
     station_placement_mode_t mode);

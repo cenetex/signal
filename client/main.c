@@ -507,6 +507,10 @@ static uint32_t net_input_lead_ticks(void) {
 }
 
 static uint32_t net_next_input_apply_tick(void) {
+    if (g.local_server.active && net_is_loopback()) {
+        const world_t *authority = local_server_world_const(&g.local_server);
+        if (authority) return authority->tick + 1u;
+    }
     if (g.net_last_server_tick != 0) {
         uint32_t server_tick =
             net_estimated_server_tick_now(g.net_last_server_tick);
@@ -3936,7 +3940,7 @@ int signal_smoke_place_smelter_tow(void) {
         const station_module_t *f = &st->modules[m], *h = &st->modules[hopper];
         vec2 a = module_world_pos_ring(st, f->ring, f->slot);
         vec2 b = module_world_pos_ring(st, h->ring, h->slot);
-        vec2 center = v2_scale(v2_add(a, b), 0.5f);
+        vec2 center = station_smelt_cradle(st, m, hopper);
         vec2 axis = v2_norm(v2_sub(b, a));
         vec2 normal = v2(-axis.y, axis.x);
         rock->pos = v2_add(center, v2_scale(normal, 158.0f));
@@ -3964,7 +3968,7 @@ int signal_smoke_smelter_ingots(void) {
     int count = 0;
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         const cargo_pod_t *pod = &world->cargo_pods[i];
-        if (!pod->active || !pod->has_shell_frame || pod->commodity != COMMODITY_FERRITE_INGOT ||
+        if (!pod->active || pod->commodity != COMMODITY_FERRITE_INGOT ||
             pod->manifest_count != pod->quantity) continue;
         for (uint16_t j = 0; j < pod->manifest_count; j++) {
             const cargo_unit_t *unit = &pod->manifest_units[j];

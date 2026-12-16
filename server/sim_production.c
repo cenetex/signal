@@ -300,38 +300,16 @@ static bool production_pod_staged_at_matching_hopper(
     const station_module_t *module = &st->modules[module_idx];
     if (module->scaffold) return false;
 
-    if (cargo_pod_is_tractored_by_module(
-            pod, station_idx, module_idx)) {
-        int hopper_idx = station_find_hopper_for(st, commodity);
-        if (hopper_idx >= 0 && hopper_idx < st->module_count) {
-            const station_module_t *hopper =
-                &st->modules[hopper_idx];
-            if (!hopper->scaffold &&
-                hopper->type == MODULE_HOPPER &&
-                (commodity_t)hopper->commodity == commodity) {
-                if (cargo_pod_module_tractor_arrived(
-                        w, pod, station_idx, module_idx)) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    for (int i = 0; i < st->module_count; i++) {
-        const station_module_t *hopper = &st->modules[i];
-        if (hopper->scaffold ||
-            hopper->type != MODULE_HOPPER ||
-            (commodity_t)hopper->commodity != commodity ||
-            !cargo_pod_is_tractored_by_module(
-                pod, station_idx, i)) {
-            continue;
-        }
-        if (cargo_pod_module_tractor_arrived(
-                w, pod, station_idx, i)) {
-            return true;
-        }
-    }
-    return false;
+    int owner = -1, source = -1;
+    if (!cargo_pod_module_tractor_indices(pod, &owner, &source) ||
+        owner != station_idx || source < 0 || source >= st->module_count ||
+        !cargo_pod_module_tractor_arrived(w, pod, owner, source))
+        return false;
+    if (source == module_idx) return station_find_hopper_for(st, commodity) >= 0;
+    if (!station_modules_adjacent(st, source, module_idx)) return false;
+    const station_module_t *feeder = &st->modules[source];
+    if (feeder->type == MODULE_HOPPER) return feeder->commodity == commodity;
+    return module_instance_output(feeder) == commodity;
 }
 
 static bool station_select_loose_pod_recipe_inputs(
@@ -427,7 +405,7 @@ static int station_product_output_target(const station_t *st,
                                          const station_module_t *module,
                                          int module_idx) {
     int target = station_find_output_hopper_for_module(st, module);
-    if (target >= 0) return target;
+    if (station_modules_adjacent(st, module_idx, target)) return target;
     /* Engine modules are shipyard-only inputs. When no storage hopper is
      * authored, station control tows the sealed output straight from the fab
      * to an active yard, where the normal provenance gate runs before quote
@@ -435,7 +413,8 @@ static int station_product_output_target(const station_t *st,
     if (module && module->type == MODULE_ENGINE_FAB) {
         for (int i = 0; i < st->module_count; i++) {
             if (!st->modules[i].scaffold &&
-                st->modules[i].type == MODULE_SHIPYARD) return i;
+                st->modules[i].type == MODULE_SHIPYARD &&
+                station_modules_adjacent(st, module_idx, i)) return i;
         }
     }
     return module_idx;
@@ -536,6 +515,8 @@ static bool production_select_loose_shell(
                 w, pod, station_idx, owner_module)) {
             continue;
         }
+        if (owner_module != module_idx &&
+            !station_modules_adjacent(station, owner_module, module_idx)) continue;
         const station_module_t *owner =
             &station->modules[owner_module];
         bool owner_can_supply =
@@ -1118,9 +1099,13 @@ void sim_step_station_production(world_t *w, float dt) {
             commodity_t output_com = recipe.output;
             if (input_com >= COMMODITY_COUNT || output_com >= COMMODITY_COUNT) continue;
             float rate = schema->rate > 0.0f ? schema->rate : STATION_PRODUCTION_RATE;
-            bool pod_ready =
-                station_loose_pod_recipe_inputs_available(
-                    w, st, s, m, recipe_def);
+            loose_pod_recipe_input_t selected[RECIPE_INPUT_MAX];
+            cargo_unit_t inputs[RECIPE_INPUT_MAX];
+            bool pod_ready = station_select_loose_pod_recipe_inputs(
+                w, st, s, m, recipe_def, selected, inputs);
+            if (pod_ready && mt == MODULE_FRAME_PRESS &&
+                cargo_pod_hot_billet(&w->cargo_pods[selected[0].pod_idx], w->time))
+                rate *= 2.0f;
             bool remaining_inputs_ready = true;
             for (size_t input = 1; input < recipe.input_count; input++) {
                 if (station_stored_inventory_amount(
@@ -1251,7 +1236,7 @@ bool sim_smelt_drop_point(const station_t *st, int station_idx, commodity_t ore,
         float distance = v2_dist_sq(source, target);
         if (distance >= nearest) continue;
         nearest = distance;
-        *drop_point = v2_scale(v2_add(source, target), 0.5f);
+        *drop_point = station_smelt_cradle(st, m, hopper);
         found = true;
     }
     return found;
@@ -1312,20 +1297,15 @@ static bool furnace_select_loose_shell(
     return false;
 }
 
-/* A smelt builds its ingot pod from one frame shell, either a loose frame
- * pod the furnace can reach or a trusted frame in station stock. Mirrors
- * the shell lookup in step_furnace_smelting so the furnace only takes ore
- * it can finish. Without this, ore heated to full and hung in the beam
- * whenever the station had no frame. */
-static bool furnace_has_smelt_shell(const world_t *w, int station_idx,
-                                    int module_idx) {
-    production_loose_shell_t loose = {0};
-    if (furnace_select_loose_shell(w, station_idx, module_idx, &loose))
-        return true;
-    const station_t *st = &w->stations[station_idx];
-    for (uint16_t i = 0; i < st->manifest.count; i++) {
-        if (st->manifest.units[i].commodity == (uint8_t)COMMODITY_FRAME &&
-            production_station_unit_trusted(w, station_idx, i))
+static bool furnace_rack_full(const world_t *w, int s, int m, commodity_t output) {
+    const station_t *st = &w->stations[s];
+    int rack = station_find_hopper_for(st, output);
+    if (!station_modules_adjacent(st, m, rack)) rack = m;
+    int space = (int)module_buffer_capacity(MODULE_FURNACE);
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &w->cargo_pods[i];
+        if (pod->active && pod->commodity == output &&
+            cargo_pod_is_tractored_by_module(pod, s, rack) && --space == 0)
             return true;
     }
     return false;
@@ -1345,11 +1325,14 @@ void step_furnace_smelting(world_t *w, float dt) {
         if (!a->active || a->tier != ASTEROID_TIER_S) continue;
         if (world_ship_birth_fragment_reserved(w, i)) continue;
         bool ship_tow_owns_motion = asteroid_has_tractor(a);
+        if (a->smelt_progress > 0.0f && asteroid_tractor_player(a) >= 0) {
+            a->smelt_progress = fmaxf(1.0f / 255.0f, a->smelt_progress - dt / BILLET_COOL_SECONDS);
+            continue;
+        }
 
         int smelt_station = -1;
         int smelt_module = -1;
         vec2 smelt_midpoint = a->pos;
-        vec2 smelt_outlet = a->pos;
         bool smelted = false;
 
         for (int s = 0; s < MAX_STATIONS && !smelted; s++) {
@@ -1366,7 +1349,7 @@ void step_furnace_smelting(world_t *w, float dt) {
              * can anchor the beam, paired with the nearest matching hopper
              * on an adjacent ring. */
             for (int m = 0; m < st->module_count && !smelted; m++) {
-                if (st->modules[m].scaffold) continue;
+                if (st->chain_append_blocked || st->modules[m].scaffold) continue;
                 if (st->modules[m].type != MODULE_FURNACE) continue;
                 if (module_instance_input_ore(&st->modules[m]) != a->commodity) continue;
                 if (crystal_stage_source_matches(a, s, m)) continue;
@@ -1383,24 +1366,33 @@ void step_furnace_smelting(world_t *w, float dt) {
                 vec2 silo_pos = module_world_pos_ring(st, silo_ring, st->modules[silo_module].slot);
                 if (v2_dist_sq(a->pos, furnace_pos) > pull_sq ||
                     v2_dist_sq(a->pos, silo_pos) > pull_sq) continue;
-                if (!crystal_stage_one && !furnace_has_smelt_shell(w, s, m))
+                if (!crystal_stage_one &&
+                    (furnace_rack_full(w, s, m, commodity_refined_form(a->commodity)) ||
+                     production_find_free_pod_slot(w) < 0))
                     continue;
 
                 /* End the predicted tow without a throw. Preserve the tower's
                  * token for payout and start station forces on the next tick. */
                 if (ship_tow_owns_motion) {
-                    if (st->chain_append_blocked || a->ore < 1.0f ||
-                        (!crystal_stage_one && production_find_free_pod_slot(w) < 0))
+                    if (a->ore < 1.0f)
                         continue;
                     world_asteroid_clear_tractor(w, i);
                 }
 
-                /* The furnace and its ore hopper are two real tractor
-                 * sources. Apply exactly the two links that are published to
-                 * clients so the visible field and authoritative momentum
-                 * cannot disagree. Their equal springs naturally converge
-                 * on the midpoint used by the smelting corridor below. */
-                vec2 midpoint = v2_scale(v2_add(furnace_pos, silo_pos), 0.5f);
+                vec2 midpoint = station_smelt_cradle(st, m, silo_module);
+                vec2 aim = midpoint;
+                if (station_has_refinery_cluster(st) && v2_dist_sq(a->pos, midpoint) > pull_sq * 0.25f) {
+                    /* Sweep behind-the-hub deliveries around the solid hexes. */
+                    vec2 out = v2_norm(v2_sub(a->pos, st->pos));
+                    vec2 goal = v2_sub(midpoint, st->pos);
+                    if (v2_dot(out, goal) < v2_len(goal) * 0.6f) {
+                        vec2 side = v2_perp(out);
+                        float turn = v2_dot(side, goal) < 0 ? -1.0f : 1.0f;
+                        float reach = v2_len(goal);
+                        aim = v2_add(st->pos, v2_add(v2_scale(out, reach), v2_scale(side, turn * reach * 0.7f)));
+                    }
+                }
+                vec2 offset = v2_sub(aim, v2_scale(v2_add(furnace_pos, silo_pos), 0.5f));
                 vec2 beam_velocities[2] = {
                     module_world_velocity_ring(st, ring,
                                                st->modules[m].slot),
@@ -1411,7 +1403,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                 for (int beam_idx = 0; beam_idx < 2; beam_idx++) {
                     tractor_link_t link = {
                         .source = {
-                            .pos = beam_sources[beam_idx],
+                            .pos = v2_add(beam_sources[beam_idx], offset),
                             .vel = &beam_velocities[beam_idx],
                             .inv_mass = 0.0f,
                         },
@@ -1472,18 +1464,17 @@ void step_furnace_smelting(world_t *w, float dt) {
                 smelt_station = s;
                 smelt_module = m;
                 smelt_midpoint = midpoint;
-                smelt_outlet = silo_pos;
                 smelted = true;
             }
         }
 
         /* Smelt-progress laser-effect: in beam → accumulate at 0.5/sec
-         * (~2s to fully smelt); not in beam → decay at 0.5/sec back to 0.
+         * (~2s to fully smelt); outside the beam the metal cools.
          * Clamped to [0, 1] so a fragment waiting on a fracture-claim
          * resolution doesn't grow progress unbounded. */
         const float SMELT_RATE = 0.5f;
         if (!smelted) {
-            laser_apply_effect(&a->smelt_progress, -SMELT_RATE, 1.0f, dt);
+            laser_apply_effect(&a->smelt_progress, -1.0f / BILLET_COOL_SECONDS, 1.0f, dt);
             continue;
         }
         /* Reserve the first wire step for intake. A held tractor must
@@ -1516,16 +1507,6 @@ void step_furnace_smelting(world_t *w, float dt) {
                 continue;
             }
 
-            /* M5 backpressure removed: it stuck fragments on the beam
-             * forever when the station's output bin filled up (e.g.
-             * Prospect with no local ferrite consumer). UX bias is to
-             * clear the player's tractor. Output no longer lands in a
-             * bin; a real frame shell is consumed before the pod exists. */
-
-            /* Smelt: ore -> a physical ingot pod in space. Station
-             * storage is not the sink anymore; the pod's embedded manifest
-             * is the exact identity store for downstream sale,
-             * construction, and delivery. */
             mining_grade_t grade = (mining_grade_t)a->grade;
             commodity_t output = commodity_refined_form(a->commodity);
             if (output == a->commodity) output = a->commodity;
@@ -1641,7 +1622,7 @@ void step_furnace_smelting(world_t *w, float dt) {
             if (pushed > 0) {
                 pod_idx = production_find_free_pod_slot(w);
                 if (pod_idx < 0) {
-                    SIM_LOG("[smelt] station %d waiting for frame shell for %s pod\n",
+                    SIM_LOG("[smelt] station %d waiting for space for %s pod\n",
                             smelt_station, commodity_short_name(output));
                     continue;
                 }
@@ -1649,7 +1630,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                 cargo_store_t staged_station = {0};
                 bool staged_station_live = false;
                 production_pod_plan_t shell_plan = {0};
-                production_loose_shell_t loose_shell = {0};
+                production_loose_shell_t loose_shell = {.pod_idx = -1};
                 if (furnace_select_loose_shell(
                         w, smelt_station, smelt_module, &loose_shell)) {
                     if (!production_stage_take_selected_unit(
@@ -1673,23 +1654,14 @@ void step_furnace_smelting(world_t *w, float dt) {
                         shell_idx = (int)shell;
                         break;
                     }
-                    if (shell_idx < 0 ||
-                        !cargo_store_clone(
-                            &staged_station,
-                            &st->cargo_store)) {
-                        SIM_LOG("[smelt] station %d waiting for trusted frame shell for %s pod\n",
-                                smelt_station,
-                                commodity_short_name(output));
-                        continue;
-                    }
-                    staged_station_live = true;
-                    if (!cargo_store_remove_with_chain(
-                            &staged_station,
-                            (uint16_t)shell_idx,
-                            &pod_shell, NULL)) {
-                        cargo_store_cleanup(
-                            &staged_station);
-                        continue;
+                    if (shell_idx >= 0) {
+                        if (!cargo_store_clone(&staged_station, &st->cargo_store)) continue;
+                        staged_station_live = true;
+                        if (!cargo_store_remove_with_chain(&staged_station,
+                                (uint16_t)shell_idx, &pod_shell, NULL)) {
+                            cargo_store_cleanup(&staged_station);
+                            continue;
+                        }
                     }
                 }
 
@@ -1703,13 +1675,9 @@ void step_furnace_smelting(world_t *w, float dt) {
                     dir = v2_from_angle((float)smelt_module * 0.731f);
                 const float pod_radius = 18.0f;
                 vec2 pod_pos = smelt_midpoint;
-                /* Pack beyond the compact hopper so the dock tractor can
-                 * collect the sealed pod without pulling it through the hub. */
                 if (furnace->ring == 1 && furnace->slot == 2 &&
                     station_has_refinery_cluster(st)) {
-                    vec2 outward = v2_norm(v2_sub(smelt_outlet, smelt_midpoint));
-                    pod_pos = v2_add(smelt_outlet, v2_scale(outward,
-                        STATION_MODULE_COL_RADIUS + pod_radius + 8.0f));
+                    pod_pos = station_refinery_berth_position(st, REFINERY_OUTPUT_BERTH);
                 }
                 vec2 pod_vel = station_ring_point_velocity(
                     st, furnace->ring, pod_pos);
@@ -1727,8 +1695,8 @@ void step_furnace_smelting(world_t *w, float dt) {
                 staged_pod.radius = pod_radius;
                 staged_pod.rotation = rotation;
                 staged_pod.spin = 0.18f;
-                cargo_pod_set_shell_frame(
-                    &staged_pod, &pod_shell);
+                if (staged_station_live || loose_shell.pod_idx >= 0)
+                    cargo_pod_set_shell_frame(&staged_pod, &pod_shell);
                 cargo_pod_set_station_custody(
                     &staged_pod, smelt_station);
 
@@ -1796,7 +1764,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                     st->manifest_dirty = true;
                     station_finished_sync(
                         st, COMMODITY_FRAME);
-                } else {
+                } else if (loose_shell.pod_idx >= 0) {
                     production_commit_pod_plan(
                         w, &shell_plan);
                     if (loose_shell.pod_idx >= 0 &&
@@ -1813,7 +1781,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                 int output_hopper = station_find_hopper_for(st, output);
                 (void)world_cargo_pod_set_module_tractor(
                     w, pod_idx, smelt_station,
-                    output_hopper >= 0 ? output_hopper : smelt_module);
+                    station_modules_adjacent(st, smelt_module, output_hopper) ? output_hopper : smelt_module);
                 st->modules[smelt_module].active_pulse = 1.0f;
             }
 
@@ -1915,43 +1883,6 @@ void step_furnace_smelting(world_t *w, float dt) {
 /* Material flow graph (#280)                                          */
 /* ------------------------------------------------------------------ */
 
-/* Shortest slot distance on a ring, accounting for wrap-around.
- * e.g. on a 6-slot ring, slot 0 and slot 5 are distance 1, not 5. */
-static int ring_slot_distance(int slot_a, int slot_b, int total_slots) {
-    int d = abs(slot_a - slot_b);
-    if (total_slots > 0 && d > total_slots / 2)
-        d = total_slots - d;
-    return d > 0 ? d : 1;
-}
-
-/* Adjacency-aware transfer rate between two modules on the same station.
- * Same ring: fast when adjacent, drops with slot distance (wrap-aware).
- * Cross-ring: based on angular distance — closer angles = faster beam.
- * Layout shapes throughput: placement matters. */
-static float module_flow_rate(const station_t *st, int producer_idx, int consumer_idx) {
-    const station_module_t *p = &st->modules[producer_idx];
-    const station_module_t *c = &st->modules[consumer_idx];
-    if (p->ring == c->ring && p->ring >= 1) {
-        int slots = STATION_RING_SLOTS[p->ring];
-        int d = ring_slot_distance((int)p->slot, (int)c->slot, slots);
-        /* Same ring: 5/sec adjacent, drops with distance along ring */
-        return 5.0f / (float)d;
-    }
-    /* Cross-ring: rate depends on angular proximity.
-     * Uses base slot angles (ignoring ring rotation) so the rate is
-     * stable — placement matters, not the current rotation phase. */
-    if (p->ring >= 1 && c->ring >= 1) {
-        float p_angle = TWO_PI_F * (float)p->slot / (float)STATION_RING_SLOTS[p->ring];
-        float c_angle = TWO_PI_F * (float)c->slot / (float)STATION_RING_SLOTS[c->ring];
-        float da = fabsf(p_angle - c_angle);
-        if (da > PI_F) da = TWO_PI_F - da;
-        /* da=0 (same angle) → 3.0/sec. da=PI (opposite) → 0.5/sec. */
-        float t = da / PI_F;
-        return 3.0f - t * 2.5f;
-    }
-    return 0.5f;
-}
-
 /* Match a producer's output commodity against any module's input commodity.
  * Returns true if the consumer should accept this material. */
 static bool module_accepts_input(const station_module_t *consumer, commodity_t commodity) {
@@ -2017,7 +1948,8 @@ void step_module_flow(world_t *w, float dt) {
                         bool wanted = false;
                         for (int c = 0; c < st->module_count; c++) {
                             if (c == p || st->modules[c].scaffold) continue;
-                            if (module_accepts_input(&st->modules[c], com)) {
+                            if (module_accepts_input(&st->modules[c], com) &&
+                                station_modules_adjacent(st, p, c)) {
                                 float c_cap = module_buffer_capacity(st->modules[c].type);
                                 if (c_cap > 0.0f && st->modules[c].input_buffer < c_cap) {
                                     wanted = true; break;
@@ -2053,7 +1985,7 @@ void step_module_flow(world_t *w, float dt) {
                 float cap = module_buffer_capacity(st->modules[c].type);
                 if (cap <= 0.0f) continue;
                 if (st->modules[c].input_buffer >= cap) continue;
-                float rate = module_flow_rate(st, p, c);
+                float rate = station_modules_adjacent(st, p, c) ? 5.0f : 0.0f;
                 if (rate > best_rate) {
                     best_rate = rate;
                     best_consumer = c;

@@ -1,3 +1,4 @@
+import { checkpointInPage } from './local-checkpoint';
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -58,56 +59,6 @@ async function ready(page: Page): Promise<void> {
   const checkpoint = await page.evaluate(checkpointInPage, false);
   expect(checkpoint.saved).toBeGreaterThan(0);
   expect(await call(page, 'signal_jank_profile_enabled')).toBe(1);
-}
-// Observe the IDBFS completion assignment in the page. A later autosave can
-// return storage to busy before a cross-process generation poll sees ready.
-async function checkpointInPage(requestSave = true): Promise<{ before: number; saved: number }> {
-  const mod = (window as any).Module;
-  const storage = mod.signalLocalPersistence;
-  const original = Object.getOwnPropertyDescriptor(storage, 'state');
-  if (!original || !('value' in original)) throw new Error('Expected local persistence state');
-  let state = original.value;
-  let pending: { resolve: (generation: number) => void; reject: (error: Error) => void } | undefined;
-  const generation = () => mod.ccall('signal_debug_local_save_generation', 'number', [], []);
-  Object.defineProperty(storage, 'state', {
-    configurable: true, enumerable: original.enumerable,
-    get: () => state,
-    set: value => {
-      state = value;
-      if (pending && value !== 2) {
-        const waiter = pending;
-        pending = undefined;
-        if (value === 1) waiter.resolve(generation());
-        else waiter.reject(new Error(`Local checkpoint failed with storage state ${value}`));
-      }
-    },
-  });
-  const ready = (): Promise<number> => {
-    if (state === 1) return Promise.resolve(generation());
-    if (state !== 2) return Promise.reject(new Error(`Local checkpoint failed with storage state ${state}`));
-    return new Promise((resolve, reject) => { pending = { resolve, reject }; });
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      (async () => {
-        const before = await ready();
-        if (before <= 0) throw new Error('Expected a completed initial local checkpoint');
-        if (!requestSave) return { before, saved: before };
-        if (mod.ccall('signal_save_local_world', 'number', [], []) !== 1)
-          throw new Error('Local checkpoint request failed');
-        const saved = await ready();
-        if (saved <= before) throw new Error('Local checkpoint generation should advance');
-        return { before, saved };
-      })(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Local checkpoint completion timed out')), 30_000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    Object.defineProperty(storage, 'state', { ...original, value: state });
-  }
 }
 
 async function attachJson(testInfo: TestInfo, name: string, value: unknown): Promise<void> {
@@ -349,7 +300,7 @@ test('active hauling and turns reuse verified history signatures', async ({ page
   expect(errors).toEqual([]);
 });
 
-test('Prospect takes a player tow outside the heat zone and packs the paid ingots', async ({ page }, testInfo) => {
+test('Prospect takes a player tow outside the heat zone and casts the paid ingots', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -358,7 +309,7 @@ test('Prospect takes a player tow outside the heat zone and packs the paid ingot
   await page.locator('canvas').click();
   expect(await call<number>(page, 'signal_smoke_prepare_tow_lifecycle')).toBeGreaterThan(0);
   const tow = () => call<number>(page, 'signal_smoke_tow_lifecycle_state');
-  const packed = () => call<number>(page, 'signal_smoke_smelter_ingots');
+  const cast = () => call<number>(page, 'signal_smoke_smelter_ingots');
   const rockActive = (1 << 0) | (1 << 1);
   const rockHeld = (1 << 4) | (1 << 5) | (1 << 6);
   const heating = 1 << 18;
@@ -369,12 +320,13 @@ test('Prospect takes a player tow outside the heat zone and packs the paid ingot
   await page.waitForTimeout(600);
   await page.keyboard.up('Space');
   const before = await summary(page);
-  expect(await packed()).toBe(0);
+  expect(await cast()).toBe(0);
   expect(await call(page, 'signal_smoke_place_smelter_tow')).toBe(1);
   await expect.poll(async () => (await tow()) & (attached | heating),
     { timeout: 20_000, intervals: [50] }).toBe(rockActive | podHeld | heating);
   await testInfo.attach('prospect-heating', { body: await page.screenshot(), contentType: 'image/png' });
-  await expect.poll(packed, { timeout: 20_000, intervals: [50] }).toBe(3);
+  await expect.poll(cast, { timeout: 20_000, intervals: [50] }).toBe(3);
+  await testInfo.attach('prospect-cast', { body: await page.screenshot(), contentType: 'image/png' });
   await expect.poll(async () => (await tow()) & (rockActive | rockHeld)).toBe(0);
   const after = await summary(page);
   await attachJson(testInfo, 'prospect-delivery', { before, after });

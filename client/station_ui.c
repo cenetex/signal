@@ -66,21 +66,30 @@ bool client_furnace_status(int station, int module, char *out, size_t cap) {
         if (ore->active && ore->commodity == beam->commodity)
             heat = fmaxf(heat, ore->smelt_progress);
     }
-    int frames = 0, ingots = 0;
+    int frames = 0, ingots = 0, hot = 0, bare = 0;
     commodity_t output = module_instance_output(&st->modules[module]);
+    int rack = station_find_hopper_for(st, output);
+    if (!station_modules_adjacent(st, module, rack)) rack = module;
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         const cargo_pod_t *pod = &g.world.cargo_pods[i];
-        if (!pod->active || !cargo_pod_is_tractored_by_module(pod, station, module)) continue;
-        if (pod->commodity == COMMODITY_FRAME) frames += pod->quantity;
-        if (pod->commodity == output) ingots += pod->quantity;
+        if (!pod->active) continue;
+        if (pod->commodity == COMMODITY_FRAME &&
+            cargo_pod_is_tractored_by_module(pod, station, module)) frames += pod->quantity;
+        if (pod->commodity != output ||
+            !cargo_pod_is_tractored_by_module(pod, station, rack)) continue;
+        ingots += pod->quantity;
+        if (pod->summary_flags & CARGO_POD_SUMMARY_HOT) hot += pod->quantity;
+        if (pod->summary_flags & CARGO_POD_SUMMARY_BILLET) bare += pod->quantity;
     }
-    if (heat >= 1.0f) snprintf(out, cap, "Pack  //  Heat 100%%");
+    if (heat >= 1.0f) snprintf(out, cap, "Cast  //  Heat 100%%");
     else if (heat > 1.0f / 255.0f)
         snprintf(out, cap, "Heat %d%%  //  %d reserved", (int)(heat * 100.0f), frames);
     else if (heat >= 0.0f) snprintf(out, cap, "Intake  //  Ore in beam");
+    else if (hot) snprintf(out, cap, "Hot  //  %d %s", hot, commodity_short_name(output));
+    else if (bare) snprintf(out, cap, "Rack  //  %d %s", ingots, commodity_short_name(output));
     else if (ingots) snprintf(out, cap, "Packed  //  %d %s", ingots, commodity_short_name(output));
     else if (frames) snprintf(out, cap, "Awaiting ore  //  %d reserved", frames);
-    else snprintf(out, cap, "Frame pod  //  0 reserved");
+    else snprintf(out, cap, "Awaiting ore");
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "sim_physics.h"
+#include "sim_production.h"
 #include <time.h>
 
 static void setup_autopilot_world(world_t *w) {
@@ -1416,47 +1417,15 @@ TEST(test_nav_waypoint_advances_after_overshoot) {
     ASSERT(v2_dist_sq(wp, path.waypoints[1]) < 1.0f);
 }
 
-static bool test_station_smelt_midpoint(const station_t *st, commodity_t ore,
-                                        vec2 *out_target) {
-    bool found = false;
-    float best_d = 1e18f;
-    for (int fm = 0; fm < st->module_count; fm++) {
-        const station_module_t *f = &st->modules[fm];
-        if (f->type != MODULE_FURNACE || f->scaffold) continue;
-        if (module_instance_input_ore(f) != ore) continue;
-        int ring = (int)f->ring;
-        vec2 furnace_pos = module_world_pos_ring(st, ring, f->slot);
-        int adj_rings[2] = { ring + 1, ring - 1 };
-        for (int ri = 0; ri < 2; ri++) {
-            int adj = adj_rings[ri];
-            if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-            for (int hm = 0; hm < st->module_count; hm++) {
-                const station_module_t *h = &st->modules[hm];
-                if (h->ring != adj || h->scaffold) continue;
-                if (h->type != MODULE_HOPPER) continue;
-                if ((commodity_t)h->commodity != ore) continue;
-                vec2 hopper_pos = module_world_pos_ring(st, adj, h->slot);
-                float d = v2_dist_sq(furnace_pos, hopper_pos);
-                if (d < best_d) {
-                    best_d = d;
-                    *out_target = v2_scale(v2_add(furnace_pos, hopper_pos), 0.5f);
-                    found = true;
-                }
-            }
-        }
-    }
-    return found;
-}
-
-TEST(test_nav_routes_to_station_smelt_midpoint) {
+TEST(test_nav_routes_to_station_smelt_cradle) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
     spatial_grid_build(w);
 
     vec2 target = {0};
-    ASSERT(test_station_smelt_midpoint(&w->stations[0], COMMODITY_FERRITE_ORE,
-                                       &target));
+    ASSERT(sim_smelt_drop_point(&w->stations[0], 0, COMMODITY_FERRITE_ORE,
+                                NULL, &target));
 
     vec2 start = {0};
     bool found_blocked_start = false;
@@ -1812,7 +1781,7 @@ void register_navigation_nav_tests(void) {
     RUN(test_nav_force_replan);
     RUN(test_nav_waypoint_advancement);
     RUN(test_nav_waypoint_advances_after_overshoot);
-    RUN(test_nav_routes_to_station_smelt_midpoint);
+    RUN(test_nav_routes_to_station_smelt_cradle);
     RUN(test_nav_routes_to_kepler_dock_between_berths);
     RUN(test_station_entry_target_uses_yard_clearance);
     RUN(test_nav_segment_clear_respects_kepler_berths);

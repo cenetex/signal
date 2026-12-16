@@ -109,9 +109,13 @@ jobs:
           python3 scripts/test_assets.py
 
   native:
-    name: Linux native, sanitizer, and static gates
+    name: Linux ${{ matrix.suite }}
     needs: classify
     if: needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native, sanitizer]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -120,11 +124,14 @@ jobs:
         run: |
           sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y clang cmake ninja-build cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
+      - name: Run sanitizer tests
+        if: matrix.suite == 'sanitizer'
+        run: make test-san
       - name: Run native and policy gates
+        if: matrix.suite == 'native'
         run: |
           make build-server
           make test
-          make test-san
           make memzero-codegen
           make cargo-trust-audit banned-apis deterministic-libm doc-freshness soak-automation vendor-drift
           make cppcheck

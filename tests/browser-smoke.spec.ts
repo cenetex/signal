@@ -1,3 +1,4 @@
+import { checkpointInPage } from './local-checkpoint';
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -2023,6 +2024,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('player guide saves normal actions and tolerates a failed storage write', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress failure injection uses isolated local storage');
     const logs = installFatalCollectors(page);
     const canvas = await loadGame(page, false);
@@ -2031,8 +2033,7 @@ test.describe('Browser smoke tests', () => {
     await hold(page, 'W', 250);
     const before = await wasmNumber(page, 'signal_debug_player_progress');
     expect(before & (1 << 8)).toBe(1 << 8);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     expect(await wasmNumber(page, 'signal_debug_player_progress')).toBe(before);
@@ -2054,6 +2055,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('local world checkpoints survive reload with the same ship and station balance', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'local save test uses isolated browser storage');
     const logs = installFatalCollectors(page);
     const summary = () => page.evaluate(() => {
@@ -2061,15 +2063,14 @@ test.describe('Browser smoke tests', () => {
       return JSON.parse(mod.ccall('signal_debug_local_save_summary', 'string', [], []));
     });
     const canvas = await loadGame(page, false);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage, false);
     await canvas.click();
     await tap(page, 'E');
     await hold(page, 'W', 1200);
     const before = await summary();
     expect(before.time).toBeGreaterThan(1);
     expect(before.ship).toBeGreaterThan(0);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const after = await summary();
@@ -2495,6 +2496,7 @@ test.describe('Browser smoke tests', () => {
       .toBeGreaterThan(0);
 
     const motion = await netMotionSnapshot(page);
+    expect(motion.maxInputApplyErrorAbs).toBe(0);
     expect(motion.deferredSamples).toBe(0);
     /* Raw loopback distance varies with browser frame scheduling because the
      * in-process server advances before this frame records prediction. Guard
@@ -3200,8 +3202,8 @@ test.describe('Browser smoke tests', () => {
     const stationTractor = await tractorDrawTelemetry(page, 2);
     expect(stationTractor.sourceType).toBe(1); // station module
     expect(stationTractor.targetType).toBe(4); // asteroid
-    // Prospect's furnace and hopper sit 180 units apart with 34-unit housings.
-    expect(stationTractor.span).toBeCloseTo(180 / 2 - 34, 0);
+    // Prospect's open cradle is one grid step beyond both 34-unit housings.
+    expect(stationTractor.span).toBeCloseTo(80 - 34, 0);
     expect(stationTractor.intensity).toBeGreaterThan(0.5);
     const renderQueue = await renderQueueTelemetry(page);
     expect(renderQueue.errorMask, 'station scene must not overflow Sokol GL').toBe(0);

@@ -1764,7 +1764,8 @@ vec2 station_approach_target(const station_t *st, vec2 from) {
         int ring = st->modules[i].ring;
         int slot = st->modules[i].slot;
         if (yard && ring != 1) {
-            float angle = module_angle_ring(st, ring, slot) - station_ring_rotation(st, 1);
+            float angle = module_angle_ring(st, ring, slot) - module_angle_ring(st, 1, 0);
+            if (angle < 0.0f) angle += TWO_PI_F;
             slot = (int)floorf(angle * (3.0f / TWO_PI_F) + 0.5f) % 3;
             ring = 1;
         }
@@ -4844,8 +4845,9 @@ static int world_seed_prospect_frame_shell_pod(world_t *w) {
     }
     if (furnace_idx < 0) return -1;
     const station_module_t *furnace = &prospect->modules[furnace_idx];
-    vec2 shell_pos = module_world_pos_ring(prospect, furnace->ring,
-                                           furnace->slot);
+    vec2 shell_pos = station_has_refinery_cluster(prospect)
+        ? station_refinery_berth_position(prospect, REFINERY_FRAME_BERTH)
+        : module_world_pos_ring(prospect, furnace->ring, furnace->slot);
     return world_seed_frame_pod_near(w, 0, shell_pos,
                                      STARTER_FRAME_POD_UNITS,
                                      STARTER_PROSPECT_FRAME_ORIGIN, 0.70f);
@@ -7919,7 +7921,6 @@ static void resolve_world_collisions(world_t *w, server_player_t *sp) {
 /* Module-based docking: each MODULE_DOCK provides 3 berth slots spread
  * around the dock module (center, left, right of the outward offset).
  * dock_berth = dock_module_index * BERTHS_PER_DOCK + sub_slot. */
-#define DOCK_BERTH_OFFSET 55.0f    /* radial offset from dock module center */
 #define DOCK_BERTH_SPREAD 28.0f    /* tangential spread between sub-berths */
 #define BERTHS_PER_DOCK 3          /* berths per MODULE_DOCK */
 #define DOCK_SNAP_DISTANCE 30.0f   /* snap-to-docked threshold */
@@ -8094,7 +8095,6 @@ static void update_docking_state(world_t *w, server_player_t *sp, float dt) {
 
     /* Find nearest station with a dock module within approach range.
      * Distance measured to station CENTER (core), not to rotating module. */
-    float approach_sq = DOCK_APPROACH_RANGE * DOCK_APPROACH_RANGE;
     float best_d = 1e18f;
     sp->nearby_station = -1;
     for (int i = 0; i < MAX_STATIONS; i++) {
@@ -8102,7 +8102,7 @@ static void update_docking_state(world_t *w, server_player_t *sp, float dt) {
         if (!station_exists(st)) continue;
         if (!station_has_module(st, MODULE_DOCK)) continue;
         float d_sq = v2_dist_sq(sp->ship->pos, st->pos);
-        if (d_sq > approach_sq) continue;
+        if (d_sq > station_dock_range_sq(st)) continue;
         if (d_sq < best_d) {
             best_d = d_sq;
             sp->nearby_station = i;
@@ -8348,7 +8348,7 @@ static void resolve_towed_fragment_neighbors(world_t *w,
     }
 }
 
-static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) {
+static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, bool fresh_press) {
     float nearby_sq = FRAGMENT_NEARBY_RANGE * FRAGMENT_NEARBY_RANGE;
     float tr = ship_tractor_range(sp->ship);
     float tr_sq = tr * tr;
@@ -8385,7 +8385,10 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
         float dx = sp->ship->pos.x - a->pos.x;
         float dy = sp->ship->pos.y - a->pos.y;
         if (dx * dx > broad_sq || dy * dy > broad_sq) continue;
-        if (a->smelt_progress > 0.0f || is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        if (is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        bool reclaim = a->smelt_progress > 0.0f;
+        if (reclaim && (!fresh_press || a->smelt_progress <= 1.0f / 255.0f ||
+                        sp->autopilot_mode != 0 || world_ship_birth_fragment_reserved(w, i))) continue;
         float d_sq = dx * dx + dy * dy;
         if (d_sq <= nearby_sq) sp->nearby_fragments++;
         if (d_sq <= tr_sq) {
@@ -8399,7 +8402,7 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
                 if (sp->session_ready)
                     memcpy(a->last_towed_token, sp->session_token,
                            sizeof(a->last_towed_token));
-                sp->ship->stat_ore_mined += a->ore;
+                if (!reclaim) sp->ship->stat_ore_mined += a->ore;
                 emit_event(w, (sim_event_t){.type = SIM_EVENT_PICKUP, .player_id = sp->id,
                                             .pickup = {.ore = a->ore, .fragments = 1}});
                 /* Layer C of #479: chain-log the start of this tow so
@@ -8836,6 +8839,10 @@ static vec2 station_module_cargo_mouth(const station_t *st,
                                        const station_module_t *module,
                                        const cargo_pod_t *pod) {
     if (!st || !module) return v2(0.0f, 0.0f);
+    if (pod && module->type == MODULE_FURNACE && module->ring == 1 &&
+        module->slot == 2 && station_has_refinery_cluster(st))
+        return station_refinery_berth_position(st, pod->commodity == COMMODITY_FRAME
+            ? REFINERY_FRAME_BERTH : REFINERY_OUTPUT_BERTH);
     vec2 module_pos = module_world_pos_ring(st, module->ring, module->slot);
     vec2 outward = v2_sub(module_pos, st->pos);
     float len = v2_len(outward);
@@ -9014,14 +9021,24 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     float pod_radius = (pod && pod->radius > 0.0f) ? pod->radius : 18.0f;
     if (module->type == MODULE_FURNACE && pod && station_has_refinery_cluster(st) &&
         module->ring == 1 && module->slot == 2) {
+        /* One live pod occupies each open rack. Overflow waits outside it. */
+        vec2 rack = station_module_cargo_mouth(st, module, pod);
+        bool first = true;
+        for (int i = 0; i < slot; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (other->active && other->commodity == pod->commodity &&
+                cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) {
+                first = false;
+                break;
+            }
+        }
+        if (first) return rack;
         vec2 axis = v2_from_angle(station_ring_rotation(st, 1));
         vec2 normal = v2(-axis.y, axis.x);
         float side = pod->commodity == COMMODITY_FRAME ? -1.0f : 1.0f;
-        vec2 base = side < 0 ? module_pos : module_world_pos_ring(st, 2, 4);
         float spacing = 2.0f * pod_radius + 8.0f;
-        float along = STATION_MODULE_COL_RADIUS + pod_radius + 8.0f + (slot / 8) * spacing;
-        return v2_add(base, v2_add(v2_scale(axis, side * along),
-                                   v2_scale(normal, (float)lane_for_column[slot % 8] * spacing)));
+        return v2_add(rack, v2_add(v2_scale(axis, side * (slot % 8) * spacing),
+                                   v2_scale(normal, -(1 + slot / 8) * spacing)));
     }
     if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
         int intake = station_furnace_hopper(st, module_idx);
@@ -9035,6 +9052,18 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
             float across = (80.0f + (slot / 16) * spacing) * (slot % 2 ? -1.0f : 1.0f);
             return v2_add(module_pos, v2_add(v2_scale(axis, along), v2_scale(normal, across)));
         }
+    }
+    if (module->type == MODULE_HOPPER && pod && pod->commodity == COMMODITY_FERRITE_INGOT &&
+        module->commodity == COMMODITY_FERRITE_INGOT && station_has_yard_berths(st)) {
+        /* Fill the open radial lane before spreading toward the yard arms. */
+        int ahead = 0;
+        for (int i = 0; i < slot; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (other->active && other->commodity == pod->commodity &&
+                cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) ahead++;
+        }
+        row = ahead % 6;
+        lane = lane_for_column[ahead / 6];
     }
     float lane_spacing = compact_lane ? pod_radius * 2.0f + 4.0f
                                       : pod_radius * 2.15f + 6.0f;
@@ -9061,7 +9090,8 @@ static bool station_producer_can_tractor_output_pod(const station_t *st,
     if (module->scaffold)
         return false;
     if (module->type == MODULE_FURNACE)
-        return false;
+        return module_instance_output(module) == pod->commodity &&
+               cargo_pod_custody_station(pod) == pod->manifest_units[0].origin_station;
     if (pod->manifest_count >= CARGO_POD_UNIT_CAPACITY)
         return false;
     const module_schema_t *schema = module_schema(module->type);
@@ -9517,6 +9547,10 @@ static bool cargo_pod_find_shell_frame_module(const world_t *w,
             vec2 anchor = module_world_pos_ring(st, st->modules[m].ring,
                                                 st->modules[m].slot);
             float d = v2_dist_sq(pod->pos, anchor);
+            if (st->modules[m].type == MODULE_FURNACE &&
+                station_has_refinery_cluster(st))
+                d = fminf(d, v2_dist_sq(pod->pos,
+                    station_module_cargo_mouth(st, &st->modules[m], pod)));
             if (d > acquire_sq) continue;
             float score = cargo_pod_module_candidate_score(w, s, m, d,
                                                            acquire_sq);
@@ -9678,6 +9712,10 @@ static bool cargo_pod_find_station_work_module(const world_t *w,
             vec2 anchor = module_world_pos_ring(st, st->modules[m].ring,
                                                 st->modules[m].slot);
             float d = v2_dist_sq(pod->pos, anchor);
+            if (st->modules[m].type == MODULE_FURNACE &&
+                station_has_refinery_cluster(st))
+                d = fminf(d, v2_dist_sq(pod->pos,
+                    station_module_cargo_mouth(st, &st->modules[m], pod)));
             if (d > acquire_sq) continue;
             float score = cargo_pod_module_candidate_score(
                 w, station_idx, m, d, acquire_sq);
@@ -9833,7 +9871,17 @@ static bool cargo_pod_current_module_tractor_link(
     if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
         vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
         vec2 radial = v2_sub(center, st->pos);
-        if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
+        if (station_has_yard_berths(st)) {
+            /* Either lip can receive frames without crossing the arm. */
+            for (int i = 0; i < st->module_count; i++) {
+                const station_module_t *press = &st->modules[i];
+                if (press->type != MODULE_FRAME_PRESS ||
+                    !station_modules_adjacent(st, i, module_idx)) continue;
+                vec2 lip = station_module_cargo_mouth(st, press, pod);
+                if (v2_dist_sq(lip, pod->pos) < v2_dist_sq(mouth, pod->pos)) anchor = lip;
+                break;
+            }
+        } else if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
             v2_dist_sq(pod->pos, st->pos) < v2_len_sq(radial))
             anchor = v2_sub(center, v2_sub(mouth, center));
     }
@@ -10145,6 +10193,24 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
     }
     if (!cargo_pod_module_tractor_arrived(w, pod, station_idx, module_idx))
         return false;
+    /* Prospect's output rack shares one edge with the dock. Stage a
+     * cooled surplus load there for sale while keeping the other bars. */
+    if (producer_owner && module->type == MODULE_FURNACE && station_has_refinery_cluster(st) &&
+        pod->commodity == COMMODITY_FERRITE_INGOT && !cargo_pod_hot_billet(pod, w->time) &&
+        cargo_pod_custody_station(pod) == station_idx && !pod->shipment_id) {
+        bool spare = false;
+        for (int i = 0; i < MAX_CARGO_PODS; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (!other->active || i == pod_idx || other->commodity != pod->commodity) continue;
+            if (cargo_pod_is_station_market_pod(w, other, station_idx)) return false;
+            if (cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) spare = true;
+        }
+        if (spare)
+            for (int d = 0; d < st->module_count; d++)
+                if (station_dock_can_tractor_trade_pod(st, d, pod) && st->modules[d].ring == 1)
+                    return world_cargo_pod_set_module_tractor(w, pod_idx, station_idx, d);
+        return false;
+    }
     if (hopper_owner) {
         if (!cargo_pod_find_ready_producer_input(
                 w, station_idx, pod, &best_module)) return false;
@@ -10156,6 +10222,8 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
         return false;
     }
 
+    if (!dock_owner && !station_modules_adjacent(st, module_idx, best_module))
+        return false;
     if (!world_cargo_pod_set_module_tractor(
             w, pod_idx, station_idx, best_module)) return false;
     st->modules[module_idx].active_pulse = 1.0f;
@@ -10175,19 +10243,30 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
 
     int best_station = -1;
     int best_module = -1;
-    bool local_output_handoff = false;
     int output_station = -1;
     int output_module = -1;
     if (cargo_pod_find_producer_output_module(w, pod,
                                               &output_station,
                                               &output_module) &&
         cargo_pod_manifest_origin_station(pod, output_station)) {
-        best_station = output_station;
-        best_module = output_module;
-        local_output_handoff = true;
+        /* A press and its new adjacent frame rack share a pull radius.
+         * Only a deliberate delivery touching the rack overrides pickup. */
+        const station_t *source = &w->stations[output_station];
+        for (int i = 0; i < source->module_count; i++) {
+            if (!station_hopper_matches_pod(source, i, pod) ||
+                !station_modules_adjacent(source, output_module, i)) continue;
+            const station_module_t *rack = &source->modules[i];
+            vec2 center = module_world_pos_ring(source, rack->ring, rack->slot);
+            float reach = STATION_MODULE_COL_RADIUS + pod->radius;
+            if (v2_dist_sq(pod->pos, center) > reach * reach) continue;
+            best_station = output_station;
+            best_module = i;
+            break;
+        }
+        if (best_module < 0) return false;
     }
     bool frame_pod = cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME);
-    if (!local_output_handoff && frame_pod) {
+    if (best_module < 0 && frame_pod) {
         if (!cargo_pod_find_furnace_shell_hopper(w, pod,
                                                  &best_station,
                                                  &best_module)) {
@@ -10227,12 +10306,15 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
     server_player_t *sp = &w->players[tractor_player];
     station_t *st = &w->stations[best_station];
     int owner_station = cargo_pod_custody_station(pod);
+    /* Dock alignment can put a purchased frame tow inside the yard's intake. */
+    if (sp->docked && sp->current_station == best_station && frame_pod &&
+        station_has_yard_berths(st) && cargo_pod_manifest_origin_station(pod, best_station))
+        return false;
     /* The player keeps a picked-up source crate until an explicit release.
      * This lets its tow clear the producer or source hopper. Release puts the
      * loose crate back through normal station acquisition. */
-    if (local_output_handoff ||
-        (owner_station == best_station &&
-         station_owned_pod_inside_charge_boundary(w, owner_station, pod))) {
+    if (owner_station == best_station &&
+        station_owned_pod_inside_charge_boundary(w, owner_station, pod)) {
         return false;
     }
     if (owner_station >= 0) {
@@ -10327,6 +10409,23 @@ static void accept_unclaimed_press_input(
     cargo_pod_set_station_custody(pod, station);
 }
 
+/* Guide arriving frames around the relay. The final rack stays the only
+ * valid destination for delivery and recipe consumption. */
+static vec2 station_cargo_pull_target(const station_t *st, const cargo_pod_t *pod,
+                                     const cargo_pod_module_tractor_link_t *link) {
+    const station_module_t *module = &st->modules[link->module_idx];
+    if (pod->commodity != COMMODITY_FRAME || module->type != MODULE_FURNACE ||
+        module->ring != 1 || module->slot != 2 || !station_has_refinery_cluster(st) ||
+        v2_dist_sq(pod->pos, link->anchor) <= 48.0f * 48.0f) return link->anchor;
+    vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+    vec2 y = v2(-x.y, x.x);
+    vec2 rel = v2_sub(pod->pos, st->pos);
+    float along = v2_dot(rel, x), down = v2_dot(rel, y);
+    if (down <= -60.0f) return link->anchor;
+    float corner = along > -128.0f && down > 36.0f ? 122.0f : -112.0f;
+    return v2_add(st->pos, v2_add(v2_scale(x, -162.0f), v2_scale(y, corner)));
+}
+
 void step_station_cargo_pod_tractors(world_t *w, float dt) {
     if (!w) return;
 
@@ -10352,8 +10451,10 @@ void step_station_cargo_pod_tractors(world_t *w, float dt) {
         }
         accept_unclaimed_press_input(w, pod, &resolved);
         if (dt > 0.0f) {
+            vec2 pull = station_cargo_pull_target(&w->stations[resolved.station_idx],
+                                                 pod, &resolved);
             (void)apply_fixed_anchor_pod_tow(
-                pod, resolved.anchor, resolved.anchor_vel,
+                pod, pull, resolved.anchor_vel,
                 &resolved.beam, dt);
             if (resolved.station_idx >= 0 &&
                 resolved.station_idx < MAX_STATIONS &&
@@ -12037,7 +12138,7 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                     sp->ship->tractor_active = sp->input.tractor_hold;
                 }
                 if (sp->ship->tractor_active) {
-                    step_fragment_collection(w, sp, dt);
+                    step_fragment_collection(w, sp, dt, fresh_press);
                     step_cargo_pod_collection(w, sp, dt, fresh_press);
                 } else {
                     if (ship_has_towed_pods(sp->ship))
@@ -14858,11 +14959,13 @@ static bool find_nearest_open_slot(const station_t *st, vec2 pos,
     float dist = v2_len(delta);
     if (dist > SCAFFOLD_SNAP_RANGE + STATION_RING_RADIUS[STATION_NUM_RINGS]) return false;
 
-    if (station_has_yard_berths(st)) {
+    bool grid = station_uses_hex_grid(st);
+    if (grid || station_has_yard_berths(st)) {
         float best = SCAFFOLD_SNAP_RANGE * SCAFFOLD_SNAP_RANGE;
         bool found = false;
         for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
-            if (ring > 1 && !ring_has_dock(st, ring - 1)) continue;
+            if (grid ? ring > station_max_plannable_ring(st)
+                     : (ring > 1 && !ring_has_dock(st, ring - 1))) continue;
             for (int slot = 0; slot < STATION_RING_SLOTS[ring]; slot++) {
                 if (station_placement_validate(st, type, ring, slot,
                         STATION_PLACEMENT_SCAFFOLD) != STATION_PLACEMENT_OK) continue;
@@ -14985,12 +15088,18 @@ static void step_scaffolds(world_t *w, float dt) {
                 vec2 delta = v2_sub(st->pos, sc->pos);
                 float dist = v2_len(delta);
                 float vortex_range = st->dock_radius * 2.0f;
-                if (dist < 10.0f || dist > vortex_range) continue;
-                vec2 norm = v2_scale(delta, 1.0f / dist);
-                /* Tangential orbit + gentle inward pull */
+                if (dist > vortex_range) continue;
+                bool yard = station_has_yard_berths(st);
+                if (!yard && dist < 10.0f) continue;
+                vec2 norm = dist > 0.001f ? v2_scale(delta, 1.0f / dist) : v2(-1, 0);
                 vec2 tangent = v2(-norm.y, norm.x);
                 float orbit_speed = 15.0f;
                 float pull = 5.0f;
+                if (yard) {
+                    /* Send finished kits and stranded older orders past the solid arms. */
+                    float orbit = station_collision_envelope_radius(st) + sc->radius + 24.0f;
+                    pull = clampf((dist - orbit) * 2.0f, -120.0f, pull);
+                }
                 sc->vel = v2_add(sc->vel, v2_scale(tangent, orbit_speed * dt));
                 sc->vel = v2_add(sc->vel, v2_scale(norm, pull * dt));
             }

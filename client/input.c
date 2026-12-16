@@ -971,8 +971,7 @@ static void plan_mode_ghost_track(void) {
     for (int ring = 1; ring <= 1; ring++) { /* ghost starts with ring 1 only */
         int slots_n = STATION_RING_SLOTS[ring];
         for (int slot = 0; slot < slots_n; slot++) {
-            float angle = TWO_PI_F * (float)slot / (float)slots_n;
-            vec2 dir = v2(cosf(angle), sinf(angle));
+            vec2 dir = v2_norm(station_hex_offset(ring, slot));
             float d = v2_dot(fwd, dir);
             if (d > best_dot) { best_dot = d; best_ring = ring; best_slot = slot; }
         }

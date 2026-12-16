@@ -5090,8 +5090,12 @@ static inline void cargo_pod_summary_fields(const cargo_pod_t *pod,
         if (pod->shipment_id != 0)
             flags |= CARGO_POD_SUMMARY_SHIPMENT_BOUND;
         best_grade = (uint8_t)cargo_pod_manifest_best_grade(pod);
-        if (cargo_pod_has_exact_manifest(pod, pod->commodity))
+        if (cargo_pod_has_exact_manifest(pod, pod->commodity)) {
             flags |= CARGO_POD_SUMMARY_EXACT_MATERIAL;
+            if (!pod->has_shell_frame && pod->commodity >= COMMODITY_FERRITE_INGOT &&
+                pod->commodity <= COMMODITY_CRYSTAL_INGOT)
+                flags |= CARGO_POD_SUMMARY_BILLET;
+        }
     }
     if (flags_out) *flags_out = flags;
     if (best_grade_out) *best_grade_out = best_grade;
@@ -5165,6 +5169,8 @@ static inline void serialize_one_cargo_pod(uint8_t *p, int index, const cargo_po
 static inline void serialize_one_cargo_pod_for_world(
     uint8_t *p, int index, cargo_pod_t *pod, world_t *w) {
     serialize_one_cargo_pod(p, index, pod);
+    if (w && cargo_pod_hot_billet(pod, w->time))
+        p[34] |= CARGO_POD_SUMMARY_HOT;
     memset(&p[40], 0, 32);
     uint8_t token[32] = {0};
     if (server_cargo_pod_selection_token(w, index, token))
@@ -5221,6 +5227,8 @@ static inline void serialize_one_cargo_pod_q(uint8_t *p,
 static inline void serialize_one_cargo_pod_q_for_world(
     uint8_t *p, int index, cargo_pod_t *pod, world_t *w) {
     serialize_one_cargo_pod_q(p, index, pod);
+    if (w && cargo_pod_hot_billet(pod, w->time))
+        p[24] |= CARGO_POD_SUMMARY_HOT;
     memset(&p[30], 0, 32);
     uint8_t token[32] = {0};
     if (server_cargo_pod_selection_token(w, index, token))

@@ -2699,6 +2699,64 @@ TEST(test_chain_log_signature_cache_live_sized_histories) {
     free(bytes); free(cache); chain_test_teardown();
 }
 
+TEST(test_unattended_prospect_ingots_become_kepler_frames) {
+    chain_test_setup("unattended");
+    WORLD_HEAP w = calloc(1, sizeof(world_t));
+    ASSERT(w != NULL);
+    w->rng = 17031u;
+    world_reset(w);
+    chain_test_wipe_logs(w);
+    world_seed_station_manifests(w);
+    ASSERT(world_anchor_validated_legacy_cargo_origins(w));
+    world_seed_station_chain_genesis(w);
+    uint64_t genesis[2] = {w->stations[0].chain_event_count, w->stations[1].chain_event_count};
+    uint8_t hauled[SHIP_MANIFEST_DEFAULT_CAP][32];
+    int count = 0;
+    bool pressed = false;
+    for (int second = 0; second < 300 && !pressed; second++) {
+        for (int t = 0; t < 120; t++) world_sim_step(w, SIM_DT);
+        for (int i = 0; i < MAX_PLAYERS; i++)
+            ASSERT(!server_player_is_gameplay_ready(&w->players[i]));
+        for (int i = 0; !count && i < MAX_NPC_SHIPS; i++) {
+            const npc_ship_t *tug = &w->npc_ships[i];
+            if (!tug->active || tug->role != NPC_ROLE_TOW || tug->home_station != 1 ||
+                tug->dest_station != 1 || !tug->ship) continue;
+            const manifest_t *load = &tug->ship->manifest;
+            for (int j = 0; j < load->count; j++) {
+                const cargo_unit_t *unit = &load->units[j];
+                if (unit->commodity != COMMODITY_FERRITE_INGOT) continue;
+                ASSERT(unit->origin_station == 0 && unit->recipe_id == RECIPE_SMELT);
+                ASSERT(count < SHIP_MANIFEST_DEFAULT_CAP);
+                memcpy(hauled[count++], unit->pub, 32);
+            }
+        }
+        for (int i = 0; count && !pressed && i < MAX_CARGO_PODS; i++) {
+            const cargo_pod_t *pod = &w->cargo_pods[i];
+            if (!pod->active || pod->commodity != COMMODITY_FRAME ||
+                cargo_pod_custody_station(pod) != 1 || !pod->manifest_count) continue;
+            const cargo_unit_t *frame = &pod->manifest_units[pod->manifest_count - 1];
+            /* The empty shipping shell can also be on this rack. */
+            if (frame->recipe_id != RECIPE_FRAME_BASIC || frame->origin_station != 1) continue;
+            chain_cargo_transform_t craft, smelt;
+            ASSERT(chain_log_find_cargo_transform(&w->stations[1], frame->pub, &craft));
+            ASSERT(craft.type == CHAIN_EVT_CRAFT && craft.event_id > genesis[1]);
+            ASSERT(craft.craft.semantics_version == CHAIN_CARGO_SEMANTICS_V1);
+            ASSERT(craft.craft.recipe_id == RECIPE_FRAME_BASIC && craft.craft.input_count == 1);
+            for (int j = 0; j < count; j++) {
+                if (memcmp(craft.craft.input_pubs[0], hauled[j], 32)) continue;
+                ASSERT(chain_log_find_cargo_transform(&w->stations[0], hauled[j], &smelt));
+                ASSERT(smelt.type == CHAIN_EVT_SMELT && smelt.event_id > genesis[0]);
+                ASSERT(smelt.smelt.semantics_version == CHAIN_CARGO_SEMANTICS_V1);
+                pressed = true;
+                break;
+            }
+        }
+    }
+    chain_test_teardown();
+    ASSERT(count > 0);
+    ASSERT(pressed);
+}
+
 void register_chain_log_tests(void);
 void register_chain_log_tests(void) {
     TEST_SECTION("\n--- Chain Log (#479 C) ---\n");
@@ -2750,4 +2808,5 @@ void register_chain_log_tests(void) {
     RUN(test_chain_log_fragment_tow_emit_and_verify);
     RUN(test_chain_log_fragment_release_emit_and_verify);
     RUN(test_chain_log_fragment_lifecycle_e2e);
+    RUN_SOAK(test_unattended_prospect_ingots_become_kepler_frames);
 }

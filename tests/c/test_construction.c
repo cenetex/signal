@@ -4384,7 +4384,7 @@ static vec2 relay_arm_midpoint(const station_t *st, vec2 *normal) {
 TEST(test_238_corridor_blocks_crossing) {
     WORLD_HEAP w = setup_collision_world_heap();
     vec2 normal;
-    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
+    vec2 midpoint = relay_arm_midpoint(&w->stations[1], &normal);
     ship_t *ship = w->players[0].ship;
     ship->pos = v2_add(midpoint, v2_scale(normal, 60.0f));
     ship->vel = v2_scale(normal, -150.0f);
@@ -4398,7 +4398,7 @@ TEST(test_238_corridor_blocks_crossing) {
 TEST(test_238_fragment_collides_with_corridor_wall) {
     WORLD_HEAP w = setup_collision_world_heap();
     vec2 normal;
-    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
+    vec2 midpoint = relay_arm_midpoint(&w->stations[1], &normal);
     asteroid_t *a = &w->asteroids[0];
     a->active = true;
     a->tier = ASTEROID_TIER_S;
@@ -4429,12 +4429,12 @@ TEST(test_238_dock_gap_allows_entry) {
 
 TEST(test_238_corridor_endpoint_no_clip) {
     WORLD_HEAP w = setup_collision_world_heap();
-    station_t *st = &w->stations[0];
+    station_t *st = &w->stations[1];
     vec2 relay = module_world_pos_ring(st, 1, 1);
     vec2 axis = v2_norm(v2_sub(relay, st->pos));
     vec2 normal = v2(-axis.y, axis.x);
     ship_t *ship = w->players[0].ship;
-    ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 35.0f)), v2_scale(normal, 60.0f));
+    ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 108.0f)), v2_scale(normal, 60.0f));
     ship->vel = v2_scale(normal, -150.0f);
     for (int i = 0; i < 60; i++)
         world_sim_step(w, SIM_DT);
@@ -4518,22 +4518,26 @@ TEST(test_station_geom_emitter_prospect) {
 	/* Circles: dock (half-size) + relay + furnace (ring 1) + ferrite
 	 * intake hopper (ring 2) = 4. */
 	ASSERT_EQ_INT(geom.circle_count, 4);
-    ASSERT_EQ_INT(geom.corridor_count, 4);
+    ASSERT_EQ_INT(geom.corridor_count, 0);
     const station_t *st = &w->stations[0];
     ASSERT_EQ_INT(station_furnace_hopper(st, 2), 3);
-    vec2 midpoint = v2_scale(v2_add(module_world_pos_ring(st, 1, 2),
-                                    module_world_pos_ring(st, 2, 4)), 0.5f);
-    for (int i = 0; i < geom.corridor_count; i++) {
-        const geom_corridor_t *arm = &geom.corridors[i];
-        const station_module_t *module = &st->modules[i];
-        vec2 outer = module_world_pos_ring(st, module->ring, module->slot);
-        vec2 inner = module->ring == 1 ? st->pos : module_world_pos_ring(st, 1, 0);
-        ASSERT(v2_dist_sq(midpoint, station_corridor_closest_point(arm, midpoint)) >
-               STATION_MODULE_COL_RADIUS * STATION_MODULE_COL_RADIUS);
-        ASSERT_EQ_INT(arm->ring, module->ring);
-        ASSERT_EQ_INT(arm->inner_ring, module->ring - 1);
-        ASSERT_EQ_FLOAT(v2_dist_sq(arm->a, inner), 0.0f, 0.001f);
-        ASSERT_EQ_FLOAT(v2_dist_sq(arm->b, outer), 0.0f, 0.001f);
+    ASSERT(station_modules_adjacent(st, 2, 3));
+    vec2 cradle = station_smelt_cradle(st, 2, 3);
+    vec2 petals[6];
+    for (int i = 0; i < 4; i++) petals[i] = geom.circles[i].center;
+    petals[4] = station_refinery_berth_position(st, REFINERY_FRAME_BERTH);
+    petals[5] = station_refinery_berth_position(st, REFINERY_OUTPUT_BERTH);
+    for (int i = 0; i < 6; i++) {
+        ASSERT_EQ_FLOAT(v2_len(v2_sub(petals[i], st->pos)), 80.0f, 0.01f);
+        ASSERT(v2_dist_sq(petals[i], cradle) >= 79.9f * 79.9f);
+        int neighbors = 0;
+        for (int j = 0; j < 6; j++) {
+            if (i == j) continue;
+            float d = v2_len(v2_sub(petals[i], petals[j]));
+            ASSERT(d > 79.9f);
+            if (d < 80.1f) neighbors++;
+        }
+        ASSERT_EQ_INT(neighbors, 2);
     }
 
     /* Docks: 1 dock on ring 1 */
@@ -4555,6 +4559,23 @@ TEST(test_station_geom_emitter_prospect) {
         w->stations[0].modules[0].slot);
     ASSERT_EQ_FLOAT(geom.cells[1].center.x, first_module_pos.x, 0.001f);
     ASSERT_EQ_FLOAT(geom.cells[1].center.y, first_module_pos.y, 0.001f);
+}
+
+TEST(test_refinery_open_frame_berth_holds_a_real_pod) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[0];
+    vec2 rack = station_refinery_berth_position(st, REFINERY_FRAME_BERTH);
+    int pod = construction_spawn_loose_material_pod(
+        &w, rack, COMMODITY_FRAME, 2, (const uint8_t *)"RACK0001");
+    ASSERT(pod >= 0);
+    step_station_cargo_pod_tractors(&w, SIM_DT);
+    ASSERT(cargo_pod_is_tractored_by_module(&w.cargo_pods[pod], 0, 2));
+    vec2 hold;
+    ASSERT(cargo_pod_module_tractor_anchor(&w, &w.cargo_pods[pod], 0, 2, &hold));
+    ASSERT(v2_dist_sq(hold, rack) < 0.01f);
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pod], 0, 2));
 }
 
 TEST(test_station_cell_topology_is_canonical_from_persisted_module_records) {
@@ -4681,6 +4702,31 @@ TEST(test_scaffold_physics_loose) {
 
     /* Rotation should have advanced */
     ASSERT(w.scaffolds[idx].rotation != 0.0f);
+}
+
+TEST(test_compact_yard_recovers_stranded_relay) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *yard = &w.stations[1];
+    ASSERT(station_has_yard_berths(yard));
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) w.npc_ships[i].active = false;
+    int idx = spawn_scaffold(&w, MODULE_SIGNAL_RELAY, v2_add(yard->pos, v2(-9, 4)), 0);
+    ASSERT(idx >= 0);
+    scaffold_t *relay = &w.scaffolds[idx];
+    relay->vel = v2(0, 0);
+    for (int i = 0; i < 1440; i++) world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(relay->state, SCAFFOLD_LOOSE);
+    vec2 offset = v2_sub(relay->pos, yard->pos);
+    ASSERT(v2_len(offset) > station_collision_envelope_radius(yard) + relay->radius);
+
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    player_init_ship(sp, &w);
+    sp->docked = false;
+    sp->ship->pos = v2_add(relay->pos, v2_scale(v2_norm(offset), 60.0f));
+    sp->input.tractor_hold = true;
+    for (int i = 0; i < 10; i++) world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(sp->ship->towed_scaffold, idx);
 }
 
 TEST(test_scaffold_towed_scaffold_init) {
@@ -5653,12 +5699,12 @@ TEST(test_hauler_delivers_to_planned_outpost) {
     ASSERT(worker_idx >= 0);
     w.npc_ships[worker_idx].state = NPC_STATE_DOCKED;
     w.npc_ships[worker_idx].state_timer = 0.0f;
-    w.npc_ships[worker_idx].ship->pos = w.stations[1].pos;
+    vec2 launch = station_approach_target(&w.stations[1], near_kepler);
     /* Resolve through the public actor lookup and seed its ship position. */
     {
         ship_t *worker_ship = world_npc_ship_for(&w, worker_idx);
         ASSERT(worker_ship != NULL);
-        worker_ship->pos = w.stations[1].pos;
+        worker_ship->pos = launch;
     }
 
     /* Run up to 30s — wait for the worker to grab the scaffold */
@@ -7070,25 +7116,27 @@ TEST(test_station_plan_flow_hint_connected_output) {
     st.signal_range = 1.0f;
     st.module_count = 2;
     st.modules[0] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 1,
+        .type = MODULE_HOPPER, .ring = 1, .slot = 0,
         .build_progress = 1.0f,
         .commodity = (uint8_t)COMMODITY_FERRITE_INGOT,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 2,
+        .type = MODULE_HOPPER, .ring = 3, .slot = 0,
         .build_progress = 1.0f,
         .commodity = (uint8_t)COMMODITY_FRAME,
     };
 
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     ASSERT(station_plan_flow_hint(&st, MODULE_FRAME_PRESS, 2, 0, &hint));
     ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_RUNNING);
     ASSERT_EQ_INT(hint.role, STATION_PLAN_FLOW_ROLE_OUTPUT);
     ASSERT_EQ_INT(hint.peer_type, MODULE_HOPPER);
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     ASSERT(station_plan_flow_hint_format(&hint, line, sizeof(line)));
     ASSERT(strstr(line, "well-connected output to Hopper") != NULL);
 }
 
-TEST(test_station_plan_flow_hint_slow_hopper_feed) {
+TEST(test_station_plan_flow_hint_detached_hopper) {
     station_t st = {0};
     station_plan_flow_hint_t hint;
     char line[96];
@@ -7102,11 +7150,11 @@ TEST(test_station_plan_flow_hint_slow_hopper_feed) {
     };
 
     ASSERT(station_plan_flow_hint(&st, MODULE_HOPPER, 2, 0, &hint));
-    ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_SLOW_FEED);
+    ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_NO_CONSUMER);
     ASSERT_EQ_INT(hint.role, STATION_PLAN_FLOW_ROLE_OUTPUT);
-    ASSERT_EQ_INT(hint.peer_type, MODULE_FRAME_PRESS);
+    ASSERT_EQ_INT(hint.peer_type, MODULE_COUNT);
     ASSERT(station_plan_flow_hint_format(&hint, line, sizeof(line)));
-    ASSERT(strstr(line, "slow route") != NULL);
+    ASSERT(strstr(line, "no valid consumer") != NULL);
 }
 
 TEST(test_station_plan_flow_hint_no_consumer) {
@@ -7126,12 +7174,13 @@ TEST(test_module_flow_diag_no_input) {
     station_t st = {0};
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 0,
         .build_progress = 1.0f,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 1,
+        .type = MODULE_HOPPER, .ring = 1, .slot = 0,
         .build_progress = 1.0f, .commodity = (uint8_t)COMMODITY_FRAME,
     };
 
@@ -7167,10 +7216,11 @@ TEST(test_module_flow_diag_no_consumer) {
                   STATION_FLOW_DIAG_NO_CONSUMER);
 }
 
-TEST(test_module_flow_diag_slow_feed) {
+TEST(test_module_flow_diag_detached_rack) {
     station_t st = {0};
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 0,
         .build_progress = 1.0f,
@@ -7183,19 +7233,20 @@ TEST(test_module_flow_diag_slow_feed) {
     st.modules[0].output_buffer = 2.0f;
 
     ASSERT_EQ_INT(station_module_flow_diag(&st, 0),
-                  STATION_FLOW_DIAG_SLOW_FEED);
+                  STATION_FLOW_DIAG_NO_CONSUMER);
 }
 
 TEST(test_module_flow_diag_storage_consumer_full) {
     STATION_DECL(st);
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_HOPPER, .ring = 2, .slot = 0,
         .build_progress = 1.0f, .commodity = (uint8_t)COMMODITY_FERRITE_INGOT,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 1,
+        .type = MODULE_FRAME_PRESS, .ring = 1, .slot = 0,
         .build_progress = 1.0f,
     };
     ASSERT(test_set_station_finished_units(
@@ -7951,6 +8002,7 @@ void register_construction_collision238_tests(void) {
 void register_construction_station_geom_tests(void) {
     TEST_SECTION("\nStation geometry emitter:\n");
     RUN(test_station_geom_emitter_prospect);
+    RUN(test_refinery_open_frame_berth_holds_a_real_pod);
     RUN(test_station_cell_topology_is_canonical_from_persisted_module_records);
     RUN(test_furnace_geom_spokes_use_instance_ore_tag);
     RUN(test_station_geom_spoke_uses_module_diag_fallback);
@@ -7960,6 +8012,7 @@ void register_construction_scaffold_tests(void) {
     TEST_SECTION("\nScaffold entity (#277):\n");
     RUN(test_scaffold_spawn);
     RUN(test_scaffold_physics_loose);
+    RUN(test_compact_yard_recovers_stranded_relay);
     RUN(test_scaffold_towed_scaffold_init);
     RUN(test_scaffold_tow_pickup);
     RUN(test_scaffold_tow_release_on_r);
@@ -8262,6 +8315,73 @@ TEST(test_seed_stations_pair_complete) {
     }
 }
 
+TEST(test_hex_outpost_preserves_open_cradle) {
+    station_t st = {.radius = 40.0f, .signal_range = 1000.0f};
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
+    add_module_at(&st, MODULE_SIGNAL_RELAY, 1, 0);
+    ASSERT(station_uses_hex_grid(&st));
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 2, 4, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_INVALID_SLOT);
+    add_hopper_for(&st, 1, 1, COMMODITY_FERRITE_ORE);
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_FURNACE, 2, 2, STATION_PLACEMENT_PHYSICAL),
+        STATION_PLACEMENT_OK);
+    add_furnace_for(&st, 2, 2, COMMODITY_FERRITE_INGOT);
+    ASSERT(station_modules_adjacent(&st, 2, 3));
+    ASSERT(!station_modules_adjacent(&st, 1, 3));
+    ASSERT_EQ_INT(station_furnace_hopper(&st, 3), 2);
+    ASSERT(station_can_smelt(&st, COMMODITY_FERRITE_ORE));
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 3, 2, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_OK);
+    add_hopper_for(&st, 3, 2, COMMODITY_FERRITE_INGOT);
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 3, 3, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_SLOT_OCCUPIED);
+    st.arm_rotation[0] = 0.75f;
+    st.arm_rotation[1] = 2.0f;
+    vec2 intake = module_world_pos_ring(&st, 1, 1);
+    vec2 furnace = module_world_pos_ring(&st, 2, 2);
+    vec2 cradle = station_smelt_cradle(&st, 3, 2);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(furnace, intake)), 80.0f, 0.01f);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(furnace, cradle)), 80.0f, 0.01f);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(intake, cradle)), 80.0f, 0.01f);
+    ASSERT(v2_dist_sq(cradle, module_world_pos_ring(&st, 3, 3)) < 0.01f);
+    st.modules[2].scaffold = true;
+    ASSERT(!station_modules_adjacent(&st, 2, 3));
+    ASSERT(!station_can_smelt(&st, COMMODITY_FERRITE_ORE));
+}
+
+TEST(test_seeded_fabricators_touch_input_and_output_racks) {
+    WORLD_DECL;
+    world_reset(&w);
+    int producers = 0;
+    for (int i = 1; i <= 2; i++) {
+        station_t *st = &w.stations[i];
+        for (int j = 0; j < st->module_count; j++) {
+            const station_module_t *m = &st->modules[j];
+            vec2 center = module_world_pos_ring(st, m->ring, m->slot);
+            for (int k = 0; k < j; k++) {
+                const station_module_t *peer = &st->modules[k];
+                vec2 other = module_world_pos_ring(st, peer->ring, peer->slot);
+                ASSERT(v2_dist_sq(center, other) >= 68.0f * 68.0f);
+            }
+            if (module_kind(m->type) != MODULE_KIND_PRODUCER ||
+                m->type == MODULE_FURNACE) continue;
+            producers++;
+            module_inputs_t req = module_instance_required_inputs(m);
+            for (int k = 0; k < req.count; k++) {
+                int h = station_find_hopper_for(st, req.commodities[k]);
+                ASSERT(station_modules_adjacent(st, j, h));
+            }
+            int rack = station_find_output_hopper_for_module(st, m);
+            ASSERT(station_modules_adjacent(st, j, rack));
+        }
+    }
+    ASSERT_EQ_INT(producers, 4);
+}
+
 TEST(test_station_placement_contract_distinguishes_plan_and_physical) {
     station_t st = {0};
     st.signal_range = 100.0f;
@@ -8316,12 +8436,12 @@ void register_construction_module_schema_tests(void) {
     RUN(test_module_flow_storage_feeds_consumer);
     RUN(test_station_default_module_commodity_picks_uncovered_input);
     RUN(test_station_plan_flow_hint_connected_output);
-    RUN(test_station_plan_flow_hint_slow_hopper_feed);
+    RUN(test_station_plan_flow_hint_detached_hopper);
     RUN(test_station_plan_flow_hint_no_consumer);
     RUN(test_module_flow_diag_no_input);
     RUN(test_module_flow_diag_output_full);
     RUN(test_module_flow_diag_no_consumer);
-    RUN(test_module_flow_diag_slow_feed);
+    RUN(test_module_flow_diag_detached_rack);
     RUN(test_module_flow_diag_storage_consumer_full);
     RUN(test_module_flow_diag_awaiting_supply);
     RUN(test_station_diag_serializes_module_flow_diag);
@@ -8335,6 +8455,8 @@ void register_construction_module_schema_tests(void) {
     RUN(test_pair_satisfied_cross_ring);
     RUN(test_seeded_kepler_shipyard_inner_ring_layout);
     RUN(test_seed_stations_pair_complete);
+    RUN(test_hex_outpost_preserves_open_cradle);
+    RUN(test_seeded_fabricators_touch_input_and_output_racks);
     RUN(test_station_placement_contract_distinguishes_plan_and_physical);
     RUN(test_helios_rings_rotate_under_dynamics);
     RUN(test_helios_ring2_keeps_legacy_rotation_rate);
