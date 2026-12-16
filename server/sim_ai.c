@@ -6679,7 +6679,10 @@ static int shuttle_intake(const station_t *st, int dest) {
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *m = &st->modules[i];
         if (m->scaffold) continue;
-        if (dest && m->type == MODULE_FRAME_PRESS) return i;
+        if (dest && m->type == MODULE_FRAME_PRESS) {
+            int inlet = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+            return station_modules_adjacent(st, i, inlet) ? inlet : i;
+        }
         if (!dest && m->type == MODULE_FURNACE &&
             module_instance_output(m) == COMMODITY_FERRITE_INGOT) return i;
     }
@@ -6770,6 +6773,11 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     vec2 target = loaded ? module_world_pos_ring(&w->stations[dest], m->ring, m->slot)
                          : w->cargo_pods[idx].pos;
     float reach = loaded ? HOPPER_PULL_RANGE : ship_tractor_range(ship);
+    if (loaded && dest == 1 && m->type == MODULE_HOPPER) {
+        vec2 outward = v2_norm(v2_sub(target, w->stations[dest].pos));
+        target = v2_add(target, v2_scale(outward, HOPPER_PULL_RANGE * 0.5f));
+        reach = HOPPER_PULL_RANGE * 0.5f;
+    }
     bool docked_pickup = false;
     if (!loaded && dest == 0) {
         int dock_station, holder;
