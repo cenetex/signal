@@ -353,7 +353,7 @@ static bool station_has_adjacent_hopper_for(const station_t *st,
                                             const station_module_t *m,
                                             commodity_t commodity);
 static bool station_has_paired_hopper(const station_t *st, int ring, int slot,
-                                                commodity_t commodity);
+                                      commodity_t commodity);
 
 bool station_can_smelt(const station_t *st, commodity_t ore) {
     if (!st) return false;
@@ -544,6 +544,27 @@ bool station_modules_adjacent(const station_t *st, int a, int b) {
     return station_sites_adjacent(st, left, right);
 }
 
+/* The third vertex of a touching pair must remain open for the ore. */
+static bool hex_cradle_site(const station_t *st, cell_coord_t fc,
+                            cell_coord_t hc, cell_coord_t blocked,
+                            cell_coord_t *out) {
+    if (cell_coord_distance(fc, hc) != 1) return false;
+    for (int side = 0; side < 6; side++) {
+        cell_coord_t site = cell_coord_neighbor(fc, side);
+        if ((!site.q && !site.r) || !cell_coord_distance(site, blocked) ||
+            cell_coord_distance(site, hc) != 1) continue;
+        int i;
+        for (i = 0; i < st->module_count; i++) {
+            const station_module_t *m = &st->modules[i];
+            if (!cell_coord_distance(site, station_hex_site(m->ring, m->slot))) break;
+        }
+        if (i < st->module_count) continue;
+        if (out) *out = site;
+        return true;
+    }
+    return false;
+}
+
 vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
     if (!st || furnace < 0 || hopper < 0 || furnace >= st->module_count ||
         hopper >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
@@ -554,24 +575,13 @@ vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
     vec2 mid = v2_scale(v2_add(a, b), 0.5f);
     if (!station_uses_hex_grid(st) || !station_modules_adjacent(st, furnace, hopper)) return mid;
 
-    /* Pick the open third vertex in station coordinates, so the cradle
-     * cannot switch sides as a radial pair rotates. */
-    cell_coord_t fc = station_hex_site(f->ring, f->slot);
-    cell_coord_t hc = station_hex_site(h->ring, h->slot);
-    for (int side = 0; side < 6; side++) {
-        cell_coord_t site = cell_coord_neighbor(fc, side);
-        if ((!site.q && !site.r) || cell_coord_distance(site, hc) != 1) continue;
-        int i;
-        for (i = 0; i < st->module_count; i++) {
-            const station_module_t *m = &st->modules[i];
-            if (!cell_coord_distance(site, station_hex_site(m->ring, m->slot))) break;
-        }
-        if (i < st->module_count) continue;
-        vec2 local = hex_offset(site);
-        vec2 x = v2_from_angle(station_ring_rotation(st, 1));
-        return v2_add(st->pos, v2_add(v2_scale(x, local.x), v2_scale(v2(-x.y, x.x), local.y)));
-    }
-    return mid;
+    cell_coord_t site;
+    if (!hex_cradle_site(st, station_hex_site(f->ring, f->slot),
+                         station_hex_site(h->ring, h->slot),
+                         (cell_coord_t){0,0}, &site)) return mid;
+    vec2 local = hex_offset(site);
+    vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+    return v2_add(st->pos, v2_add(v2_scale(x, local.x), v2_scale(v2(-x.y, x.x), local.y)));
 }
 
 bool station_module_surface_point_toward(const station_t *st,
@@ -777,6 +787,16 @@ station_placement_status_t station_placement_validate(
                     st->placement_plans[i].ring, st->placement_plans[i].slot)) == 1;
         }
         if (!connected) return STATION_PLACEMENT_INVALID_SLOT;
+        for (int i = 0; i < st->module_count; i++) {
+            const station_module_t *f = &st->modules[i];
+            if (f->type != MODULE_FURNACE) continue;
+            int hopper = station_furnace_hopper(st, i);
+            if (hopper < 0) continue;
+            const station_module_t *h = &st->modules[hopper];
+            if (!hex_cradle_site(st, station_hex_site(f->ring, f->slot),
+                                 station_hex_site(h->ring, h->slot), site, NULL))
+                return STATION_PLACEMENT_SLOT_OCCUPIED;
+        }
     }
     int planned = station_placement_plan_at(st, ring, slot);
     if (mode != STATION_PLACEMENT_PLAN) {
@@ -911,8 +931,10 @@ int station_furnace_hopper(const station_t *st, int furnace) {
     if (station_uses_hex_grid(st)) {
         for (int i = 0; i < st->module_count; i++) {
             const station_module_t *h = &st->modules[i];
-            if (h->type == MODULE_HOPPER && h->commodity == ore &&
-                station_modules_adjacent(st, furnace, i)) return i;
+            if (h->type == MODULE_HOPPER && h->commodity == ore && !h->scaffold &&
+                hex_cradle_site(st, station_hex_site(f->ring, f->slot),
+                                station_hex_site(h->ring, h->slot),
+                                (cell_coord_t){0,0}, NULL)) return i;
         }
         return -1;
     }
@@ -1117,7 +1139,7 @@ static bool station_has_adjacent_hopper_for(const station_t *st,
 }
 
 static bool station_has_paired_hopper(const station_t *st, int ring, int slot,
-                                                commodity_t commodity) {
+                                      commodity_t commodity) {
     if (!st || commodity == COMMODITY_COUNT) return false;
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *h = &st->modules[i];
@@ -1125,8 +1147,9 @@ static bool station_has_paired_hopper(const station_t *st, int ring, int slot,
         if (h->type != MODULE_HOPPER) continue;
         if ((commodity_t)h->commodity != commodity) continue;
         if (station_uses_hex_grid(st)) {
-            if (cell_coord_distance(station_hex_site(ring, slot),
-                                    station_hex_site(h->ring, h->slot)) == 1) return true;
+            if (hex_cradle_site(st, station_hex_site(ring, slot),
+                                station_hex_site(h->ring, h->slot),
+                                (cell_coord_t){0,0}, NULL)) return true;
             continue;
         }
         int dr = (int)h->ring - ring;

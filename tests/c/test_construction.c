@@ -8267,6 +8267,67 @@ TEST(test_seed_stations_pair_complete) {
     }
 }
 
+TEST(test_hex_outpost_preserves_open_cradle) {
+    station_t st = {.radius = 40.0f, .signal_range = 1000.0f};
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
+    add_module_at(&st, MODULE_SIGNAL_RELAY, 1, 0);
+    ASSERT(station_uses_hex_grid(&st));
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 2, 4, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_INVALID_SLOT);
+    add_hopper_for(&st, 1, 1, COMMODITY_FERRITE_ORE);
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_FURNACE, 2, 2, STATION_PLACEMENT_PHYSICAL),
+        STATION_PLACEMENT_OK);
+    add_furnace_for(&st, 2, 2, COMMODITY_FERRITE_INGOT);
+    ASSERT(station_modules_adjacent(&st, 2, 3));
+    ASSERT(!station_modules_adjacent(&st, 1, 3));
+    ASSERT_EQ_INT(station_furnace_hopper(&st, 3), 2);
+    ASSERT(station_can_smelt(&st, COMMODITY_FERRITE_ORE));
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 3, 2, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_OK);
+    add_hopper_for(&st, 3, 2, COMMODITY_FERRITE_INGOT);
+    ASSERT_EQ_INT(station_placement_validate(
+        &st, MODULE_HOPPER, 3, 3, STATION_PLACEMENT_SCAFFOLD),
+        STATION_PLACEMENT_SLOT_OCCUPIED);
+    st.arm_rotation[0] = 0.75f;
+    st.arm_rotation[1] = 2.0f;
+    vec2 intake = module_world_pos_ring(&st, 1, 1);
+    vec2 furnace = module_world_pos_ring(&st, 2, 2);
+    vec2 cradle = station_smelt_cradle(&st, 3, 2);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(furnace, intake)), 80.0f, 0.01f);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(furnace, cradle)), 80.0f, 0.01f);
+    ASSERT_EQ_FLOAT(v2_len(v2_sub(intake, cradle)), 80.0f, 0.01f);
+    ASSERT(v2_dist_sq(cradle, module_world_pos_ring(&st, 3, 3)) < 0.01f);
+    st.modules[2].scaffold = true;
+    ASSERT(!station_modules_adjacent(&st, 2, 3));
+    ASSERT(!station_can_smelt(&st, COMMODITY_FERRITE_ORE));
+}
+
+TEST(test_seeded_fabricators_touch_input_and_output_racks) {
+    WORLD_DECL;
+    world_reset(&w);
+    int producers = 0;
+    for (int i = 1; i <= 2; i++) {
+        station_t *st = &w.stations[i];
+        for (int j = 0; j < st->module_count; j++) {
+            const station_module_t *m = &st->modules[j];
+            if (module_kind(m->type) != MODULE_KIND_PRODUCER ||
+                m->type == MODULE_FURNACE) continue;
+            producers++;
+            module_inputs_t req = module_instance_required_inputs(m);
+            for (int k = 0; k < req.count; k++) {
+                int h = station_find_hopper_for(st, req.commodities[k]);
+                ASSERT(station_modules_adjacent(st, j, h));
+            }
+            int rack = station_find_output_hopper_for_module(st, m);
+            ASSERT(station_modules_adjacent(st, j, rack));
+        }
+    }
+    ASSERT_EQ_INT(producers, 4);
+}
+
 TEST(test_station_placement_contract_distinguishes_plan_and_physical) {
     station_t st = {0};
     st.signal_range = 100.0f;
@@ -8340,6 +8401,8 @@ void register_construction_module_schema_tests(void) {
     RUN(test_pair_satisfied_cross_ring);
     RUN(test_seeded_kepler_shipyard_inner_ring_layout);
     RUN(test_seed_stations_pair_complete);
+    RUN(test_hex_outpost_preserves_open_cradle);
+    RUN(test_seeded_fabricators_touch_input_and_output_racks);
     RUN(test_station_placement_contract_distinguishes_plan_and_physical);
     RUN(test_helios_rings_rotate_under_dynamics);
     RUN(test_helios_ring2_keeps_legacy_rotation_rate);
