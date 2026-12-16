@@ -1928,7 +1928,7 @@ static void draw_station_frame_span(vec2 a, vec2 b, bool detailed,
     if (length < 0.1f) return;
     vec2 dir = v2_scale(delta, 1.0f / length);
     vec2 normal = v2(-dir.y, dir.x);
-    float half_width = fminf(4.0f, CELL_EDGE_LENGTH * 0.22f);
+    float half_width = CELL_EDGE_LENGTH * 0.33f;
     int segments = (int)ceilf(length / CELL_EDGE_LENGTH);
     if (segments < 1) segments = 1;
     if (segments > 96) segments = 96;
@@ -2127,6 +2127,90 @@ static void draw_station_corridor_silhouette(vec2 center, float ring_radius,
     }
 }
 
+static void draw_industry_plate(vec2 center, float radius, const station_module_t *module,
+                                bool far, float alpha) {
+    float r = 0.27f, g0 = 0.98f, b = 0.86f;
+    if (module) {
+        switch (module->type) {
+        case MODULE_FURNACE:
+            r = 1.0f; g0 = 0.57f; b = 0.36f;
+            break;
+        case MODULE_HOPPER:
+            if (!commodity_is_ore((commodity_t)module->commodity)) {
+                r = 1.0f; g0 = 0.77f; b = 0.30f;
+                break;
+            }
+            /* fall through */
+        case MODULE_DOCK:
+            r = 0.85f; g0 = 0.95f; b = 1.0f;
+            break;
+        case MODULE_SIGNAL_RELAY:
+            r = 0.76f; g0 = 0.53f; b = 1.0f;
+            break;
+        default:
+            r = 0.45f; g0 = 0.78f; b = 1.0f;
+            break;
+        }
+    }
+
+    vec2 v[6];
+    for (int i = 0; i < 6; i++) {
+        float a = (float)i * (PI_F / 3.0f);
+        v[i] = v2(cosf(a) * radius, sinf(a) * radius);
+    }
+    draw_circle_filled(center, radius, 6, 0.02f, 0.065f, 0.105f, 1.0f);
+    for (int i = 0; i < 6; i++) {
+        vec2 a = v[i], z = v[(i + 1) % 6];
+        vec2 mid = v2_scale(v2_add(a, z), 0.5f);
+        vec2 rail = v2_add(center, v2_scale(mid, 0.855f));
+        vec2 wedge = v2_scale(v2_sub(z, a), 0.365f);
+        if (!far) {
+            draw_filled_strut(v2_sub(rail, wedge), v2_add(rail, wedge),
+                              radius * 0.085f, 0.09f, 0.195f, 0.26f, alpha);
+            draw_filled_strut(v2_add(center, v2_scale(a, 0.65f)),
+                              v2_add(center, v2_scale(z, 0.65f)),
+                              0.46f, r, g0, b, 0.60f * alpha);
+            vec2 tick = v2_scale(wedge, 0.51f);
+            draw_filled_strut(v2_sub(rail, tick), v2_add(rail, tick),
+                              0.65f, r, g0, b, alpha);
+        }
+        draw_filled_strut(v2_add(center, a), v2_add(center, z),
+                          far ? 1.48f : 1.02f, r, g0, b, alpha);
+        if (!module)
+            draw_filled_strut(v2_add(center, v2_scale(mid, 0.49f)),
+                              v2_add(center, v2_scale(mid, 0.76f)),
+                              1.5f, 0.73f, 0.52f, 1.0f, alpha);
+    }
+    if (module) return;
+    draw_circle_outline(center, radius * 0.42f, 24, r, g0, b, alpha);
+    draw_circle_outline(center, radius * 0.24f, 16, 0.78f, 0.52f, 1.0f, alpha);
+    draw_circle_filled(center, radius * 0.105f, 8, 0.91f, 0.99f, 1.0f, alpha);
+}
+
+static void draw_orbit_marks(const station_t *st, int ring, float alpha) {
+    float radius = STATION_RING_RADIUS[ring];
+    int count = STATION_RING_SLOTS[ring] * 4;
+    float step = 2.0f * PI_F / (float)count;
+    sgl_begin_lines();
+    for (int i = 0; i < count; i++) {
+        float a = (float)i * step;
+        vec2 dir = v2(cosf(a), sinf(a));
+        vec2 start = v2_add(st->pos, v2_scale(dir, radius));
+        vec2 end = v2_add(st->pos, v2_scale(v2(cosf(a + step * 0.62f),
+                                                 sinf(a + step * 0.62f)), radius));
+        sgl_c4f(0.24f, 0.48f, 0.62f, alpha * 0.45f);
+        sgl_v2f(start.x, start.y);
+        sgl_v2f(end.x, end.y);
+        if (i % 4 == 0) {
+            vec2 tip = v2_add(start, v2_scale(dir, 6.0f));
+            sgl_c4f(0.36f, 0.68f, 0.78f, alpha * 0.70f);
+            sgl_v2f(start.x, start.y);
+            sgl_v2f(tip.x, tip.y);
+        }
+    }
+    sgl_end();
+}
+
 static void draw_station_cell_graph(const station_t *station,
                                     station_structure_lod_t lod,
                                     float base_alpha) {
@@ -2135,6 +2219,16 @@ static void draw_station_cell_graph(const station_t *station,
     if (geom.cell_count <= 0) return;
     bool detailed = lod == STATION_STRUCTURE_LOD_CLOSE;
     bool far = lod == STATION_STRUCTURE_LOD_FAR;
+
+    if (!far) {
+        for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
+            for (int i = 0; i < station->module_count; i++) {
+                if (station->modules[i].ring != ring) continue;
+                draw_orbit_marks(station, ring, base_alpha);
+                break;
+            }
+        }
+    }
 
     /* Ring corridors are open trusses, not filled circular material. Their
      * rails coincide with the legacy collision band during migration. */
@@ -2202,15 +2296,18 @@ static void draw_station_cell_graph(const station_t *station,
                                                      &r, &g0, &b);
             }
         }
-        if (node->shape == CELL_SHAPE_TRIANGLE) {
+        if (!scaffold) {
+            const station_module_t *module = module_index >= 0 && module_index < station->module_count
+                ? &station->modules[module_index] : NULL;
+            float radius = station_module_icon_scale(lod) * (module ? 20.0f : 25.0f);
+            if (!on_screen(center.x, center.y, radius + 4.0f)) continue;
+            draw_industry_plate(center, radius, module, far, base_alpha);
+        } else if (node->shape == CELL_SHAPE_TRIANGLE) {
             draw_station_triangle_cell_at(node, center, station->pos,
-                                          scaffold, progress, r, g0, b,
-                                          base_alpha * (far ? 0.90f : 1.0f));
+                                          true, progress, r, g0, b, base_alpha);
         } else {
-            draw_station_cell(center,
-                              node->shape == CELL_SHAPE_REINFORCED_HEX,
-                              scaffold, progress, r, g0, b,
-                              base_alpha * (far ? 0.90f : 1.0f));
+            draw_station_cell(center, node->shape == CELL_SHAPE_REINFORCED_HEX,
+                              true, progress, r, g0, b, base_alpha);
         }
         if (module_index >= 0 && module_index < station->module_count &&
             !station->modules[module_index].scaffold) {
@@ -2259,16 +2356,7 @@ void draw_station(const station_t* station, bool is_current, bool is_nearby) {
         lod = STATION_STRUCTURE_LOD_CLOSE;
     }
     draw_station_cell_graph(station, lod,
-                            is_current ? 0.95f : (is_nearby ? 0.78f : 0.52f));
-
-    /* Faint ring orbit guides */
-    for (int r = 1; r <= STATION_NUM_RINGS; r++) {
-        bool has_modules = false;
-        for (int i = 0; i < station->module_count; i++)
-            if (station->modules[i].ring == r) { has_modules = true; break; }
-        if (!has_modules) continue;
-        draw_circle_outline(station->pos, STATION_RING_RADIUS[r], 48, role_r * 0.08f, role_g * 0.08f, role_b * 0.08f, 0.08f);
-    }
+                            is_current ? 1.0f : (is_nearby ? 0.96f : 0.84f));
 
     /* Chain-event heartbeat — gentle expanding green halo when this
      * station's inventory or credit_pool moved this tick. Same muted
@@ -2315,8 +2403,19 @@ static void draw_corridor_arc(vec2 center, float ring_radius, float angle_a, flo
         vec2 o0 = v2_add(center, v2(cosf(a0) * r_outer, sinf(a0) * r_outer));
         vec2 i1 = v2_add(center, v2(cosf(a1) * r_inner, sinf(a1) * r_inner));
         vec2 o1 = v2_add(center, v2(cosf(a1) * r_outer, sinf(a1) * r_outer));
-        draw_finished_strut(i0, i1, 0.90f, cr, cg, cb, alpha, i * 3);
-        draw_finished_strut(o0, o1, 0.90f, cr, cg, cb, alpha, i * 3 + 1);
+        draw_filled_strut(i0, i1, 0.92f, cr, cg, cb, alpha);
+        draw_filled_strut(o0, o1, 1.04f, 0.37f, 0.69f, 0.78f, alpha);
+        if ((i % 5) == 2) {
+            vec2 p = v2_scale(v2_add(i0, o0), 0.5f);
+            vec2 q = v2_scale(v2_add(i1, o1), 0.5f);
+            draw_filled_strut(p, q, hw, 0.045f, 0.17f, 0.21f, 1.0f);
+            draw_filled_strut(i0, o0, 0.84f, 0.32f, 0.93f, 0.82f, alpha);
+            draw_filled_strut(i1, o1, 0.84f, 0.32f, 0.93f, 0.82f, alpha);
+            draw_filled_strut(v2_scale(v2_add(i0, i1), 0.5f),
+                              v2_scale(v2_add(o0, o1), 0.5f),
+                              0.85f, 0.31f, 0.66f, 0.64f, alpha);
+            continue;
+        }
         if ((i & 1) == 0) {
             draw_finished_strut(i0, o1, 0.62f, cr, cg, cb,
                                 alpha * 0.84f, i * 3 + 2);
