@@ -764,6 +764,31 @@ bool station_pair_satisfied(const station_t *st, int ring, int slot,
     return true;
 }
 
+int station_furnace_hopper(const station_t *st, int furnace) {
+    if (!st || furnace < 0 || furnace >= st->module_count) return -1;
+    const station_module_t *f = &st->modules[furnace];
+    if (f->scaffold || f->type != MODULE_FURNACE) return -1;
+    commodity_t ore = module_instance_input_ore(f);
+    if (ore >= COMMODITY_RAW_ORE_COUNT) return -1;
+    vec2 origin = module_world_pos_ring(st, f->ring, f->slot);
+    float nearest = 1e18f;
+    int best = -1;
+    for (int offset = 1; offset >= -1; offset -= 2) {
+        int ring = f->ring + offset;
+        if (ring < 1 || ring > STATION_NUM_RINGS) continue;
+        for (int i = 0; i < st->module_count; i++) {
+            const station_module_t *h = &st->modules[i];
+            if (h->ring != ring || h->scaffold || h->type != MODULE_HOPPER ||
+                h->commodity != ore) continue;
+            float d = v2_dist_sq(origin, module_world_pos_ring(st, ring, h->slot));
+            if (d >= nearest) continue;
+            nearest = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
 int station_find_hopper_for(const station_t *st, commodity_t commodity) {
     if (!st) return -1;
     for (int i = 0; i < st->module_count; i++) {
