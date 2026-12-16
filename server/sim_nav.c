@@ -80,6 +80,8 @@ typedef struct {
     const station_t *station;
     geom_corridor_t arms[STATION_GEOM_MAX_CORRIDORS];
     int count;
+    vec2 modules[MAX_MODULES_PER_STATION];
+    int module_count;
 } nav_arms_t;
 
 typedef struct {
@@ -100,6 +102,12 @@ static const nav_arms_t *nav_station_arms(const station_t *st, nav_search_t *sea
     station_build_corridors(st, &geom);
     entry->station = st;
     entry->count = geom.corridor_count;
+    entry->module_count = 0;
+    for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
+        const station_module_t *m = &st->modules[i];
+        if (!m->ring || m->ring > STATION_NUM_RINGS) continue;
+        entry->modules[entry->module_count++] = module_world_pos_ring(st, m->ring, m->slot);
+    }
     memcpy(entry->arms, geom.corridors, sizeof(entry->arms[0]) * (size_t)entry->count);
     return entry;
 }
@@ -275,10 +283,13 @@ static bool nav_line_clear_geometry(const world_t *w, vec2 a, vec2 b,
         for (int i = 0; i < layout->count; i++) {
             const geom_corridor_t *arm = &layout->arms[i];
             if (nav_arm_blocked(arm, a, b, clearance)) return false;
-            float radius = STATION_MODULE_COL_RADIUS + clearance;
-            if (v2_dist_sq(arm->b, v2_closest_on_segment(arm->b, a, b)) >= radius * radius)
+        }
+        float radius = STATION_MODULE_COL_RADIUS + clearance;
+        for (int i = 0; i < layout->module_count; i++) {
+            vec2 center = layout->modules[i];
+            if (v2_dist_sq(center, v2_closest_on_segment(center, a, b)) >= radius * radius)
                 continue;
-            vec2 from_module = v2_sub(a, arm->b);
+            vec2 from_module = v2_sub(a, center);
             if (v2_len_sq(from_module) < radius * radius &&
                 v2_dot(from_module, delta) >= 0.0f) continue;
             return false;
@@ -500,9 +511,14 @@ static vec2 nav_station_approach(const world_t *w, nav_search_t *search,
                 }
                 goal = v2_add(nearest, v2_scale(v2_norm(offset), radius + 2.0f));
             }
-            radius = STATION_MODULE_COL_RADIUS + clearance;
-            if (v2_dist_sq(arm->b, goal) < radius * radius)
-                goal = v2_add(arm->b, v2_scale(v2_norm(v2_sub(goal, arm->b)), radius + 2.0f));
+        }
+        float radius = STATION_MODULE_COL_RADIUS + clearance;
+        for (int i = 0; i < layout->module_count; i++) {
+            vec2 center = layout->modules[i];
+            vec2 offset = v2_sub(goal, center);
+            if (v2_len_sq(offset) >= radius * radius) continue;
+            if (v2_len_sq(offset) < 0.01f) offset = v2_sub(center, st->pos);
+            goal = v2_add(center, v2_scale(v2_norm(offset), radius + 2.0f));
         }
     }
     return goal;
