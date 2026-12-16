@@ -172,6 +172,7 @@ static inline void station_build_corridors(const station_t *st, station_geom_t *
     for (int m = 0; m < st->module_count && m < MAX_MODULES_PER_STATION; m++) {
         const station_module_t *mod = &st->modules[m];
         if (suspended[m] || mod->ring < 1 || mod->ring > STATION_NUM_RINGS) continue;
+        if (refinery && (mod->ring == 1 || (mod->ring == 2 && mod->slot == 4))) continue;
         geom_corridor_t *arm = &out->corridors[out->corridor_count++];
         arm->ring = mod->ring;
         arm->b = module_world_pos_ring(st, mod->ring, mod->slot);

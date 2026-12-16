@@ -4518,22 +4518,26 @@ TEST(test_station_geom_emitter_prospect) {
 	/* Circles: dock (half-size) + relay + furnace (ring 1) + ferrite
 	 * intake hopper (ring 2) = 4. */
 	ASSERT_EQ_INT(geom.circle_count, 4);
-    ASSERT_EQ_INT(geom.corridor_count, 4);
+    ASSERT_EQ_INT(geom.corridor_count, 0);
     const station_t *st = &w->stations[0];
     ASSERT_EQ_INT(station_furnace_hopper(st, 2), 3);
-    vec2 midpoint = v2_scale(v2_add(module_world_pos_ring(st, 1, 2),
-                                    module_world_pos_ring(st, 2, 4)), 0.5f);
-    for (int i = 0; i < geom.corridor_count; i++) {
-        const geom_corridor_t *arm = &geom.corridors[i];
-        const station_module_t *module = &st->modules[i];
-        vec2 outer = module_world_pos_ring(st, module->ring, module->slot);
-        vec2 inner = module->ring == 1 ? st->pos : module_world_pos_ring(st, 1, 0);
-        ASSERT(v2_dist_sq(midpoint, station_corridor_closest_point(arm, midpoint)) >
-               STATION_MODULE_COL_RADIUS * STATION_MODULE_COL_RADIUS);
-        ASSERT_EQ_INT(arm->ring, module->ring);
-        ASSERT_EQ_INT(arm->inner_ring, module->ring - 1);
-        ASSERT_EQ_FLOAT(v2_dist_sq(arm->a, inner), 0.0f, 0.001f);
-        ASSERT_EQ_FLOAT(v2_dist_sq(arm->b, outer), 0.0f, 0.001f);
+    ASSERT(station_modules_adjacent(st, 2, 3));
+    vec2 cradle = station_smelt_cradle(st, 2, 3);
+    vec2 petals[6];
+    for (int i = 0; i < 4; i++) petals[i] = geom.circles[i].center;
+    petals[4] = station_refinery_berth_position(st, REFINERY_FRAME_BERTH);
+    petals[5] = station_refinery_berth_position(st, REFINERY_OUTPUT_BERTH);
+    for (int i = 0; i < 6; i++) {
+        ASSERT_EQ_FLOAT(v2_len(v2_sub(petals[i], st->pos)), 80.0f, 0.01f);
+        ASSERT(v2_dist_sq(petals[i], cradle) >= 79.9f * 79.9f);
+        int neighbors = 0;
+        for (int j = 0; j < 6; j++) {
+            if (i == j) continue;
+            float d = v2_len(v2_sub(petals[i], petals[j]));
+            ASSERT(d > 79.9f);
+            if (d < 80.1f) neighbors++;
+        }
+        ASSERT_EQ_INT(neighbors, 2);
     }
 
     /* Docks: 1 dock on ring 1 */

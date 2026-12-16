@@ -254,6 +254,16 @@ vec2 station_hex_offset(int ring, int slot) {
     return hex_offset(station_hex_site(ring, slot));
 }
 
+static vec2 station_local_to_world(const station_t *st, vec2 local) {
+    vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+    return v2_add(st->pos, v2_add(v2_scale(x, local.x), v2_scale(v2(-x.y, x.x), local.y)));
+}
+
+vec2 station_refinery_berth_position(const station_t *st, int berth) {
+    return station_local_to_world(st, hex_offset((cell_coord_t){
+        berth == REFINERY_OUTPUT_BERTH ? 1 : 0, -1}));
+}
+
 static bool fabrication_cluster(const station_t *st) {
     return st->module_count >= 9 &&
            station_module_at(st, 2, 0) == MODULE_LASER_FAB &&
@@ -281,10 +291,10 @@ static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) 
         return true;
     }
     if (!station_has_refinery_cluster(st)) return false;
-    if (ring == 1 && slot == 0) *offset = v2(104, 0);
-    else if (ring == 1 && slot == 1) *offset = v2(-104, 0);
-    else if (ring == 1 && slot == 2) *offset = v2(-90, 104);
-    else if (ring == 2 && slot == 4) *offset = v2(90, 104);
+    if (ring == 1 && slot == 0) *offset = hex_offset((cell_coord_t){1,0});
+    else if (ring == 1 && slot == 1) *offset = hex_offset((cell_coord_t){-1,0});
+    else if (ring == 1 && slot == 2) *offset = hex_offset((cell_coord_t){-1,1});
+    else if (ring == 2 && slot == 4) *offset = hex_offset((cell_coord_t){0,1});
     else return false;
     return true;
 }
@@ -505,10 +515,8 @@ float station_ring_rotation(const station_t *st, int ring) {
 vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return st->pos;
     vec2 offset;
-    if (compact_site(st, ring, slot, &offset)) {
-        vec2 x = v2_from_angle(station_ring_rotation(st, 1));
-        return v2_add(st->pos, v2_add(v2_scale(x, offset.x), v2_scale(v2(-x.y, x.x), offset.y)));
-    }
+    if (compact_site(st, ring, slot, &offset))
+        return station_local_to_world(st, offset);
     float angle = module_angle_ring(st, ring, slot);
     float r = station_has_yard_berths(st) ? yard_site(ring, slot).radius
                                          : STATION_RING_RADIUS[ring];
@@ -571,6 +579,9 @@ vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
         hopper >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
         return st ? st->pos : v2(0, 0);
     const station_module_t *f = &st->modules[furnace], *h = &st->modules[hopper];
+    if (station_has_refinery_cluster(st) && f->ring == 1 && f->slot == 2 &&
+        h->ring == 2 && h->slot == 4)
+        return station_local_to_world(st, hex_offset((cell_coord_t){-1,2}));
     vec2 a = module_world_pos_ring(st, f->ring, f->slot);
     vec2 b = module_world_pos_ring(st, h->ring, h->slot);
     vec2 mid = v2_scale(v2_add(a, b), 0.5f);
@@ -580,9 +591,7 @@ vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
     if (!hex_cradle_site(st, station_hex_site(f->ring, f->slot),
                          station_hex_site(h->ring, h->slot),
                          (cell_coord_t){0,0}, &site)) return mid;
-    vec2 local = hex_offset(site);
-    vec2 x = v2_from_angle(station_ring_rotation(st, 1));
-    return v2_add(st->pos, v2_add(v2_scale(x, local.x), v2_scale(v2(-x.y, x.x), local.y)));
+    return station_local_to_world(st, hex_offset(site));
 }
 
 bool station_module_surface_point_toward(const station_t *st,
