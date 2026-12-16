@@ -4145,6 +4145,7 @@ enum {
     SMOKE_LOOP_STATE_STOCKED_YARD = 62,
     SMOKE_LOOP_STATE_BUILDER_YARD = 63,
     SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
+    SMOKE_LOOP_STATE_EMPTY_FURNACE = 65,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4739,6 +4740,18 @@ static int smoke_apply_loop_state(int state) {
         g.station_view = STATION_VIEW_YARD;
         g.dock_settle_timer = 0.0f;
         return 1;
+    }
+    case SMOKE_LOOP_STATE_EMPTY_FURNACE: {
+        if (!g.world.station_count) return 0;
+        station_t *st = &g.world.stations[0];
+        for (int i = 0; i < st->module_count; i++) {
+            station_module_t *module = &st->modules[i];
+            if (module->type != MODULE_FURNACE) continue;
+            module->active_pulse = 0.0f;
+            module->flow_diag = STATION_FLOW_DIAG_NO_INPUT;
+            return 1;
+        }
+        return 0;
     }
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_ACTIVE:
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_INACTIVE:
