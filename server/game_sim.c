@@ -9024,6 +9024,19 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     int lane = lane_for_column[slot % 11];
 
     float pod_radius = (pod && pod->radius > 0.0f) ? pod->radius : 18.0f;
+    if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
+        int intake = station_furnace_hopper(st, module_idx);
+        if (intake >= 0) {
+            const station_module_t *hopper = &st->modules[intake];
+            vec2 end = module_world_pos_ring(st, hopper->ring, hopper->slot);
+            vec2 axis = v2_norm(v2_sub(end, module_pos));
+            vec2 normal = v2(axis.y, -axis.x);
+            float spacing = 2.0f * pod_radius + 8.0f;
+            float along = lane_for_column[(slot / 2) % 8] * spacing;
+            float across = (80.0f + (slot / 16) * spacing) * (slot % 2 ? -1.0f : 1.0f);
+            return v2_add(module_pos, v2_add(v2_scale(axis, along), v2_scale(normal, across)));
+        }
+    }
     float lane_spacing = compact_lane ? pod_radius * 2.0f + 4.0f
                                       : pod_radius * 2.15f + 6.0f;
     float row_spacing = compact_lane ? pod_radius * 1.55f + 4.0f
