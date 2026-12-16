@@ -5647,7 +5647,9 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
             }
             bool progress_output = npc->input.thrust > 0.0f &&
                                    (align > 0.10f || speed > 40.0f);
-            bool useful_output = target_dist <= 96.0f || progress_output;
+            /* A tow must keep moving through short berth waypoints. */
+            bool station_tow = station_local && npc->ship->towed_scaffold >= 0;
+            bool useful_output = progress_output || (!station_tow && target_dist <= 96.0f);
             if (useful_output) {
                 flight_cmd_t guarded = {
                     .turn = npc->input.turn,
