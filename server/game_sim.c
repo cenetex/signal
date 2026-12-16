@@ -9053,6 +9053,18 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
             return v2_add(module_pos, v2_add(v2_scale(axis, along), v2_scale(normal, across)));
         }
     }
+    if (module->type == MODULE_HOPPER && pod && pod->commodity == COMMODITY_FERRITE_INGOT &&
+        module->commodity == COMMODITY_FERRITE_INGOT && station_has_yard_berths(st)) {
+        /* Fill the open radial lane before spreading toward the yard arms. */
+        int ahead = 0;
+        for (int i = 0; i < slot; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (other->active && other->commodity == pod->commodity &&
+                cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) ahead++;
+        }
+        row = ahead % 6;
+        lane = lane_for_column[ahead / 6];
+    }
     float lane_spacing = compact_lane ? pod_radius * 2.0f + 4.0f
                                       : pod_radius * 2.15f + 6.0f;
     float row_spacing = compact_lane ? pod_radius * 1.55f + 4.0f

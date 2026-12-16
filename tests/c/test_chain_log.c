@@ -2735,6 +2735,8 @@ TEST(test_unattended_prospect_ingots_become_kepler_frames) {
             if (!pod->active || pod->commodity != COMMODITY_FRAME ||
                 cargo_pod_custody_station(pod) != 1 || !pod->manifest_count) continue;
             const cargo_unit_t *frame = &pod->manifest_units[pod->manifest_count - 1];
+            /* The empty shipping shell can also be on this rack. */
+            if (frame->recipe_id != RECIPE_FRAME_BASIC || frame->origin_station != 1) continue;
             chain_cargo_transform_t craft, smelt;
             ASSERT(chain_log_find_cargo_transform(&w->stations[1], frame->pub, &craft));
             ASSERT(craft.type == CHAIN_EVT_CRAFT && craft.event_id > genesis[1]);

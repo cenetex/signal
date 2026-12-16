@@ -6463,6 +6463,8 @@ static void verify_tug_delivery(bool packed) {
     ASSERT(memcmp(delivered->manifest_units, &ingots[1], sizeof(ingots[1])) == 0);
     if (packed) ASSERT(memcmp(&delivered->shell_frame, &shell, sizeof(shell)) == 0);
     ASSERT(cargo_pod_module_tractor_anchor(&w, delivered, 1, inlet, &delivered->pos));
+    vec2 radial = v2_norm(v2_sub(center, yard->pos));
+    ASSERT(fabsf(v2_cross(radial, v2_sub(delivered->pos, center))) < 0.01f);
     delivered->vel = station_ring_point_velocity(yard, m->ring, delivered->pos);
     uint64_t before = yard->chain_event_count;
     sim_step_station_production(&w, 1.0f);
