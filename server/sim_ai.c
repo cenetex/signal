@@ -5647,7 +5647,9 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
             }
             bool progress_output = npc->input.thrust > 0.0f &&
                                    (align > 0.10f || speed > 40.0f);
-            bool useful_output = target_dist <= 96.0f || progress_output;
+            /* A tow must keep moving through short berth waypoints. */
+            bool station_tow = station_local && npc->ship->towed_scaffold >= 0;
+            bool useful_output = progress_output || (!station_tow && target_dist <= 96.0f);
             if (useful_output) {
                 flight_cmd_t guarded = {
                     .turn = npc->input.turn,
@@ -5728,18 +5730,8 @@ static bool resolve_npc_circle(npc_ship_t *npc, vec2 center, float radius) {
     return v2_dist_sq(before, npc->ship->pos) > 0.001f;
 }
 
-/* NPC corridor collision: routed through the shared sim_ship
- * primitive on the embedded ship_t. Returns true on push so the
- * caller can force a nav replan. */
-static bool resolve_npc_annular_sector(npc_ship_t *npc, vec2 center,
-                                        float ring_r, float angle_a, float arc_delta) {
-    vec2 before = npc->ship->pos;
-    (void)resolve_ship_annular_pushback(npc->ship, center, ring_r,
-                                        angle_a, arc_delta);
-    return v2_dist_sq(before, npc->ship->pos) > 0.001f;
-}
-
 static float npc_station_nav_envelope_radius(const station_t *st) {
+    if (station_has_yard_berths(st)) return station_collision_envelope_radius(st) + 100.0f;
     int max_ring = station_max_ring(st);
     float r = (max_ring >= 1 && max_ring <= STATION_NUM_RINGS)
         ? STATION_RING_RADIUS[max_ring] + 220.0f
@@ -5771,6 +5763,15 @@ static vec2 npc_station_entry_inner_target(const station_t *st) {
 
 static vec2 npc_station_entry_stage_target(const station_t *st, vec2 ship_pos,
                                            vec2 want_target) {
+    if (station_has_yard_berths(st)) {
+        float outer = station_collision_envelope_radius(st) + 80.0f;
+        if (v2_dist_sq(ship_pos, st->pos) > outer * outer &&
+            v2_dist_sq(want_target, st->pos) < outer * outer) {
+            vec2 entry = station_entry_target(st, ship_pos);
+            if (v2_dist_sq(ship_pos, entry) > 140.0f * 140.0f) return entry;
+        }
+        return want_target;
+    }
     int outer_ring = station_max_ring(st);
     int road_ring = npc_station_entry_road_ring(st);
     if (outer_ring <= 1 || road_ring <= 0) return want_target;
@@ -5860,7 +5861,8 @@ static bool npc_reached_station_dock_lane(const npc_ship_t *npc,
     float lane_r = 90.0f;
     if (v2_dist_sq(npc->ship->pos, dock_lane) < lane_r * lane_r) return true;
 
-    if (station_max_ring(st) > 1 && v2_len(npc->ship->vel) < 130.0f) {
+    if (!station_has_yard_berths(st) && station_max_ring(st) > 1 &&
+        v2_len(npc->ship->vel) < 130.0f) {
         vec2 outer = station_entry_target(st, npc->ship->pos);
         if (v2_dist_sq(npc->ship->pos, outer) < 130.0f * 130.0f)
             return true;
@@ -5900,35 +5902,10 @@ static void npc_resolve_station_collisions(world_t *w, npc_ship_t *npc) {
             }
         }
 
-        /* Near-module suppression + corridor annular sectors
-         * (matches player collision logic) */
-        float npc_dist = v2_len(v2_sub(npc->ship->pos, st->pos));
-        vec2 npc_delta = v2_sub(npc->ship->pos, st->pos);
-        float npc_ang = fixp_atan2f(npc_delta.y, npc_delta.x);
-
         for (int ci = 0; ci < geom.corridor_count; ci++) {
-            float ring_r = geom.corridors[ci].ring_radius;
-
-            /* Check if NPC is near any module on this corridor's ring */
-            bool near_module = false;
-            if (fabsf(npc_dist - ring_r) < STATION_CORRIDOR_HW + ship_r + STATION_MODULE_COL_RADIUS) {
-                for (int mi = 0; mi < geom.circle_count; mi++) {
-                    if (geom.circles[mi].ring != geom.corridors[ci].ring) continue;
-                    float ang_diff = wrap_angle(npc_ang - geom.circles[mi].angle);
-                    float angular_size = (ring_r > 1.0f) ? (STATION_MODULE_COL_RADIUS + ship_r) / ring_r : 0.0f;
-                    if (fabsf(ang_diff) < angular_size) {
-                        near_module = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!near_module) {
-                if (resolve_npc_annular_sector(npc, geom.center,
-                        ring_r, geom.corridors[ci].angle_a, geom.corridors[ci].arc_delta)) {
-                    any_push = true;
-                }
-            }
+            vec2 before = npc->ship->pos;
+            resolve_ship_corridor_pushback(npc->ship, &geom.corridors[ci]);
+            if (v2_dist_sq(before, npc->ship->pos) > 0.001f) any_push = true;
         }
     }
     /* Any corridor push means our cached A* path is leading us into
@@ -6595,6 +6572,13 @@ static void step_scaffold_tow_contract(world_t *w, npc_ship_t *npc, int n, float
         }, dt, 1.0f);
 
         vec2 approach = station_approach_target(dest, npc->ship->pos);
+        if (npc->home_station >= 0 && npc->home_station < MAX_STATIONS) {
+            const station_t *home = &w->stations[npc->home_station];
+            if (station_has_yard_berths(home) &&
+                npc_point_inside_station_nav_envelope(home, npc->ship->pos) &&
+                !npc_point_inside_station_nav_envelope(home, approach))
+                approach = station_exit_target(home, npc->ship->pos);
+        }
         npc_steer_with_path(w, n, npc, approach, /*thrust_scale=*/0.6f, dt);
         /* Speed cap while towing — heavy load */
         float spd = v2_len(npc->ship->vel);

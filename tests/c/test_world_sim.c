@@ -2636,7 +2636,7 @@ TEST(test_cargo_pod_high_speed_station_impact_destroys_shell) {
     ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FRAME), 0);
 }
 
-TEST(test_cargo_pod_bounces_off_station_corridor_ring) {
+TEST(test_cargo_pod_bounces_off_station_corridor_span) {
     WORLD_DECL;
     world_reset(&w);
     for (int i = 0; i < MAX_NPC_SHIPS; i++) w.npc_ships[i].active = false;
@@ -2650,11 +2650,10 @@ TEST(test_cargo_pod_bounces_off_station_corridor_ring) {
         st->arm_rotation[a] = 0.0f;
     }
 
-    float ang1 = module_angle_ring(st, 1, 1);
-    float ang2 = module_angle_ring(st, 1, 2);
-    float mid_ang = (ang1 + ang2) * 0.5f;
-    float ring_r = STATION_RING_RADIUS[1];
-    vec2 radial = v2(cosf(mid_ang), sinf(mid_ang));
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 midpoint = v2_scale(v2_add(st->pos, relay), 0.5f);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 normal = v2(-axis.y, axis.x);
     int pod_idx = test_spawn_exact_pod(&w, st->pos,
                                        COMMODITY_LASER_MODULE, 1);
     ASSERT(pod_idx >= 0);
@@ -2663,18 +2662,16 @@ TEST(test_cargo_pod_bounces_off_station_corridor_ring) {
      * assertion compares against the pre-step hex support radius. */
     w.cargo_pods[pod_idx].manifest_count = 0;
     w.cargo_pods[pod_idx].spin = 0.0f;
-    float hull_r = cargo_pod_support_radius(&w.cargo_pods[pod_idx], radial);
-    float outer_edge = ring_r + STATION_CORRIDOR_HW + hull_r;
-    w.cargo_pods[pod_idx].pos = v2_add(
-        st->pos, v2_scale(radial, outer_edge - 4.0f));
-    w.cargo_pods[pod_idx].vel = v2_scale(radial, -110.0f);
+    cargo_pod_t *pod = &w.cargo_pods[pod_idx];
+    float edge = STATION_CORRIDOR_HW + cargo_pod_support_radius(pod, normal);
+    pod->pos = v2_add(midpoint, v2_scale(normal, edge - 4.0f));
+    pod->vel = v2_scale(normal, -110.0f);
 
     world_sim_step(&w, SIM_DT);
 
-    ASSERT(w.cargo_pods[pod_idx].active);
-    float dist = v2_len(v2_sub(w.cargo_pods[pod_idx].pos, st->pos));
-    ASSERT(dist >= outer_edge);
-    ASSERT(v2_dot(w.cargo_pods[pod_idx].vel, radial) > 0.0f);
+    ASSERT(pod->active);
+    ASSERT(v2_dot(v2_sub(pod->pos, midpoint), normal) >= edge - 0.001f);
+    ASSERT(v2_dot(pod->vel, normal) > 0.0f);
 }
 
 TEST(test_cargo_pod_bounces_off_outer_ring_module_at_collision_envelope) {
@@ -6099,6 +6096,17 @@ TEST(test_frame_press_accepts_player_towed_ingot_pod_at_press) {
                       fragment_a, 0, &input));
     ASSERT(test_anchor_smelt_unit(&w, 1, &input));
 
+    /* Exercise the local hopper handoff with both cells on the press arm. */
+    int intake = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(intake >= 0);
+    for (int i = 0; i < st->module_count; i++) {
+        if (st->modules[i].ring != 2 || st->modules[i].slot != 3) continue;
+        st->modules[i].ring = st->modules[intake].ring;
+        st->modules[i].slot = st->modules[intake].slot;
+        st->modules[intake].ring = 2;
+        st->modules[intake].slot = 3;
+        break;
+    }
     vec2 press_pos = module_world_pos_ring(
         st, st->modules[press_idx].ring, st->modules[press_idx].slot);
     vec2 ferrite_hopper_pos = st->pos;
@@ -13211,7 +13219,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_station_dock_tractor_clears_after_pod_moves_out_of_range);
     RUN(test_station_dock_adopts_finished_output_pod_for_market);
     RUN(test_cargo_pod_high_speed_station_impact_destroys_shell);
-    RUN(test_cargo_pod_bounces_off_station_corridor_ring);
+    RUN(test_cargo_pod_bounces_off_station_corridor_span);
     RUN(test_cargo_pod_bounces_off_outer_ring_module_at_collision_envelope);
     RUN(test_cargo_pod_collision_inherits_rotating_module_velocity);
     RUN(test_cargo_pod_bounces_off_asteroid);

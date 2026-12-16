@@ -76,6 +76,7 @@ static bool autopilot_furnace_allowed_for_fragment(const asteroid_t *fragment,
 
 static float autopilot_station_outer_nav_radius(const station_t *st) {
     if (!st) return 0.0f;
+    if (station_has_yard_berths(st)) return station_collision_envelope_radius(st);
     float r = fmaxf(st->radius, st->dock_radius);
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *m = &st->modules[i];
@@ -536,14 +537,7 @@ static vec2 autopilot_station_exit_target(const station_t *st, vec2 from) {
     vec2 lane = station_exit_target(st, from);
     vec2 rel = v2_sub(lane, st->pos);
     float lane_r = v2_len(rel);
-    float outer_r = fmaxf(st->radius, st->dock_radius);
-    for (int i = 0; i < st->module_count; i++) {
-        const station_module_t *m = &st->modules[i];
-        if (m->scaffold) continue;
-        if (m->ring >= 1 && m->ring <= STATION_NUM_RINGS)
-            outer_r = fmaxf(outer_r, STATION_RING_RADIUS[m->ring]);
-    }
-
+    float outer_r = autopilot_station_outer_nav_radius(st);
     if (lane_r < outer_r + 140.0f)
         return lane;
     if (lane_r < 1.0f)

@@ -1645,39 +1645,30 @@ TEST(test_asteroid_collision_uses_deterministic_length_reference) {
     ASSERT_EQ_FLOAT(w.asteroids[1].vel.y, 4.0f, 0.001f);
 }
 
-TEST(test_asteroid_station_corridor_uses_deterministic_angle_reference) {
+TEST(test_asteroid_station_corridor_uses_deterministic_normal) {
     WORLD_DECL;
     world_reset(&w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
     for (int s = 1; s < MAX_STATIONS; s++) w.stations[s].pos = v2(100000.0f, 100000.0f);
 
-    station_geom_t geom;
-    station_build_geom(&w.stations[0], &geom);
-    const geom_corridor_t *picked = NULL;
-    const float radius = 5.0f;
-    for (int i = 0; i < geom.corridor_count; i++) {
-        const geom_corridor_t *cor = &geom.corridors[i];
-        float angular_size = (STATION_MODULE_COL_RADIUS + radius) / cor->ring_radius;
-        if (cor->arc_delta * 0.5f > angular_size + 0.05f) {
-            picked = cor;
-            break;
-        }
-    }
-    ASSERT(picked != NULL);
-
-    float angle = picked->angle_a + picked->arc_delta * 0.5f;
-    vec2 radial = v2_from_angle(angle);
+    const station_t *st = &w.stations[0];
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 midpoint = v2_scale(v2_add(st->pos, relay), 0.5f);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 normal = v2(-axis.y, axis.x);
     asteroid_t *a = &w.asteroids[0];
     a->active = true;
     a->tier = ASTEROID_TIER_M;
-    a->radius = radius;
-    a->pos = v2_add(geom.center, v2_scale(radial, picked->ring_radius + 5.0f));
-    a->vel = v2_scale(radial, -8.0f);
+    a->radius = 5.0f;
+    a->pos = v2_add(midpoint, v2_scale(normal, 5.0f));
+    a->vel = v2_scale(normal, -8.0f);
 
     resolve_asteroid_station_collisions(&w);
 
-    float expected_r = picked->ring_radius + STATION_CORRIDOR_HW + radius + 1.0f;
-    ASSERT_EQ_FLOAT(v2_len(v2_sub(a->pos, geom.center)), expected_r, 0.001f);
+    float edge = STATION_CORRIDOR_HW + a->radius + 1.0f;
+    vec2 expected = v2_add(midpoint, v2_scale(normal, edge));
+    ASSERT_EQ_FLOAT(a->pos.x, expected.x, 0.001f);
+    ASSERT_EQ_FLOAT(a->pos.y, expected.y, 0.001f);
     ASSERT_EQ_FLOAT(v2_len(a->vel), 0.0f, 0.001f);
     ASSERT(a->net_dirty);
 }
@@ -2968,7 +2959,7 @@ void register_bug_regression_batch5_tests(void) {
     RUN(test_static_circle_coincident_centers_keep_unit_normal);
     RUN(test_asteroid_collision_coincident_centers_keep_bounded_impulse);
     RUN(test_asteroid_collision_uses_deterministic_length_reference);
-    RUN(test_asteroid_station_corridor_uses_deterministic_angle_reference);
+    RUN(test_asteroid_station_corridor_uses_deterministic_normal);
     RUN(test_bug43_fracture_children_inside_station);
     RUN(test_bug44_gravity_collision_oscillation);
     RUN(test_bug45_player_only_still_mines);

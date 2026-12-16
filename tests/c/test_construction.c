@@ -4374,139 +4374,86 @@ TEST(test_238_module_circle_blocks_player) {
     ASSERT(dist >= min_allowed - 2.0f);
 }
 
-TEST(test_238_corridor_blocks_radial_approach) {
-    /* Corridor between relay@1 and furnace@2 on ring 1 of station 0.
-     * Dock@0 is skipped, so the relay-furnace corridor should block.
-     * Approach radially — should be pushed out. */
+static vec2 relay_arm_midpoint(const station_t *st, vec2 *normal) {
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    *normal = v2(-axis.y, axis.x);
+    return v2_scale(v2_add(st->pos, relay), 0.5f);
+}
+
+TEST(test_238_corridor_blocks_crossing) {
     WORLD_HEAP w = setup_collision_world_heap();
-    
-    vec2 st_pos = w->stations[0].pos;
-
-    /* Midpoint angle between slot 1 and slot 2 on ring 1 (accounts for ring_offset) */
-    float ang1 = module_angle_ring(&w->stations[0], 1, 1);
-    float ang2 = module_angle_ring(&w->stations[0], 1, 2);
-    float mid_ang = (ang1 + ang2) * 0.5f;
-    float ring_r = 180.0f; /* STATION_RING_RADIUS[1] */
-
-    /* Place player at the ring radius at the corridor midpoint, approaching inward */
-    w->players[0].ship->pos = v2_add(st_pos, v2(cosf(mid_ang) * (ring_r + 60.0f), sinf(mid_ang) * (ring_r + 60.0f)));
-    vec2 inward = v2_norm(v2_sub(st_pos, w->players[0].ship->pos));
-    w->players[0].ship->vel = v2_scale(inward, 300.0f);
-
-    for (int i = 0; i < 120; i++)
+    vec2 normal;
+    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
+    ship_t *ship = w->players[0].ship;
+    ship->pos = v2_add(midpoint, v2_scale(normal, 60.0f));
+    ship->vel = v2_scale(normal, -150.0f);
+    for (int i = 0; i < 90; i++)
         world_sim_step(w, SIM_DT);
-
-    /* Player should have been pushed to outer edge of corridor band.
-     * Corridor outer edge = ring_r + CORRIDOR_HW + ship_r */
-    float dist_from_center = v2_len(v2_sub(w->players[0].ship->pos, st_pos));
-    float corridor_hw = 10.0f; /* CORRIDOR_HW */
-    float ship_r = HULL_DEFS[HULL_CLASS_MINER].ship_radius;
-    float outer_edge = ring_r + corridor_hw + ship_r;
-    /* Player should be at or beyond the outer edge (pushed out) */
-    ASSERT(dist_from_center >= outer_edge - 2.0f);
+    float distance = v2_dot(v2_sub(ship->pos, midpoint), normal);
+    ASSERT(distance >= STATION_CORRIDOR_HW + ship_hull_def(ship)->ship_radius - 1.0f);
+    ASSERT(distance < 60.0f);
 }
 
 TEST(test_238_fragment_collides_with_corridor_wall) {
     WORLD_HEAP w = setup_collision_world_heap();
-
-    vec2 st_pos = w->stations[0].pos;
-    float ang1 = module_angle_ring(&w->stations[0], 1, 1);
-    float ang2 = module_angle_ring(&w->stations[0], 1, 2);
-    float mid_ang = (ang1 + ang2) * 0.5f;
-    float ring_r = STATION_RING_RADIUS[1];
-    float radius = 8.0f;
-
+    vec2 normal;
+    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
     asteroid_t *a = &w->asteroids[0];
     a->active = true;
     a->tier = ASTEROID_TIER_S;
-    a->radius = radius;
+    a->radius = 8.0f;
     a->hp = 10.0f;
     a->max_hp = 10.0f;
-    a->pos = v2_add(st_pos, v2(cosf(mid_ang) * (ring_r + STATION_CORRIDOR_HW + radius - 3.0f),
-                               sinf(mid_ang) * (ring_r + STATION_CORRIDOR_HW + radius - 3.0f)));
-    vec2 radial = v2_norm(v2_sub(a->pos, st_pos));
-    a->vel = v2_scale(radial, -100.0f);
+    float edge = STATION_CORRIDOR_HW + a->radius;
+    a->pos = v2_add(midpoint, v2_scale(normal, edge - 3.0f));
+    a->vel = v2_scale(normal, -100.0f);
 
     resolve_asteroid_station_collisions(w);
-
-    float dist_from_center = v2_len(v2_sub(a->pos, st_pos));
-    float outer_edge = ring_r + STATION_CORRIDOR_HW + radius;
-    ASSERT(dist_from_center >= outer_edge);
-    ASSERT(v2_dot(a->vel, radial) >= -0.01f);
+    ASSERT(v2_dot(v2_sub(a->pos, midpoint), normal) >= edge);
+    ASSERT(v2_dot(a->vel, normal) >= -0.01f);
 }
 
 TEST(test_238_dock_gap_allows_entry) {
-    /* Rings are intentionally always open — the wrap-around corridor
-     * is never emitted, so the largest empty arc is the entry gap.
-     * Prospect ring 1: dock@0, relay@1, furnace@2. Corridors are
-     * dock→relay and relay→furnace. The open gap is from furnace@2
-     * (240°) wrapping back to dock@0 (0°/360°), midpoint ~300°. */
     WORLD_HEAP w = setup_collision_world_heap();
-
-    vec2 st_pos = w->stations[0].pos;
-    float ring_r = 180.0f; /* STATION_RING_RADIUS[1] */
-
-    float furnace_ang = module_angle_ring(&w->stations[0], 1, 2);
-    /* Forward arc from slot 2 around to slot 0 spans (3-2+0)/3 of
-     * the circle = 1/3 = 120°. Midpoint sits 60° past furnace. */
-    float gap_mid = furnace_ang + (TWO_PI_F / 3.0f) * 0.5f;
-    vec2 outside = v2_add(st_pos, v2(cosf(gap_mid) * (ring_r + 80.0f), sinf(gap_mid) * (ring_r + 80.0f)));
-    vec2 inside_target = v2_add(st_pos, v2(cosf(gap_mid) * (ring_r - 80.0f), sinf(gap_mid) * (ring_r - 80.0f)));
-
-    w->players[0].ship->pos = outside;
-    vec2 dir = v2_norm(v2_sub(inside_target, outside));
-    w->players[0].ship->vel = v2_scale(dir, 200.0f);
-
+    const station_t *st = &w->stations[0];
+    float gap = module_angle_ring(st, 1, 2) + PI_F / 3.0f;
+    vec2 outward = v2_from_angle(gap);
+    ship_t *ship = w->players[0].ship;
+    ship->pos = v2_add(st->pos, v2_scale(outward, STATION_RING_RADIUS[1] + 80.0f));
+    ship->vel = v2_scale(outward, -200.0f);
     for (int i = 0; i < 120; i++)
         world_sim_step(w, SIM_DT);
-
-    float dist_from_center = v2_len(v2_sub(w->players[0].ship->pos, st_pos));
-    ASSERT(dist_from_center < ring_r);
+    ASSERT(v2_len(v2_sub(ship->pos, st->pos)) < STATION_RING_RADIUS[1]);
 }
 
-TEST(test_238_corridor_angular_edge_no_clip) {
-    /* Corridor between relay@1 and furnace@2 on ring 1.
-     * Approach at the angular edge near the furnace end — should not clip through. */
+TEST(test_238_corridor_endpoint_no_clip) {
     WORLD_HEAP w = setup_collision_world_heap();
-    
-    vec2 st_pos = w->stations[0].pos;
-    float ring_r = 180.0f; /* STATION_RING_RADIUS[1] */
-
-    /* Furnace at slot 2 on ring 1 — approach from just before its angle */
-    float slot2_ang = module_angle_ring(&w->stations[0], 1, 2);
-    float test_ang = slot2_ang - 0.02f; /* just inside corridor end */
-    w->players[0].ship->pos = v2_add(st_pos, v2(cosf(test_ang) * (ring_r + 50.0f), sinf(test_ang) * (ring_r + 50.0f)));
-    vec2 inward = v2_norm(v2_sub(st_pos, w->players[0].ship->pos));
-    w->players[0].ship->vel = v2_scale(inward, 300.0f);
-
+    station_t *st = &w->stations[0];
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 normal = v2(-axis.y, axis.x);
+    ship_t *ship = w->players[0].ship;
+    ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 35.0f)), v2_scale(normal, 60.0f));
+    ship->vel = v2_scale(normal, -150.0f);
     for (int i = 0; i < 60; i++)
         world_sim_step(w, SIM_DT);
-
-    float dist = v2_len(v2_sub(w->players[0].ship->pos, st_pos));
-    float ship_r = HULL_DEFS[HULL_CLASS_MINER].ship_radius;
-    float outer_edge = ring_r + 10.0f + ship_r;
-    ASSERT(dist >= outer_edge - 2.0f);
+    float radius = ship_hull_def(ship)->ship_radius;
+    ASSERT(v2_len(v2_sub(ship->pos, relay)) >= STATION_MODULE_COL_RADIUS + radius - 1.0f);
+    ASSERT(v2_dot(v2_sub(ship->pos, relay), normal) >= STATION_CORRIDOR_HW + radius - 1.0f);
 }
 
 TEST(test_238_module_corridor_junction_no_jitter) {
-    /* Place player at the junction between a module circle and a corridor arc.
-     * Run 240 ticks. Ship should settle — not oscillate between collision handlers. */
     WORLD_HEAP w = setup_collision_world_heap();
-    
-    vec2 st_pos = w->stations[0].pos;
-    float ring_r = 340.0f;
-
-    /* Stop ring rotation so module positions are stable during test */
-    w->stations[0].arm_speed[0] = 0.0f;
-    w->stations[0].arm_speed[1] = 0.0f;
-    w->stations[0].arm_rotation[0] = 0.0f;
-    w->stations[0].arm_rotation[1] = 0.0f;
-
-    /* Furnace at slot 2 on ring 2 — get actual module angle */
-    float mod_ang = module_angle_ring(&w->stations[0], 2, 2);
-    /* Place ship just corridor-side of the module at the ring radius */
-    float junction_ang = mod_ang - 0.05f;
-    w->players[0].ship->pos = v2_add(st_pos, v2(cosf(junction_ang) * ring_r, sinf(junction_ang) * ring_r));
+    station_t *st = &w->stations[0];
+    for (int i = 0; i < MAX_ARMS; i++) {
+        st->arm_speed[i] = 0.0f;
+        st->arm_omega[i] = 0.0f;
+    }
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 normal = v2(-axis.y, axis.x);
+    w->players[0].ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 35.0f)), v2_scale(normal, 15.0f));
     w->players[0].ship->vel = v2(0.0f, 0.0f);
 
     /* Record position every 30 ticks, check for oscillation */
@@ -4527,44 +4474,28 @@ TEST(test_238_module_corridor_junction_no_jitter) {
     ASSERT(max_drift < 5.0f);
 }
 
-TEST(test_238_invisible_wall_repro) {
-    /* The original bug: player flying parallel to a corridor at the inflated
-     * collision distance bounces off "nothing visible".
-     * Test: fly tangentially just outside the visual corridor width (ring_r + hw)
-     * but inside the collision band (ring_r + hw + ship_r). Should collide. */
+TEST(test_238_removed_arc_allows_ship_and_fragment) {
     WORLD_HEAP w = setup_collision_world_heap();
-    /* Suppress chunk materialization so terrain doesn't interfere with collision test */
-    w->field_spawn_timer = -9999.0f;
+    station_t *st = &w->stations[0];
+    vec2 outward = v2_from_angle(module_angle_ring(st, 1, 1) + PI_F / 3.0f);
+    vec2 gap = v2_add(st->pos, v2_scale(outward, STATION_RING_RADIUS[1]));
+    asteroid_t *a = &w->asteroids[0];
+    a->active = true;
+    a->tier = ASTEROID_TIER_S;
+    a->radius = 8.0f;
+    a->pos = gap;
+    a->vel = v2_scale(outward, -50.0f);
+    resolve_asteroid_station_collisions(w);
+    ASSERT_EQ_FLOAT(v2_dist_sq(a->pos, gap), 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(v2_dot(a->vel, outward), -50.0f, 0.01f);
+    a->active = false;
 
-    vec2 st_pos = w->stations[0].pos;
-    float ring_r = 340.0f;
-    float corridor_hw = 10.0f;
-    (void)HULL_DEFS; /* ship_r available if needed */
-
-    /* Midpoint of corridor between slot 1 and slot 2 */
-    float mid_ang = TWO_PI_F * 1.5f / 6.0f;
-    /* Place at ring_r + corridor_hw + 5 (inside collision band but outside visual) */
-    float test_r = ring_r + corridor_hw + 5.0f; /* between visual edge and collision edge */
-    w->players[0].ship->pos = v2_add(st_pos, v2(cosf(mid_ang) * test_r, sinf(mid_ang) * test_r));
-    /* Fly tangentially (no radial component) */
-    vec2 radial = v2_norm(v2_sub(w->players[0].ship->pos, st_pos));
-    vec2 tangent = v2(-radial.y, radial.x);
-    w->players[0].ship->vel = v2_scale(tangent, 200.0f);
-
-    vec2 start_pos = w->players[0].ship->pos;
-    for (int i = 0; i < 60; i++)
+    ship_t *ship = w->players[0].ship;
+    ship->pos = v2_add(gap, v2_scale(outward, 60.0f));
+    ship->vel = v2_scale(outward, -160.0f);
+    for (int i = 0; i < 100; i++)
         world_sim_step(w, SIM_DT);
-
-    /* The ship is inside the collision band (ring_r+hw+ship_r) but outside
-     * the visual corridor (ring_r+hw). This IS the "invisible wall" —
-     * the collision is correct (ship has physical radius) but the visual
-     * doesn't show it. Verify the collision fires: ship should be pushed outward. */
-    float start_r = v2_len(v2_sub(start_pos, st_pos));
-    float end_r = v2_len(v2_sub(w->players[0].ship->pos, st_pos));
-    /* Ship should have been pushed outward (end_r >= start_r) because it was
-     * inside the collision band. If this FAILS, the collision isn't detecting
-     * the ship at this distance. */
-    ASSERT(end_r >= start_r - 1.0f);
+    ASSERT(v2_dot(v2_sub(ship->pos, gap), outward) < -30.0f);
 }
 
 TEST(test_station_geom_emitter_prospect) {
@@ -4587,9 +4518,19 @@ TEST(test_station_geom_emitter_prospect) {
 	/* Circles: dock (half-size) + relay + furnace (ring 1) + ferrite
 	 * intake hopper (ring 2) = 4. */
 	ASSERT_EQ_INT(geom.circle_count, 4);
-    /* Corridors: ring 1 = 3 modules → 2 corridors. Ring 2 has only one
-     * module so no within-ring corridor. */
-    ASSERT_EQ_INT(geom.corridor_count, 2);
+    ASSERT_EQ_INT(geom.corridor_count, 4);
+    const station_t *st = &w->stations[0];
+    vec2 furnace = module_world_pos_ring(st, 1, 2);
+    for (int i = 0; i < geom.corridor_count; i++) {
+        const geom_corridor_t *arm = &geom.corridors[i];
+        const station_module_t *module = &st->modules[i];
+        vec2 outer = module_world_pos_ring(st, module->ring, module->slot);
+        vec2 inner = module->ring == 1 ? st->pos : furnace;
+        ASSERT_EQ_INT(arm->ring, module->ring);
+        ASSERT_EQ_INT(arm->inner_ring, module->ring - 1);
+        ASSERT_EQ_FLOAT(v2_dist_sq(arm->a, inner), 0.0f, 0.001f);
+        ASSERT_EQ_FLOAT(v2_dist_sq(arm->b, outer), 0.0f, 0.001f);
+    }
 
     /* Docks: 1 dock on ring 1 */
     ASSERT_EQ_INT(geom.dock_count, 1);
@@ -7995,12 +7936,12 @@ void register_construction_collision238_tests(void) {
     TEST_SECTION("\nCollision accuracy (#238):\n");
     RUN(test_238_station_core_blocks_player);
     RUN(test_238_module_circle_blocks_player);
-    RUN(test_238_corridor_blocks_radial_approach);
+    RUN(test_238_corridor_blocks_crossing);
     RUN(test_238_fragment_collides_with_corridor_wall);
     RUN(test_238_dock_gap_allows_entry);
-    RUN(test_238_corridor_angular_edge_no_clip);
+    RUN(test_238_corridor_endpoint_no_clip);
     RUN(test_238_module_corridor_junction_no_jitter);
-    RUN(test_238_invisible_wall_repro);
+    RUN(test_238_removed_arc_allows_ship_and_fragment);
 }
 
 void register_construction_station_geom_tests(void) {

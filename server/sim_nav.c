@@ -22,15 +22,9 @@ typedef struct {
     vec2 pos;
 } nav_node_t;
 
-/* Extended graph node: position + optional precomputed edge info. */
 typedef struct {
     nav_node_t nodes[NAV_MAX_NODES];
     int count;
-    /* Precomputed edge bitfield: edge_ok[i] has bit j set if nodes
-     * i and j are pre-validated (skip nav_line_clear). Only used for
-     * station-internal edges injected by the precomputed nav mesh. */
-    uint64_t edge_ok[NAV_MAX_NODES]; /* NAV_MAX_NODES <= 96, need 2 words */
-    uint64_t edge_ok_hi[NAV_MAX_NODES]; /* bits 64..95 */
 } nav_graph_t;
 
 /* ------------------------------------------------------------------ */
@@ -44,7 +38,6 @@ typedef struct {
 enum {
     /* 8 exterior + dock pairs + per-ring open-gap pairs. */
     SNAV_MAX_NODES = 48,
-    SNAV_MAX_EDGES = 128,
 };
 
 typedef enum {
@@ -63,14 +56,8 @@ typedef struct {
 } snav_node_t;
 
 typedef struct {
-    uint8_t a, b;
-} snav_edge_t;
-
-typedef struct {
     snav_node_t nodes[SNAV_MAX_NODES];
     int         node_count;
-    snav_edge_t edges[SNAV_MAX_EDGES];
-    int         edge_count;
     bool        valid;  /* false = needs rebuild */
 } station_nav_t;
 
@@ -87,43 +74,55 @@ static vec2 snav_node_world_pos(const station_t *st, const snav_node_t *n) {
     return v2_add(st->pos, v2_scale(v2_from_angle(n->angle), n->radius));
 }
 
-static bool station_ring_angle_blocked(const station_t *st, int ring,
-                                       float angle, float clearance) {
-    if (!st || ring < 1 || ring > STATION_NUM_RINGS) return false;
-    float ring_r = STATION_RING_RADIUS[ring];
+/* Link endpoints move independently. Cache the current arms for one search,
+ * and validate every edge against this layout. */
+typedef struct {
+    const station_t *station;
+    geom_corridor_t arms[STATION_GEOM_MAX_CORRIDORS];
+    int count;
+} nav_arms_t;
 
-    /* Dock slots are intentionally passable. This mirrors the path
-     * validator's legacy behavior and keeps dock approach lanes open. */
-    for (int mi = 0; mi < st->module_count; mi++) {
-        if (st->modules[mi].ring != ring) continue;
-        if (st->modules[mi].type != MODULE_DOCK) continue;
-        if (st->modules[mi].scaffold) continue;
-        float dock_ang = module_angle_ring(st, ring, st->modules[mi].slot);
-        int slots_n = STATION_RING_SLOTS[ring];
-        float slot_arc = (slots_n > 0) ? (TWO_PI_F / (float)slots_n) : TWO_PI_F;
-        if (fabsf(wrap_angle(angle - dock_ang)) < slot_arc * 0.35f)
-            return false;
+typedef struct {
+    nav_arms_t stations[4];
+    int count;
+} nav_search_t;
+
+static const nav_arms_t *nav_station_arms(const station_t *st, nav_search_t *search,
+                                         nav_arms_t *scratch) {
+    nav_arms_t *entry = scratch;
+    if (search) {
+        for (int i = 0; i < search->count; i++)
+            if (search->stations[i].station == st) return &search->stations[i];
+        if (search->count < (int)(sizeof(search->stations) / sizeof(search->stations[0])))
+            entry = &search->stations[search->count++];
     }
-
-    for (int mi = 0; mi < st->module_count; mi++) {
-        if (st->modules[mi].ring != ring) continue;
-        if (st->modules[mi].type == MODULE_DOCK) continue;
-        if (st->modules[mi].scaffold) continue;
-        float mod_ang = module_angle_ring(st, ring, st->modules[mi].slot);
-        float ang_size = (STATION_MODULE_COL_RADIUS + clearance) / ring_r;
-        if (fabsf(wrap_angle(angle - mod_ang)) < ang_size)
-            return true;
-    }
-
     station_geom_t geom;
-    station_build_geom(st, &geom);
-    for (int co = 0; co < geom.corridor_count; co++) {
-        if (geom.corridors[co].ring != ring) continue;
-        if (angle_in_arc(angle, geom.corridors[co].angle_a,
-                         geom.corridors[co].arc_delta) >= 0.0f)
-            return true;
+    station_build_corridors(st, &geom);
+    entry->station = st;
+    entry->count = geom.corridor_count;
+    memcpy(entry->arms, geom.corridors, sizeof(entry->arms[0]) * (size_t)entry->count);
+    return entry;
+}
+
+static bool nav_arm_blocked(const geom_corridor_t *arm, vec2 a, vec2 b,
+                            float clearance) {
+    vec2 route = v2_sub(b, a);
+    vec2 span = v2_sub(arm->b, arm->a);
+    vec2 offset = v2_sub(arm->a, a);
+    float cross = v2_cross(route, span);
+    if (fabsf(cross) > 0.0001f) {
+        float t = v2_cross(offset, span) / cross;
+        float u = v2_cross(offset, route) / cross;
+        if (t > 0.0f && t < 1.0f && u >= 0.0f && u <= 1.0f) return true;
     }
-    return false;
+    float radius = STATION_CORRIDOR_HW + clearance;
+    vec2 from_arm = v2_sub(a, station_corridor_closest_point(arm, a));
+    if (v2_len_sq(from_arm) < radius * radius && v2_dot(from_arm, route) >= 0.0f)
+        return false;
+    if (v2_dist_sq(arm->a, v2_closest_on_segment(arm->a, a, b)) < radius * radius ||
+        v2_dist_sq(arm->b, v2_closest_on_segment(arm->b, a, b)) < radius * radius)
+        return true;
+    return v2_dist_sq(b, station_corridor_closest_point(arm, b)) < radius * radius;
 }
 
 static nav_path_t s_npc_paths[MAX_NPC_SHIPS];
@@ -165,7 +164,7 @@ void nav_force_replan(nav_path_t *path) {
     path->age = 999.0f;
 }
 
-/* Test if a line segment a->b is clear of station ring walls and large
+/* Test if a line segment a->b is clear of station arms and large
  * asteroids. Returns a simple boolean.
  *
  * Asteroid checks use the spatial grid to avoid scanning ALL asteroids.
@@ -173,7 +172,8 @@ void nav_force_replan(nav_path_t *path) {
  * asteroid radius + clearance margin) and only test asteroids in those
  * cells. */
 static bool nav_line_clear_geometry(const world_t *w, vec2 a, vec2 b,
-                                           float clearance, bool include_asteroids) {
+                                    float clearance, bool include_asteroids,
+                                    nav_search_t *search) {
     /* Defensive: reject non-finite endpoints. A single corrupt station
      * pos (NaN from a partially-overwritten save) used to blow
      * spatial_grid_cell into a multi-billion-cell sweep and hang the
@@ -246,9 +246,9 @@ static bool nav_line_clear_geometry(const world_t *w, vec2 a, vec2 b,
     for (int s = 0; s < MAX_STATIONS; s++) {
         const station_t *st = &w->stations[s];
         if (!station_collides(st)) continue;
-        float st_d = v2_dist_sq(st->pos, a);
-        float max_r = 600.0f; /* conservative max ring + margin */
-        if (st_d > (seg_len + max_r) * (seg_len + max_r)) continue;
+        float reach = station_collision_envelope_radius(st) + clearance;
+        if (v2_dist_sq(st->pos, v2_closest_on_segment(st->pos, a, b)) > reach * reach)
+            continue;
 
         /* Core circle. Treat the core as blocked for through-routes, but
          * don't trap a route whose start or goal is already inside the
@@ -270,80 +270,37 @@ static bool nav_line_clear_geometry(const world_t *w, vec2 a, vec2 b,
             }
         }
 
-        /* Ring walls: ray-circle intersection for each ring */
-        for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
-            float ring_r = STATION_RING_RADIUS[ring];
-            /* Check if any module exists on this ring */
-            bool has_modules = false;
-            for (int mi = 0; mi < st->module_count; mi++)
-                if (st->modules[mi].ring == ring) { has_modules = true; break; }
-            if (!has_modules) continue;
-
-            vec2 lp = v2_sub(a, st->pos);
-            float bb = 2.0f * v2_dot(lp, fwd);
-            float cc = v2_len_sq(lp) - ring_r * ring_r;
-            float disc = bb * bb - 4.0f * cc;
-            if (disc < 0.0f) continue;
-            float sqd = fixp_sqrtf(disc);
-            float t1 = (-bb - sqd) * 0.5f;
-            float t2 = (-bb + sqd) * 0.5f;
-            /* Check both intersection points */
-            for (int ti = 0; ti < 2; ti++) {
-                float t = (ti == 0) ? t1 : t2;
-                if (t < 0.0f || t > seg_len) continue;
-                vec2 cross_local = v2_add(lp, v2_scale(fwd, t));
-                float cross_ang = fixp_atan2f(cross_local.y, cross_local.x);
-                if (station_ring_angle_blocked(st, ring, cross_ang, clearance))
-                    return false;
-            }
+        nav_arms_t scratch;
+        const nav_arms_t *layout = nav_station_arms(st, search, &scratch);
+        for (int i = 0; i < layout->count; i++) {
+            const geom_corridor_t *arm = &layout->arms[i];
+            if (nav_arm_blocked(arm, a, b, clearance)) return false;
+            float radius = STATION_MODULE_COL_RADIUS + clearance;
+            if (v2_dist_sq(arm->b, v2_closest_on_segment(arm->b, a, b)) >= radius * radius)
+                continue;
+            vec2 from_module = v2_sub(a, arm->b);
+            if (v2_len_sq(from_module) < radius * radius &&
+                v2_dot(from_module, delta) >= 0.0f) continue;
+            return false;
         }
     }
     return true;
 }
 
 static bool nav_line_clear(const world_t *w, vec2 start, vec2 goal, float clearance) {
-    return nav_line_clear_geometry(w, start, goal, clearance, true);
+    return nav_line_clear_geometry(w, start, goal, clearance, true, NULL);
 }
 
 bool nav_station_segment_clear(const world_t *w, vec2 start, vec2 goal,
                                float clearance) {
-    return nav_line_clear_geometry(w, start, goal, clearance, false);
+    return nav_line_clear_geometry(w, start, goal, clearance, false, NULL);
 }
 
 bool nav_segment_clear(const world_t *w, vec2 start, vec2 goal, float clearance) {
     return nav_line_clear(w, start, goal, clearance);
 }
 
-/* ------------------------------------------------------------------ */
-/* station_build_nav — precompute navigable road network for a station */
-/* ------------------------------------------------------------------ */
-/* Nodes:
- *   - Per dock: outer waypoint (ring_r + 100) and inner (ring_r - 60), both RING,
- *     offset to the dock gap lane instead of the dock module body.
- *   - Per occupied ring: outer/inner waypoints through the ring's open
- *     wrap gap, so stations with inner docks and rotating outer rings
- *     still expose a roadway through the station wall.
- *   - 8 exterior waypoints around the outermost ring (FIXED, every 45 deg)
- *
- * Edges: every pair of nodes is tested with nav_line_clear. Validated
- * pairs are stored so the A* graph can skip the expensive check later,
- * but only when the nodes share a frame of reference. Cross-ring edges
- * are validated at query time because each ring can rotate independently.
- *
- * Must be called after module changes (activation, placement, init). */
-void station_build_nav(const world_t *w, int station_idx) {
-    const station_t *st = &w->stations[station_idx];
-    station_nav_t *nav = &s_station_nav[station_idx];
-    nav->node_count = 0;
-    nav->edge_count = 0;
-    nav->valid = false;
-
-    if (!station_collides(st)) return;
-    /* Defensive: a NaN/inf station position propagates through the whole
-     * nav graph and locks the server up for any later pathing. Skip the
-     * rebuild and keep `valid = false` so A* falls back to direct-line. */
-    if (!isfinite(st->pos.x) || !isfinite(st->pos.y)) return;
-
+static void nav_add_station_lanes(const station_t *st, station_nav_t *nav) {
     /* --- Add dock inner/outer pairs (RING) --- */
     for (int mi = 0; mi < st->module_count && nav->node_count < SNAV_MAX_NODES - 2; mi++) {
         if (st->modules[mi].type != MODULE_DOCK) continue;
@@ -396,12 +353,55 @@ void station_build_nav(const world_t *w, int station_idx) {
         }
     }
 
-    /* --- Add 8 exterior waypoints around outermost occupied ring (FIXED) --- */
+}
+
+static void nav_add_yard_lanes(station_nav_t *nav, float outer_radius) {
+    for (int arm = 0; arm < 3; arm++) {
+        snav_node_t lane = {
+            .kind = SNAV_RING, .ring = 1, .slot = arm, .angle = -PI_F / 3.0f,
+            .radius = outer_radius + 160.0f - STATION_RING_RADIUS[1],
+        };
+        nav->nodes[nav->node_count++] = lane;
+        lane.radius = 80.0f;
+        nav->nodes[nav->node_count++] = lane;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* station_build_nav — precompute navigable road network for a station */
+/* ------------------------------------------------------------------ */
+/* Nodes:
+ *   - Per dock: outer waypoint (ring_r + 100) and inner (ring_r - 60), both RING,
+ *     offset to the dock gap lane instead of the dock module body.
+ *   - Per occupied ring: outer/inner waypoints through the ring's open
+ *     wrap gap, so stations with inner docks and rotating outer rings
+ *     still expose a roadway through the station wall.
+ *   - 8 exterior waypoints around the outermost ring (FIXED, every 45 deg)
+ *
+ * Must be called after module changes (activation, placement, init). */
+void station_build_nav(const world_t *w, int station_idx) {
+    const station_t *st = &w->stations[station_idx];
+    station_nav_t *nav = &s_station_nav[station_idx];
+    nav->node_count = 0;
+    nav->valid = false;
+
+    if (!station_collides(st)) return;
+    /* Defensive: a NaN/inf station position propagates through the whole
+     * nav graph and locks the server up for any later pathing. Skip the
+     * rebuild and keep `valid = false` so A* falls back to direct-line. */
+    if (!isfinite(st->pos.x) || !isfinite(st->pos.y)) return;
+
     float outer_r = 0.0f;
-    for (int mi = 0; mi < st->module_count; mi++) {
-        int r = st->modules[mi].ring;
-        if (r >= 1 && r <= STATION_NUM_RINGS && STATION_RING_RADIUS[r] > outer_r)
-            outer_r = STATION_RING_RADIUS[r];
+    if (station_has_yard_berths(st)) {
+        outer_r = station_collision_envelope_radius(st);
+        nav_add_yard_lanes(nav, outer_r);
+    } else {
+        nav_add_station_lanes(st, nav);
+        for (int mi = 0; mi < st->module_count; mi++) {
+            int r = st->modules[mi].ring;
+            if (r >= 1 && r <= STATION_NUM_RINGS)
+                outer_r = fmaxf(outer_r, STATION_RING_RADIUS[r]);
+        }
     }
     if (outer_r > 0.0f) {
         for (int q = 0; q < 8 && nav->node_count < SNAV_MAX_NODES; q++) {
@@ -415,30 +415,6 @@ void station_build_nav(const world_t *w, int station_idx) {
         }
     }
 
-    /* --- Validate edges: test all pairs with nav_line_clear --- */
-    /* Only precompute edges where both endpoints share one reference
-     * frame: FIXED<->FIXED or same-ring RING<->RING. Mixed and cross-ring
-     * edges go stale as rings drift, so those are left for runtime
-     * nav_line_clear during A* expansion. */
-    const float clearance = 46.0f; /* 16 ship_radius + 30 margin */
-    for (int i = 0; i < nav->node_count && nav->edge_count < SNAV_MAX_EDGES; i++) {
-        for (int j = i + 1; j < nav->node_count && nav->edge_count < SNAV_MAX_EDGES; j++) {
-            bool same_fixed = nav->nodes[i].kind == SNAV_FIXED &&
-                              nav->nodes[j].kind == SNAV_FIXED;
-            bool same_ring = nav->nodes[i].kind == SNAV_RING &&
-                             nav->nodes[j].kind == SNAV_RING &&
-                             nav->nodes[i].ring == nav->nodes[j].ring;
-            if (!same_fixed && !same_ring) continue;
-            vec2 pi = snav_node_world_pos(st, &nav->nodes[i]);
-            vec2 pj = snav_node_world_pos(st, &nav->nodes[j]);
-            if (nav_line_clear(w, pi, pj, clearance)) {
-                nav->edges[nav->edge_count].a = (uint8_t)i;
-                nav->edges[nav->edge_count].b = (uint8_t)j;
-                nav->edge_count++;
-            }
-        }
-    }
-
     nav->valid = true;
 }
 
@@ -448,33 +424,15 @@ void station_rebuild_all_nav(const world_t *w) {
         station_build_nav(w, s);
 }
 
-/* Helper: set prevalidated edge bit in both directions. */
-static void nav_graph_set_edge(nav_graph_t *g, int i, int j) {
-    if (j < 64) g->edge_ok[i] |= (1ULL << j);
-    else        g->edge_ok_hi[i] |= (1ULL << (j - 64));
-    if (i < 64) g->edge_ok[j] |= (1ULL << i);
-    else        g->edge_ok_hi[j] |= (1ULL << (i - 64));
-}
-
-static bool nav_graph_has_edge(const nav_graph_t *g, int i, int j) {
-    if (j < 64) return (g->edge_ok[i] >> j) & 1;
-    return (g->edge_ok_hi[i] >> (j - 64)) & 1;
-}
-
 /* Build a sparse navigation graph with precomputed station roads +
  * dynamic asteroid bypass waypoints. */
 static void nav_build_graph(const world_t *w, vec2 start, vec2 goal,
                             float clearance, nav_graph_t *g) {
     g->count = 0;
-    memset(g->edge_ok, 0, sizeof(g->edge_ok));
-    memset(g->edge_ok_hi, 0, sizeof(g->edge_ok_hi));
-
     /* Node 0 = start, Node 1 = goal */
     g->nodes[g->count++].pos = start;
     g->nodes[g->count++].pos = goal;
 
-    /* Inject precomputed station nav meshes. Convert local coords to
-     * world-space and translate precomputed edges into graph edge bits. */
     for (int s = 0; s < MAX_STATIONS; s++) {
         const station_t *st = &w->stations[s];
         const station_nav_t *nav = &s_station_nav[s];
@@ -484,18 +442,9 @@ static void nav_build_graph(const world_t *w, vec2 start, vec2 goal,
         float corridor_sq = v2_dist_sq(start, goal);
         if (v2_dist_sq(st->pos, mid) > corridor_sq + 2000.0f * 2000.0f) continue;
 
-        /* Map: snav node index -> graph node index */
-        int base = g->count;
         for (int ni = 0; ni < nav->node_count && g->count < NAV_MAX_NODES; ni++)
             g->nodes[g->count++].pos = snav_node_world_pos(st, &nav->nodes[ni]);
 
-        /* Translate precomputed edges into graph edge bitfield */
-        for (int ei = 0; ei < nav->edge_count; ei++) {
-            int ga = base + nav->edges[ei].a;
-            int gb = base + nav->edges[ei].b;
-            if (ga < g->count && gb < g->count)
-                nav_graph_set_edge(g, ga, gb);
-        }
     }
 
     /* Asteroid bypass waypoints: for each large asteroid that blocks
@@ -525,6 +474,40 @@ static void nav_build_graph(const world_t *w, vec2 start, vec2 goal,
     }
 }
 
+/* A work point such as a furnace midpoint can be on a structural arm.
+ * End the path alongside it, within transfer range. */
+static vec2 nav_station_approach(const world_t *w, nav_search_t *search,
+                                 vec2 start, vec2 goal, float clearance) {
+    for (int s = 0; s < MAX_STATIONS; s++) {
+        const station_t *st = &w->stations[s];
+        if (!station_collides(st)) continue;
+        float reach = station_collision_envelope_radius(st) + clearance;
+        if (v2_dist_sq(goal, st->pos) > reach * reach) continue;
+
+        nav_arms_t scratch;
+        const nav_arms_t *layout = nav_station_arms(st, search, &scratch);
+        for (int i = 0; i < layout->count; i++) {
+            const geom_corridor_t *arm = &layout->arms[i];
+            vec2 nearest = station_corridor_closest_point(arm, goal);
+            vec2 offset = v2_sub(goal, nearest);
+            float radius = STATION_CORRIDOR_HW + clearance;
+            if (v2_len_sq(offset) < radius * radius) {
+                if (v2_len_sq(offset) < 0.01f) {
+                    vec2 axis = v2_sub(arm->b, arm->a);
+                    offset = v2(-axis.y, axis.x);
+                    if (v2_dot(offset, v2_sub(start, nearest)) < 0.0f)
+                        offset = v2_scale(offset, -1.0f);
+                }
+                goal = v2_add(nearest, v2_scale(v2_norm(offset), radius + 2.0f));
+            }
+            radius = STATION_MODULE_COL_RADIUS + clearance;
+            if (v2_dist_sq(arm->b, goal) < radius * radius)
+                goal = v2_add(arm->b, v2_scale(v2_norm(v2_sub(goal, arm->b)), radius + 2.0f));
+        }
+    }
+    return goal;
+}
+
 /* A* search through the navigation graph. Returns true if a path was found. */
 bool nav_find_path(const world_t *w, vec2 start, vec2 goal,
                    float clearance, nav_path_t *out) {
@@ -533,10 +516,12 @@ bool nav_find_path(const world_t *w, vec2 start, vec2 goal,
     out->age = 0.0f;
     out->goal = goal;
 
+    nav_search_t search = {0};
+    goal = nav_station_approach(w, &search, start, goal, clearance);
     /* Fast path: direct line is clear AND no station is between
      * start and goal -> skip the graph entirely. We check for nearby
      * stations so the A* always kicks in when approaching a station. */
-    if (nav_line_clear(w, start, goal, clearance)) {
+    if (nav_line_clear_geometry(w, start, goal, clearance, true, &search)) {
         bool station_nearby = false;
         vec2 mid = v2_scale(v2_add(start, goal), 0.5f);
         float half_len = v2_len(v2_sub(goal, start)) * 0.5f + 400.0f;
@@ -602,12 +587,10 @@ bool nav_find_path(const world_t *w, vec2 start, vec2 goal,
         closed[cur] = true;
         in_open[cur] = false;
 
-        /* Expand neighbors: use precomputed edges when available,
-         * fall back to nav_line_clear for dynamic connections. */
         for (int nb = 0; nb < n; nb++) {
             if (nb == cur || closed[nb]) continue;
-            if (!nav_graph_has_edge(&graph, cur, nb) &&
-                !nav_line_clear(w, graph.nodes[cur].pos, graph.nodes[nb].pos, clearance))
+            if (!nav_line_clear_geometry(w, graph.nodes[cur].pos, graph.nodes[nb].pos,
+                                         clearance, true, &search))
                 continue;
             float edge = v2_len(v2_sub(graph.nodes[nb].pos, graph.nodes[cur].pos));
             float new_g = g_cost[cur] + edge;
