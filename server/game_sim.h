@@ -1598,6 +1598,7 @@ int spawn_cargo_pod_with_manifest_deterministic(world_t *w, vec2 pos,
                                                 float rotation,
                                                 float spin);
 int world_ensure_starter_frame_pods(world_t *w);
+bool world_is_prospect_shell_reserve(const world_t *w, const cargo_pod_t *pod);
 int world_ensure_starter_laser_module_reserve(world_t *w);
 /* Returns the existing marker slot (active order or consumed tombstone), or
  * seeds the one-time order only while the exact opening reserve is untouched. */

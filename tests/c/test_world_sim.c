@@ -8333,6 +8333,12 @@ TEST(test_furnace_smelting_consumes_loose_frame_shell) {
     vec2 furnace_out = v2_norm(v2_sub(frame_shell_pos, prospect->pos));
     frame_shell_pos = v2_add(frame_shell_pos, v2_scale(
         furnace_out, STATION_MODULE_COL_RADIUS + 18.0f + 8.0f));
+    int blocked = test_spawn_exact_pod(&w, frame_shell_pos, COMMODITY_FRAME, 2);
+    ASSERT(blocked >= 0);
+    cargo_pod_t *mixed = &w.cargo_pods[blocked];
+    ASSERT(test_anchor_legacy_cargo_unit(&w, 0, &mixed->manifest_units[0]));
+    ASSERT(world_cargo_pod_set_module_tractor(&w, blocked, 0, furnace_idx));
+    ASSERT(cargo_pod_module_tractor_anchor(&w, mixed, 0, furnace_idx, &mixed->pos));
     int frame_units_before =
         test_count_exact_pod_units(&w, COMMODITY_FRAME);
     int frame_pod = test_spawn_frame_pod(&w, frame_shell_pos, 1);
@@ -8340,6 +8346,8 @@ TEST(test_furnace_smelting_consumes_loose_frame_shell) {
     ASSERT(test_anchor_pod_legacy_cargo(&w, 0, frame_pod));
     ASSERT(world_cargo_pod_set_module_tractor(
         &w, frame_pod, 0, furnace_idx));
+    cargo_pod_t *valid = &w.cargo_pods[frame_pod];
+    ASSERT(cargo_pod_module_tractor_anchor(&w, valid, 0, furnace_idx, &valid->pos));
     int frame_units_with_shell =
         test_count_exact_pod_units(&w, COMMODITY_FRAME);
     ASSERT_EQ_INT(frame_units_with_shell, frame_units_before + 1);
@@ -8351,12 +8359,96 @@ TEST(test_furnace_smelting_consumes_loose_frame_shell) {
     for (int i = 0; i < 600 && w.asteroids[frag].active; i++)
         step_furnace_smelting(&w, SIM_DT);
 
+    ASSERT_EQ_INT(mixed->quantity, 2);
     ASSERT(!w.asteroids[frag].active);
     ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FRAME),
                   frame_units_with_shell - 1);
     const cargo_pod_t *pod = test_first_exact_pod_with_units(
         &w, COMMODITY_FERRITE_INGOT, 4);
     ASSERT(pod != NULL);
+}
+
+TEST(test_furnace_reuses_only_intact_prospect_reserve_as_packaging) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *st = &w.stations[0];
+    int pod_idx = -1, furnace = -1;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *p = &w.cargo_pods[i];
+        if (cargo_pod_has_exact_manifest(p, COMMODITY_FRAME) &&
+            p->manifest_units[0].origin_station == 0)
+            pod_idx = i;
+    }
+    for (int i = 0; i < st->module_count; i++) {
+        if (st->modules[i].type == MODULE_FURNACE &&
+            module_instance_input_ore(&st->modules[i]) == COMMODITY_FERRITE_ORE)
+            furnace = i;
+    }
+    ASSERT(pod_idx >= 0 && furnace >= 0);
+    cargo_pod_t *reserve = &w.cargo_pods[pod_idx];
+    ASSERT_EQ_INT(reserve->quantity, 16);
+    reserve->quantity = reserve->manifest_count = 4;
+    cargo_unit_t expected = reserve->manifest_units[3];
+    ASSERT(world_cargo_pod_set_module_tractor(&w, pod_idx, 0, furnace));
+    ASSERT(cargo_pod_module_tractor_anchor(&w, reserve, 0, furnace, &reserve->pos));
+    vec2 target;
+    ASSERT(test_station_smelt_endpoint_for_ore(st, COMMODITY_FERRITE_ORE, &target));
+    int frag = test_spawn_smelt_fragment(&w, COMMODITY_FERRITE_ORE, 4.0f, target);
+    ASSERT(frag >= 0);
+    asteroid_t *ore = &w.asteroids[frag];
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+
+    cargo_unit_t past = {0};
+    ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON,
+                      (const uint8_t[32]){42}, 0, &past));
+    ASSERT(test_anchor_smelt_unit(&w, 0, &past));
+    uint64_t before = st->chain_event_count;
+    ASSERT(world_save(&w, TMP("prospect-reserve.sav")));
+    ASSERT(world_load(&w, TMP("prospect-reserve.sav")));
+    remove(TMP("prospect-reserve.sav"));
+    ASSERT_EQ_INT(st->chain_health_status, CHAIN_HEALTH_OK);
+    ASSERT(ore->active);
+    ASSERT_EQ_INT(cargo_receipt_evaluate_physical_origin_at_station(
+                      &w, 0, &expected).origin_status,
+                  CARGO_RECEIPT_ORIGIN_RESOLVE_TRANSFORM_NOT_FOUND);
+    st->chain_append_blocked = true;
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    st->chain_append_blocked = false;
+    reserve->manifest_units[3].grade++;
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    reserve->manifest_units[3] = expected;
+    reserve->manifest_units[0].pub[0] ^= 1;
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    reserve->manifest_units[0].pub[0] ^= 1;
+    cargo_pod_set_station_custody(reserve, 1);
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    cargo_pod_clear_station_custody(reserve);
+    int duplicate = test_spawn_frame_pod(&w, v2(8000, 8000), 1);
+    ASSERT(duplicate >= 0);
+    w.cargo_pods[duplicate].manifest_units[0] = expected;
+    step_furnace_smelting(&w, SIM_DT);
+    w.cargo_pods[duplicate].active = false;
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT_EQ_INT(reserve->quantity, 4);
+
+    for (int i = 0; i < 600 && ore->active; i++)
+        step_furnace_smelting(&w, SIM_DT);
+    ASSERT(!ore->active);
+    ASSERT_EQ_INT(reserve->quantity, 3);
+    const cargo_pod_t *output = test_first_exact_pod_with_units(
+        &w, COMMODITY_FERRITE_INGOT, 4);
+    ASSERT(output && output->has_shell_frame);
+    ASSERT(memcmp(&output->shell_frame, &expected, sizeof(expected)) == 0);
+    ASSERT(!cargo_receipt_evaluate_physical_origin_at_station(
+        &w, 0, &output->shell_frame).accepted);
+    ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+        &w, 0, &output->manifest_units[0]).accepted);
+    ASSERT(st->chain_event_count == before + 4);
 }
 
 TEST(test_furnace_physical_smelt_append_failure_is_inert) {
@@ -13344,6 +13436,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_furnace_smelting_accepts_beam_corridor_delivery);
     RUN(test_furnace_smelting_requires_frame_shell);
     RUN(test_furnace_smelting_consumes_loose_frame_shell);
+    RUN(test_furnace_reuses_only_intact_prospect_reserve_as_packaging);
     RUN(test_furnace_physical_smelt_append_failure_is_inert);
     RUN(test_crystal_requires_two_distinct_furnace_passes);
     RUN(test_neural_bot_contract_logistics_buys_and_delivers_ingot);

@@ -4851,6 +4851,45 @@ static int world_seed_prospect_frame_shell_pod(world_t *w) {
                                      STARTER_PROSPECT_FRAME_ORIGIN, 0.70f);
 }
 
+bool world_is_prospect_shell_reserve(const world_t *w, const cargo_pod_t *pod) {
+    if (!w || !cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME) ||
+        pod->manifest_count > STARTER_FRAME_POD_UNITS || pod->has_shell_frame ||
+        pod->custody_station || !cargo_pod_custody_charge_anchor_valid(pod) ||
+        pod->tow_owner_quarantine_record_id ||
+        pod->tow_owner_principal.kind != ACTOR_PRINCIPAL_NONE ||
+        !actor_principal_is_canonical(&pod->tow_owner_principal))
+        return false;
+    for (uint16_t i = 0; i < pod->manifest_count; i++) {
+        cargo_unit_t expected;
+        if (!hash_legacy_migrate_unit(STARTER_PROSPECT_FRAME_ORIGIN,
+                                      COMMODITY_FRAME, i, &expected) ||
+            memcmp(&expected, &pod->manifest_units[i], sizeof(expected)) != 0)
+            return false;
+    }
+
+    const uint8_t *pub = pod->manifest_units[pod->manifest_count - 1].pub;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *other = &w->cargo_pods[i];
+        if (other == pod || !other->active) continue;
+        if (other->has_shell_frame && memcmp(other->shell_frame.pub, pub, 32) == 0)
+            return false;
+        if (other->manifest_count > CARGO_POD_MANIFEST_CAP) return false;
+        for (uint16_t u = 0; u < other->manifest_count; u++)
+            if (memcmp(other->manifest_units[u].pub, pub, 32) == 0) return false;
+    }
+    for (int i = 0; i < MAX_STATIONS; i++)
+        if (manifest_find(&w->stations[i].manifest, pub) >= 0) return false;
+    for (int i = 0; i < MAX_PLAYERS + MAX_NPC_SHIPS; i++)
+        if (w->ships[i].active &&
+            manifest_find(&w->ships[i].component.manifest, pub) >= 0) return false;
+    for (int i = 0; i < MAX_SHIP_ASSETS; i++) {
+        if (!w->ship_assets[i].active) continue;
+        const ship_t *ship = world_ship_asset_state_const(w, &w->ship_assets[i]);
+        if (ship && manifest_find(&ship->manifest, pub) >= 0) return false;
+    }
+    return true;
+}
+
 static bool starter_frame_unit_matches(const cargo_unit_t *unit,
                                        const uint8_t origin[8]) {
     if (!unit || !origin ||
