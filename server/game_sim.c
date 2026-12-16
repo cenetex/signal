@@ -1757,11 +1757,17 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
 vec2 station_approach_target(const station_t *st, vec2 from) {
     float best_d = 1e18f;
     vec2 best_pos = st->pos;
+    bool yard = station_has_yard_berths(st);
     for (int i = 0; i < st->module_count; i++) {
         if (st->modules[i].type != MODULE_DOCK) continue;
         if (st->modules[i].scaffold) continue;
         int ring = st->modules[i].ring;
         int slot = st->modules[i].slot;
+        if (yard && ring != 1) {
+            float angle = module_angle_ring(st, ring, slot) - station_ring_rotation(st, 1);
+            slot = (int)floorf(angle * (3.0f / TWO_PI_F) + 0.5f) % 3;
+            ring = 1;
+        }
         float r = STATION_RING_RADIUS[ring] + 80.0f;
         vec2 mp = station_dock_lane_pos(st, ring, slot, r);
         float d = v2_dist_sq(from, mp);
@@ -1774,7 +1780,12 @@ vec2 station_approach_target(const station_t *st, vec2 from) {
  * roadway. This is the first waypoint for ships entering a station whose
  * dock lives on an inner ring, such as Kepler. */
 vec2 station_entry_target(const station_t *st, vec2 from) {
-    (void)from;
+    if (station_has_yard_berths(st)) {
+        vec2 approach = station_approach_target(st, from);
+        vec2 lane = v2_norm(v2_sub(approach, st->pos));
+        float radius = station_collision_envelope_radius(st) + 160.0f;
+        return v2_add(st->pos, v2_scale(lane, radius));
+    }
     int outer_ring = station_max_ring(st);
     int road_ring = outer_ring;
     while (road_ring > 1 && ring_module_count(st, road_ring) <= 1)
@@ -1794,6 +1805,7 @@ vec2 station_entry_target(const station_t *st, vec2 from) {
 /* Exit target: clear the inner dock lane if needed, then route to the
  * same outer roadway mouth used for entry. */
 vec2 station_exit_target(const station_t *st, vec2 from) {
+    if (station_has_yard_berths(st)) return station_entry_target(st, from);
     int best_i = -1;
     float best_d = 1e18f;
     for (int i = 0; i < st->module_count; i++) {
@@ -14743,6 +14755,25 @@ static bool find_nearest_open_slot(const station_t *st, vec2 pos,
     vec2 delta = v2_sub(pos, st->pos);
     float dist = v2_len(delta);
     if (dist > SCAFFOLD_SNAP_RANGE + STATION_RING_RADIUS[STATION_NUM_RINGS]) return false;
+
+    if (station_has_yard_berths(st)) {
+        float best = SCAFFOLD_SNAP_RANGE * SCAFFOLD_SNAP_RANGE;
+        bool found = false;
+        for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
+            if (ring > 1 && !ring_has_dock(st, ring - 1)) continue;
+            for (int slot = 0; slot < STATION_RING_SLOTS[ring]; slot++) {
+                if (station_placement_validate(st, type, ring, slot,
+                        STATION_PLACEMENT_SCAFFOLD) != STATION_PLACEMENT_OK) continue;
+                float d = v2_dist_sq(pos, module_world_pos_ring(st, ring, slot));
+                if (d >= best) continue;
+                best = d;
+                *out_ring = ring;
+                *out_slot = slot;
+                found = true;
+            }
+        }
+        return found;
+    }
 
     /* Pick ring by distance match — closest STATION_RING_RADIUS wins */
     int best_ring = -1;

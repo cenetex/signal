@@ -233,17 +233,39 @@ int station_max_ring(const station_t *st) {
     return max;
 }
 
+bool station_has_yard_berths(const station_t *st) {
+    return station_active_shipyard_count(st) >= 2 &&
+           station_has_module(st, MODULE_FRAME_PRESS);
+}
+
+/* Place the dock, press and ingot intake on separate arms so a delivery
+ * at one cannot be captured by a neighbour. Slot IDs stay unchanged. */
+typedef struct { int arm; float radius, offset; } berth_site_t;
+
+static berth_site_t yard_site(int ring, int slot) {
+    static const berth_site_t branches[] = {
+        {1, 228, -0.30f}, {0, 308, -0.22f}, {0, 228, -0.30f},
+        {1, 228,  0.30f}, {2, 228,  0.30f}, {0, 228,  0.30f},
+    };
+    if (ring == 1) return (berth_site_t){slot, 180, 0};
+    if (ring == 2 && slot >= 0 && slot < STATION_RING_SLOTS[2])
+        return branches[slot];
+    if (slot == 0) return (berth_site_t){2, 228, -0.30f};
+    if (slot % 3 == 1) return (berth_site_t){slot / 3, 98, 0};
+    return (berth_site_t){slot / 3, 308, (slot % 3 ? 0.22f : -0.22f)};
+}
+
 float station_collision_envelope_radius(const station_t *st) {
     if (!st) return 0.0f;
     float radius = st->radius > 0.0f ? st->radius + 4.0f : 0.0f;
     if (st->dock_radius > radius) radius = st->dock_radius;
+    bool yard = station_has_yard_berths(st);
     for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
         int ring = (int)st->modules[i].ring;
         if (ring <= 0 || ring > STATION_NUM_RINGS) continue;
-        float module_reach = STATION_RING_RADIUS[ring] + STATION_MODULE_COL_RADIUS;
-        float corridor_reach = STATION_RING_RADIUS[ring] + STATION_CORRIDOR_HW;
-        if (module_reach > radius) radius = module_reach;
-        if (corridor_reach > radius) radius = corridor_reach;
+        float distance = yard ? yard_site(ring, st->modules[i].slot).radius
+                              : STATION_RING_RADIUS[ring];
+        radius = fmaxf(radius, distance + STATION_MODULE_COL_RADIUS);
     }
     return radius;
 }
@@ -424,9 +446,9 @@ float station_ring_rotation(const station_t *st, int ring) {
 
 vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return st->pos;
-    int slots = STATION_RING_SLOTS[ring];
-    float angle = TWO_PI_F * (float)slot / (float)slots + station_ring_rotation(st, ring);
-    float r = STATION_RING_RADIUS[ring];
+    float angle = module_angle_ring(st, ring, slot);
+    float r = station_has_yard_berths(st) ? yard_site(ring, slot).radius
+                                         : STATION_RING_RADIUS[ring];
     return v2_add(st->pos, v2_scale(v2_from_angle(angle), r));
 }
 
@@ -462,7 +484,7 @@ vec2 station_ring_point_velocity(const station_t *st, int ring, vec2 point) {
         return st->jostle_vel;
     vec2 offset = v2_sub(point, st->pos);
     float omega = 0.0f;
-    int idx = ring - 1;
+    int idx = station_has_yard_berths(st) ? 0 : ring - 1;
     if (idx >= 0 && idx < MAX_ARMS)
         omega = st->arm_omega[idx];
     return v2_add(st->jostle_vel,
@@ -477,6 +499,11 @@ vec2 module_world_velocity_ring(const station_t *st, int ring, int slot) {
 
 float module_angle_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return 0.0f;
+    if (station_has_yard_berths(st)) {
+        berth_site_t site = yard_site(ring, slot);
+        return station_ring_rotation(st, 1) + TWO_PI_F * (float)site.arm / 3.0f +
+               site.offset;
+    }
     int slots = STATION_RING_SLOTS[ring];
     return TWO_PI_F * (float)slot / (float)slots + station_ring_rotation(st, ring);
 }

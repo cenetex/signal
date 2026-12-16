@@ -5729,6 +5729,7 @@ static bool resolve_npc_circle(npc_ship_t *npc, vec2 center, float radius) {
 }
 
 static float npc_station_nav_envelope_radius(const station_t *st) {
+    if (station_has_yard_berths(st)) return station_collision_envelope_radius(st) + 100.0f;
     int max_ring = station_max_ring(st);
     float r = (max_ring >= 1 && max_ring <= STATION_NUM_RINGS)
         ? STATION_RING_RADIUS[max_ring] + 220.0f
@@ -5760,6 +5761,15 @@ static vec2 npc_station_entry_inner_target(const station_t *st) {
 
 static vec2 npc_station_entry_stage_target(const station_t *st, vec2 ship_pos,
                                            vec2 want_target) {
+    if (station_has_yard_berths(st)) {
+        float outer = station_collision_envelope_radius(st) + 80.0f;
+        if (v2_dist_sq(ship_pos, st->pos) > outer * outer &&
+            v2_dist_sq(want_target, st->pos) < outer * outer) {
+            vec2 entry = station_entry_target(st, ship_pos);
+            if (v2_dist_sq(ship_pos, entry) > 140.0f * 140.0f) return entry;
+        }
+        return want_target;
+    }
     int outer_ring = station_max_ring(st);
     int road_ring = npc_station_entry_road_ring(st);
     if (outer_ring <= 1 || road_ring <= 0) return want_target;
@@ -5849,7 +5859,8 @@ static bool npc_reached_station_dock_lane(const npc_ship_t *npc,
     float lane_r = 90.0f;
     if (v2_dist_sq(npc->ship->pos, dock_lane) < lane_r * lane_r) return true;
 
-    if (station_max_ring(st) > 1 && v2_len(npc->ship->vel) < 130.0f) {
+    if (!station_has_yard_berths(st) && station_max_ring(st) > 1 &&
+        v2_len(npc->ship->vel) < 130.0f) {
         vec2 outer = station_entry_target(st, npc->ship->pos);
         if (v2_dist_sq(npc->ship->pos, outer) < 130.0f * 130.0f)
             return true;

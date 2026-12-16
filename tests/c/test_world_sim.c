@@ -6096,6 +6096,17 @@ TEST(test_frame_press_accepts_player_towed_ingot_pod_at_press) {
                       fragment_a, 0, &input));
     ASSERT(test_anchor_smelt_unit(&w, 1, &input));
 
+    /* Exercise the local hopper handoff with both cells on the press arm. */
+    int intake = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(intake >= 0);
+    for (int i = 0; i < st->module_count; i++) {
+        if (st->modules[i].ring != 2 || st->modules[i].slot != 3) continue;
+        st->modules[i].ring = st->modules[intake].ring;
+        st->modules[i].slot = st->modules[intake].slot;
+        st->modules[intake].ring = 2;
+        st->modules[intake].slot = 3;
+        break;
+    }
     vec2 press_pos = module_world_pos_ring(
         st, st->modules[press_idx].ring, st->modules[press_idx].slot);
     vec2 ferrite_hopper_pos = st->pos;

@@ -3866,8 +3866,16 @@ void draw_towed_cargo_hopper_guides(void) {
                      (uint8_t)(clampf(g0, 0.0f, 1.0f) * 255.0f),
                      (uint8_t)(clampf(b, 0.0f, 1.0f) * 255.0f), 245);
         int len = (int)strlen(label);
-        sdtx_world_pos(target.x - (float)len * cell * 0.5f,
-                       target.y + radius + 25.0f, cell);
+        float width = (float)len * cell;
+        float x = target.x - width * 0.5f;
+        float y = target.y + radius + 25.0f;
+        if (station_has_yard_berths(st)) {
+            float side = target.x < st->pos.x ? -1.0f : 1.0f;
+            x = target.x + side * (radius + 20.0f) - (side < 0 ? width : 0.0f);
+            x = clampf(x, cam_left() + cell, cam_right() - width - cell);
+            if (target.y < st->pos.y) y = target.y - radius - 25.0f;
+        }
+        sdtx_world_pos(x, y, cell);
         sdtx_puts(label);
     }
 }

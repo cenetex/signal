@@ -4914,6 +4914,9 @@ static int smoke_apply_loop_state(int state) {
         st->modules[press_idx].craft_progress = 0.55f;
         st->modules[press_idx].flow_diag = STATION_FLOW_DIAG_RUNNING;
 
+        if (station_has_yard_berths(st))
+            st->arm_rotation[0] -= module_angle_ring(
+                st, st->modules[hopper_idx].ring, st->modules[hopper_idx].slot);
         vec2 hopper = module_world_pos_ring(
             st, st->modules[hopper_idx].ring,
             st->modules[hopper_idx].slot);

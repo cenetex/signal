@@ -300,30 +300,7 @@ bool nav_segment_clear(const world_t *w, vec2 start, vec2 goal, float clearance)
     return nav_line_clear(w, start, goal, clearance);
 }
 
-/* ------------------------------------------------------------------ */
-/* station_build_nav — precompute navigable road network for a station */
-/* ------------------------------------------------------------------ */
-/* Nodes:
- *   - Per dock: outer waypoint (ring_r + 100) and inner (ring_r - 60), both RING,
- *     offset to the dock gap lane instead of the dock module body.
- *   - Per occupied ring: outer/inner waypoints through the ring's open
- *     wrap gap, so stations with inner docks and rotating outer rings
- *     still expose a roadway through the station wall.
- *   - 8 exterior waypoints around the outermost ring (FIXED, every 45 deg)
- *
- * Must be called after module changes (activation, placement, init). */
-void station_build_nav(const world_t *w, int station_idx) {
-    const station_t *st = &w->stations[station_idx];
-    station_nav_t *nav = &s_station_nav[station_idx];
-    nav->node_count = 0;
-    nav->valid = false;
-
-    if (!station_collides(st)) return;
-    /* Defensive: a NaN/inf station position propagates through the whole
-     * nav graph and locks the server up for any later pathing. Skip the
-     * rebuild and keep `valid = false` so A* falls back to direct-line. */
-    if (!isfinite(st->pos.x) || !isfinite(st->pos.y)) return;
-
+static void nav_add_station_lanes(const station_t *st, station_nav_t *nav) {
     /* --- Add dock inner/outer pairs (RING) --- */
     for (int mi = 0; mi < st->module_count && nav->node_count < SNAV_MAX_NODES - 2; mi++) {
         if (st->modules[mi].type != MODULE_DOCK) continue;
@@ -376,12 +353,55 @@ void station_build_nav(const world_t *w, int station_idx) {
         }
     }
 
-    /* --- Add 8 exterior waypoints around outermost occupied ring (FIXED) --- */
+}
+
+static void nav_add_yard_lanes(station_nav_t *nav, float outer_radius) {
+    for (int arm = 0; arm < 3; arm++) {
+        snav_node_t lane = {
+            .kind = SNAV_RING, .ring = 1, .slot = arm, .angle = -PI_F / 3.0f,
+            .radius = outer_radius + 160.0f - STATION_RING_RADIUS[1],
+        };
+        nav->nodes[nav->node_count++] = lane;
+        lane.radius = 80.0f;
+        nav->nodes[nav->node_count++] = lane;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* station_build_nav — precompute navigable road network for a station */
+/* ------------------------------------------------------------------ */
+/* Nodes:
+ *   - Per dock: outer waypoint (ring_r + 100) and inner (ring_r - 60), both RING,
+ *     offset to the dock gap lane instead of the dock module body.
+ *   - Per occupied ring: outer/inner waypoints through the ring's open
+ *     wrap gap, so stations with inner docks and rotating outer rings
+ *     still expose a roadway through the station wall.
+ *   - 8 exterior waypoints around the outermost ring (FIXED, every 45 deg)
+ *
+ * Must be called after module changes (activation, placement, init). */
+void station_build_nav(const world_t *w, int station_idx) {
+    const station_t *st = &w->stations[station_idx];
+    station_nav_t *nav = &s_station_nav[station_idx];
+    nav->node_count = 0;
+    nav->valid = false;
+
+    if (!station_collides(st)) return;
+    /* Defensive: a NaN/inf station position propagates through the whole
+     * nav graph and locks the server up for any later pathing. Skip the
+     * rebuild and keep `valid = false` so A* falls back to direct-line. */
+    if (!isfinite(st->pos.x) || !isfinite(st->pos.y)) return;
+
     float outer_r = 0.0f;
-    for (int mi = 0; mi < st->module_count; mi++) {
-        int r = st->modules[mi].ring;
-        if (r >= 1 && r <= STATION_NUM_RINGS && STATION_RING_RADIUS[r] > outer_r)
-            outer_r = STATION_RING_RADIUS[r];
+    if (station_has_yard_berths(st)) {
+        outer_r = station_collision_envelope_radius(st);
+        nav_add_yard_lanes(nav, outer_r);
+    } else {
+        nav_add_station_lanes(st, nav);
+        for (int mi = 0; mi < st->module_count; mi++) {
+            int r = st->modules[mi].ring;
+            if (r >= 1 && r <= STATION_NUM_RINGS)
+                outer_r = fmaxf(outer_r, STATION_RING_RADIUS[r]);
+        }
     }
     if (outer_r > 0.0f) {
         for (int q = 0; q < 8 && nav->node_count < SNAV_MAX_NODES; q++) {
