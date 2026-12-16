@@ -5592,6 +5592,12 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
         (void)signal_connectome_flight_cmd(w, npc_idx, npc, cmd.turn,
                                            &cmd.turn, &cmd.thrust);
     }
+    /* NPC reverse brakes. Turn clear instead of alternating brake and thrust. */
+    if (npc->state == NPC_STATE_TRAVEL_TO_ASTEROID &&
+        cmd.reverse_thrust && v2_len_sq(npc->ship->vel) < 35.0f * 35.0f) {
+        cmd.turn = cmd.turn < 0.0f ? -1.0f : 1.0f;
+        cmd.thrust = 0.0f;
+    }
     cmd.thrust *= thrust_scale;
     npc_apply_flight_cmd(npc, cmd, dt);
 }
@@ -7176,11 +7182,6 @@ void step_npc_ships(world_t *w, float dt) {
                         break;
                     }
                     ship_apply_fragment_tow(npc->ship, tow, dt);
-                    /* Release when close to the furnace — let the furnace tractor take over */
-                    float furnace_d = v2_dist_sq(tow->pos, delivery_target);
-                    if (furnace_d < 150.0f * 150.0f) {
-                        npc_detach_fragment(w, n, npc);
-                    }
                 } else {
                     npc_detach_fragment(w, n, npc);
                 }
