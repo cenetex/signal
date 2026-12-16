@@ -1720,7 +1720,9 @@ static int npc_claim_selected_asset(world_t *w, int station_idx,
     npc->ship->pos = v2_add(st->pos, v2(30.0f * lane, -(st->radius + radius + 50.0f)));
     npc->ship->angle = PI_F * 0.5f;
     if (station_has_yard_berths(st) || station_has_refinery_cluster(st)) {
-        vec2 dock = station_approach_target(st, npc->ship->pos);
+        vec2 dock = station_has_refinery_cluster(st)
+            ? v2_add(st->pos, v2_scale(v2_from_angle(module_angle_ring(st, 1, 0)), st->dock_radius))
+            : station_approach_target(st, npc->ship->pos);
         vec2 outward = v2_norm(v2_sub(dock, st->pos));
         if (v2_len_sq(outward) > 0.0f) {
             vec2 side = v2(-outward.y, outward.x);
