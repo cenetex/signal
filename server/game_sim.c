@@ -10186,19 +10186,30 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
 
     int best_station = -1;
     int best_module = -1;
-    bool local_output_handoff = false;
     int output_station = -1;
     int output_module = -1;
     if (cargo_pod_find_producer_output_module(w, pod,
                                               &output_station,
                                               &output_module) &&
         cargo_pod_manifest_origin_station(pod, output_station)) {
-        best_station = output_station;
-        best_module = output_module;
-        local_output_handoff = true;
+        /* A press and its new adjacent frame rack share a pull radius.
+         * Only a deliberate delivery touching the rack overrides pickup. */
+        const station_t *source = &w->stations[output_station];
+        for (int i = 0; i < source->module_count; i++) {
+            if (!station_hopper_matches_pod(source, i, pod) ||
+                !station_modules_adjacent(source, output_module, i)) continue;
+            const station_module_t *rack = &source->modules[i];
+            vec2 center = module_world_pos_ring(source, rack->ring, rack->slot);
+            float reach = STATION_MODULE_COL_RADIUS + pod->radius;
+            if (v2_dist_sq(pod->pos, center) > reach * reach) continue;
+            best_station = output_station;
+            best_module = i;
+            break;
+        }
+        if (best_module < 0) return false;
     }
     bool frame_pod = cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME);
-    if (!local_output_handoff && frame_pod) {
+    if (best_module < 0 && frame_pod) {
         if (!cargo_pod_find_furnace_shell_hopper(w, pod,
                                                  &best_station,
                                                  &best_module)) {
@@ -10241,9 +10252,8 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
     /* The player keeps a picked-up source crate until an explicit release.
      * This lets its tow clear the producer or source hopper. Release puts the
      * loose crate back through normal station acquisition. */
-    if (local_output_handoff ||
-        (owner_station == best_station &&
-         station_owned_pod_inside_charge_boundary(w, owner_station, pod))) {
+    if (owner_station == best_station &&
+        station_owned_pod_inside_charge_boundary(w, owner_station, pod)) {
         return false;
     }
     if (owner_station >= 0) {
