@@ -1828,6 +1828,32 @@ TEST(test_player_keeps_source_crate_until_explicit_release) {
     ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), before, 0.001f);
 }
 
+TEST(test_docked_yard_keeps_paid_frame_tow_for_presentation) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *yard = &w.stations[1];
+    vec2 dock = module_world_pos_ring(yard, 1, 0);
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, dock);
+    sp->docked = true;
+    sp->current_station = 1;
+    int idx = test_spawn_frame_pod(&w, dock, 6);
+    ASSERT(idx >= 0);
+    cargo_pod_t *pod = &w.cargo_pods[idx];
+    for (int i = 0; i < pod->manifest_count; i++)
+        pod->manifest_units[i].origin_station = 1;
+    ASSERT(test_anchor_pod_legacy_cargo(&w, 1, idx));
+    ASSERT(world_cargo_pod_set_player_tractor(&w, idx, 0));
+    ASSERT_EQ_INT(cargo_pod_custody_station(pod), -1);
+    for (int i = 0; i < 120; i++) step_station_cargo_pod_tractors(&w, 0);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(pod), 0);
+    ASSERT_EQ_INT(sp->ship->towed_pod_count, 1);
+    sp->docked = false;
+    step_station_cargo_pod_tractors(&w, 0);
+    ASSERT(cargo_pod_has_module_tractor(pod));
+    ASSERT_EQ_INT(sp->ship->towed_pod_count, 0);
+}
+
 TEST(test_buy_station_held_pod_transfers_custody_to_ship) {
     WORLD_DECL;
     world_reset(&w);
@@ -13864,6 +13890,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_kepler_ingot_hopper_auto_trades_and_feeds_frame_press);
     RUN(test_towed_shell_pod_keeps_shell_after_intake_custody_sale);
     RUN(test_player_keeps_source_crate_until_explicit_release);
+    RUN(test_docked_yard_keeps_paid_frame_tow_for_presentation);
     RUN(test_buy_station_held_pod_transfers_custody_to_ship);
     RUN(test_buy_selected_station_held_pod_transfers_that_pod);
     RUN(test_tractor_pull_auto_buys_station_market_pod_on_exit);

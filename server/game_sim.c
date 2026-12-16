@@ -10306,6 +10306,10 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
     server_player_t *sp = &w->players[tractor_player];
     station_t *st = &w->stations[best_station];
     int owner_station = cargo_pod_custody_station(pod);
+    /* Dock alignment can put a purchased frame tow inside the yard's intake. */
+    if (sp->docked && sp->current_station == best_station && frame_pod &&
+        station_has_yard_berths(st) && cargo_pod_manifest_origin_station(pod, best_station))
+        return false;
     /* The player keeps a picked-up source crate until an explicit release.
      * This lets its tow clear the producer or source hopper. Release puts the
      * loose crate back through normal station acquisition. */
