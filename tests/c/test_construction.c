@@ -7070,25 +7070,27 @@ TEST(test_station_plan_flow_hint_connected_output) {
     st.signal_range = 1.0f;
     st.module_count = 2;
     st.modules[0] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 1,
+        .type = MODULE_HOPPER, .ring = 1, .slot = 0,
         .build_progress = 1.0f,
         .commodity = (uint8_t)COMMODITY_FERRITE_INGOT,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 2,
+        .type = MODULE_HOPPER, .ring = 3, .slot = 0,
         .build_progress = 1.0f,
         .commodity = (uint8_t)COMMODITY_FRAME,
     };
 
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     ASSERT(station_plan_flow_hint(&st, MODULE_FRAME_PRESS, 2, 0, &hint));
     ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_RUNNING);
     ASSERT_EQ_INT(hint.role, STATION_PLAN_FLOW_ROLE_OUTPUT);
     ASSERT_EQ_INT(hint.peer_type, MODULE_HOPPER);
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     ASSERT(station_plan_flow_hint_format(&hint, line, sizeof(line)));
     ASSERT(strstr(line, "well-connected output to Hopper") != NULL);
 }
 
-TEST(test_station_plan_flow_hint_slow_hopper_feed) {
+TEST(test_station_plan_flow_hint_detached_hopper) {
     station_t st = {0};
     station_plan_flow_hint_t hint;
     char line[96];
@@ -7102,11 +7104,11 @@ TEST(test_station_plan_flow_hint_slow_hopper_feed) {
     };
 
     ASSERT(station_plan_flow_hint(&st, MODULE_HOPPER, 2, 0, &hint));
-    ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_SLOW_FEED);
+    ASSERT_EQ_INT(hint.diag, STATION_FLOW_DIAG_NO_CONSUMER);
     ASSERT_EQ_INT(hint.role, STATION_PLAN_FLOW_ROLE_OUTPUT);
-    ASSERT_EQ_INT(hint.peer_type, MODULE_FRAME_PRESS);
+    ASSERT_EQ_INT(hint.peer_type, MODULE_COUNT);
     ASSERT(station_plan_flow_hint_format(&hint, line, sizeof(line)));
-    ASSERT(strstr(line, "slow route") != NULL);
+    ASSERT(strstr(line, "no valid consumer") != NULL);
 }
 
 TEST(test_station_plan_flow_hint_no_consumer) {
@@ -7126,12 +7128,13 @@ TEST(test_module_flow_diag_no_input) {
     station_t st = {0};
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 0,
         .build_progress = 1.0f,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_HOPPER, .ring = 2, .slot = 1,
+        .type = MODULE_HOPPER, .ring = 1, .slot = 0,
         .build_progress = 1.0f, .commodity = (uint8_t)COMMODITY_FRAME,
     };
 
@@ -7167,10 +7170,11 @@ TEST(test_module_flow_diag_no_consumer) {
                   STATION_FLOW_DIAG_NO_CONSUMER);
 }
 
-TEST(test_module_flow_diag_slow_feed) {
+TEST(test_module_flow_diag_detached_rack) {
     station_t st = {0};
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 0,
         .build_progress = 1.0f,
@@ -7183,19 +7187,20 @@ TEST(test_module_flow_diag_slow_feed) {
     st.modules[0].output_buffer = 2.0f;
 
     ASSERT_EQ_INT(station_module_flow_diag(&st, 0),
-                  STATION_FLOW_DIAG_SLOW_FEED);
+                  STATION_FLOW_DIAG_NO_CONSUMER);
 }
 
 TEST(test_module_flow_diag_storage_consumer_full) {
     STATION_DECL(st);
     st.signal_range = 1.0f;
     st.module_count = 2;
+    add_module_at(&st, MODULE_DOCK, 0, 0xff);
     st.modules[0] = (station_module_t){
         .type = MODULE_HOPPER, .ring = 2, .slot = 0,
         .build_progress = 1.0f, .commodity = (uint8_t)COMMODITY_FERRITE_INGOT,
     };
     st.modules[1] = (station_module_t){
-        .type = MODULE_FRAME_PRESS, .ring = 2, .slot = 1,
+        .type = MODULE_FRAME_PRESS, .ring = 1, .slot = 0,
         .build_progress = 1.0f,
     };
     ASSERT(test_set_station_finished_units(
@@ -8316,12 +8321,12 @@ void register_construction_module_schema_tests(void) {
     RUN(test_module_flow_storage_feeds_consumer);
     RUN(test_station_default_module_commodity_picks_uncovered_input);
     RUN(test_station_plan_flow_hint_connected_output);
-    RUN(test_station_plan_flow_hint_slow_hopper_feed);
+    RUN(test_station_plan_flow_hint_detached_hopper);
     RUN(test_station_plan_flow_hint_no_consumer);
     RUN(test_module_flow_diag_no_input);
     RUN(test_module_flow_diag_output_full);
     RUN(test_module_flow_diag_no_consumer);
-    RUN(test_module_flow_diag_slow_feed);
+    RUN(test_module_flow_diag_detached_rack);
     RUN(test_module_flow_diag_storage_consumer_full);
     RUN(test_module_flow_diag_awaiting_supply);
     RUN(test_station_diag_serializes_module_flow_diag);

@@ -266,7 +266,9 @@ static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) 
         *offset = station_hex_offset(ring, slot);
         return true;
     }
-    if (fabrication_cluster(st) && ring >= 1 && ring <= STATION_NUM_RINGS &&
+    if (fabrication_cluster(st) && (ring == 2 || ring == 3) &&
+        !(ring == 2 && (slot == 3 || slot == 4)) &&
+        !(ring == 3 && (slot == 4 || slot == 6)) &&
         slot >= 0 && slot < STATION_RING_SLOTS[ring]) {
         /* Fabricators wrap the frame rack. Two outer lanes keep ore clear. */
         static const cell_coord_t works[3][9] = {
@@ -296,14 +298,14 @@ typedef struct { int arm; float radius, offset; } berth_site_t;
 
 static berth_site_t yard_site(int ring, int slot) {
     static const berth_site_t branches[] = {
-        {1, 228, -0.30f}, {1, 254,  0.00f}, {0, 228, -0.30f},
-        {1, 228,  0.30f}, {1, 156, -0.44f}, {0, 228,  0.30f},
+        {2, 254,  0.00f}, {2, 324,  0.10f}, {0, 228, -0.30f},
+        {1, 228,  0.30f}, {2, 228,  0.30f}, {0, 228,  0.30f},
     };
     if (ring == 1) return (berth_site_t){slot, 180, 0};
     if (ring == 2 && slot >= 0 && slot < STATION_RING_SLOTS[2])
         return branches[slot];
-    if (slot == 0) return (berth_site_t){1, 304, -0.30f};
-    if (slot == 3) return (berth_site_t){2, 228, -0.30f};
+    if (slot == 0) return (berth_site_t){2, 228, -0.30f};
+    if (slot == 3) return (berth_site_t){1, 228, -0.30f};
     if (slot % 3 == 1) return (berth_site_t){slot / 3, 98, 0};
     return (berth_site_t){slot / 3, 308, (slot % 3 ? 0.22f : -0.22f)};
 }
@@ -521,12 +523,9 @@ bool station_uses_hex_grid(const station_t *st) {
     return false;
 }
 
-bool station_modules_adjacent(const station_t *st, int a, int b) {
-    if (!st || a < 0 || b < 0 || a == b || a >= st->module_count ||
-        b >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
-        return false;
-    const station_module_t *left = &st->modules[a], *right = &st->modules[b];
-    if (left->scaffold || right->scaffold) return false;
+static bool station_sites_adjacent(const station_t *st,
+                                   const station_module_t *left,
+                                   const station_module_t *right) {
     if (station_uses_hex_grid(st))
         return cell_coord_distance(station_hex_site(left->ring, left->slot),
                                    station_hex_site(right->ring, right->slot)) == 1;
@@ -534,6 +533,15 @@ bool station_modules_adjacent(const station_t *st, int a, int b) {
     vec2 q = module_world_pos_ring(st, right->ring, right->slot);
     float d2 = v2_dist_sq(p, q);
     return d2 > 0.0f && d2 <= 81.0f * 81.0f;
+}
+
+bool station_modules_adjacent(const station_t *st, int a, int b) {
+    if (!st || a < 0 || b < 0 || a == b || a >= st->module_count ||
+        b >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
+        return false;
+    const station_module_t *left = &st->modules[a], *right = &st->modules[b];
+    if (left->scaffold || right->scaffold) return false;
+    return station_sites_adjacent(st, left, right);
 }
 
 vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
@@ -1217,41 +1225,10 @@ station_layout_status_t station_module_layout_status(const station_t *st,
 #define STATION_FLOW_DIAG_EPS 0.01f
 #define STATION_FLOW_DIAG_SLOW_RATE 1.0f
 
-static int station_flow_ring_slot_distance(int slot_a, int slot_b,
-                                           int total_slots) {
-    int d = slot_a - slot_b;
-    if (d < 0) d = -d;
-    if (total_slots > 0 && d > total_slots / 2)
-        d = total_slots - d;
-    return d > 0 ? d : 1;
-}
-
-/* Keep this in sync with server/sim_production.c::module_flow_rate:
- * diagnostics should describe the same flow graph the sim actually runs. */
-static float station_flow_rate_between_modules(const station_module_t *p,
-                                               const station_module_t *c) {
-    if (p->ring == c->ring && p->ring >= 1 && p->ring <= STATION_NUM_RINGS) {
-        int slots = STATION_RING_SLOTS[p->ring];
-        int d = station_flow_ring_slot_distance((int)p->slot, (int)c->slot, slots);
-        return 5.0f / (float)d;
-    }
-    if (p->ring >= 1 && p->ring <= STATION_NUM_RINGS &&
-        c->ring >= 1 && c->ring <= STATION_NUM_RINGS) {
-        float p_angle = TWO_PI_F * (float)p->slot / (float)STATION_RING_SLOTS[p->ring];
-        float c_angle = TWO_PI_F * (float)c->slot / (float)STATION_RING_SLOTS[c->ring];
-        float da = fabsf(p_angle - c_angle);
-        if (da > PI_F) da = TWO_PI_F - da;
-        float t = da / PI_F;
-        return 3.0f - t * 2.5f;
-    }
-    return 0.5f;
-}
-
-static float station_flow_rate_between(const station_t *st,
-                                       int producer_idx,
-                                       int consumer_idx) {
-    return station_flow_rate_between_modules(&st->modules[producer_idx],
-                                             &st->modules[consumer_idx]);
+static float station_flow_rate_between_modules(const station_t *st,
+                                                const station_module_t *p,
+                                                const station_module_t *c) {
+    return station_sites_adjacent(st, p, c) ? 5.0f : 0.0f;
 }
 
 static bool station_flow_accepts_input(const station_module_t *consumer,
@@ -1285,11 +1262,11 @@ station_flow_consumer_status(const station_t *st, int producer_idx,
         if (!station_flow_accepts_input(&st->modules[c], commodity)) continue;
         float cap = module_buffer_capacity(st->modules[c].type);
         if (cap <= 0.0f) continue;
+        if (!station_modules_adjacent(st, producer_idx, c)) continue;
         status.any = true;
         if (st->modules[c].input_buffer + STATION_FLOW_DIAG_EPS >= cap) continue;
         status.any_space = true;
-        float rate = station_flow_rate_between(st, producer_idx, c);
-        if (rate > status.best_rate) status.best_rate = rate;
+        status.best_rate = 5.0f;
     }
     return status;
 }
@@ -1573,7 +1550,8 @@ static commodity_t station_plan_module_output(const station_module_t *m)
     return module_instance_output(m);
 }
 
-static bool station_plan_best_output_peer(const station_module_t *producer,
+static bool station_plan_best_output_peer(const station_t *st,
+                                          const station_module_t *producer,
                                           commodity_t commodity,
                                           const station_module_t *mods,
                                           int mod_count,
@@ -1587,7 +1565,7 @@ static bool station_plan_best_output_peer(const station_module_t *producer,
         const station_module_t *peer = &mods[i];
         if (!station_flow_accepts_input(peer, commodity)) continue;
         if (module_buffer_capacity(peer->type) <= 0.0f) continue;
-        float rate = station_flow_rate_between_modules(producer, peer);
+        float rate = station_flow_rate_between_modules(st, producer, peer);
         if (rate > best_rate) {
             best_rate = rate;
             best = peer;
@@ -1599,7 +1577,8 @@ static bool station_plan_best_output_peer(const station_module_t *producer,
     return true;
 }
 
-static bool station_plan_best_input_peer(const station_module_t *consumer,
+static bool station_plan_best_input_peer(const station_t *st,
+                                         const station_module_t *consumer,
                                          commodity_t commodity,
                                          const station_module_t *mods,
                                          int mod_count,
@@ -1613,7 +1592,7 @@ static bool station_plan_best_input_peer(const station_module_t *consumer,
         const station_module_t *peer = &mods[i];
         if (station_plan_module_output(peer) != commodity) continue;
         if (module_buffer_capacity(peer->type) <= 0.0f) continue;
-        float rate = station_flow_rate_between_modules(peer, consumer);
+        float rate = station_flow_rate_between_modules(st, peer, consumer);
         if (rate > best_rate) {
             best_rate = rate;
             best = peer;
@@ -1679,7 +1658,7 @@ bool station_plan_flow_hint(const station_t *st, module_type_t type,
         float rate = 0.0f;
         commodity_t tag = station_plan_module_output(&planned);
         if (tag == COMMODITY_COUNT) return false;
-        if (!station_plan_best_output_peer(&planned, tag, candidates,
+        if (!station_plan_best_output_peer(st, &planned, tag, candidates,
                                            candidate_count, &peer, &rate)) {
             station_plan_consider_hint(out, STATION_FLOW_DIAG_NO_CONSUMER,
                                        STATION_PLAN_FLOW_ROLE_OUTPUT, NULL,
@@ -1703,7 +1682,7 @@ bool station_plan_flow_hint(const station_t *st, module_type_t type,
             const station_module_t *peer = NULL;
             float rate = 0.0f;
             commodity_t input = req.commodities[i];
-            if (station_plan_best_input_peer(&planned, input, candidates,
+            if (station_plan_best_input_peer(st, &planned, input, candidates,
                                              candidate_count, &peer, &rate)) {
                 any_input_source = true;
                 station_plan_consider_hint(
@@ -1729,7 +1708,7 @@ bool station_plan_flow_hint(const station_t *st, module_type_t type,
         if (output != COMMODITY_COUNT) {
             const station_module_t *peer = NULL;
             float rate = 0.0f;
-            if (!station_plan_best_output_peer(&planned, output, candidates,
+            if (!station_plan_best_output_peer(st, &planned, output, candidates,
                                                candidate_count, &peer, &rate)) {
                 station_plan_consider_hint(out, STATION_FLOW_DIAG_NO_CONSUMER,
                                            STATION_PLAN_FLOW_ROLE_OUTPUT,
