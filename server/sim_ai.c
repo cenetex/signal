@@ -5647,9 +5647,10 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
             }
             bool progress_output = npc->input.thrust > 0.0f &&
                                    (align > 0.10f || speed > 40.0f);
-            /* A tow must keep moving through short berth waypoints. */
-            bool station_tow = station_local && npc->ship->towed_scaffold >= 0;
-            bool useful_output = progress_output || (!station_tow && target_dist <= 96.0f);
+            bool in_transit = station_local && (npc->ship->towed_scaffold >= 0 ||
+                npc->state == NPC_STATE_TRAVEL_TO_ASTEROID ||
+                npc_towed_fragment_index(npc) >= 0);
+            bool useful_output = progress_output || (!in_transit && target_dist <= 96.0f);
             if (useful_output) {
                 flight_cmd_t guarded = {
                     .turn = npc->input.turn,
@@ -6853,11 +6854,12 @@ void step_npc_ships(world_t *w, float dt) {
             }
             asteroid_t *a = &w->asteroids[npc->target_asteroid];
             if (v2_dist_sq(npc->ship->pos, a->pos) < MINING_RANGE * MINING_RANGE) {
-                npc->state = NPC_STATE_MINING;
-                break;
+                flight_cmd_t cmd = flight_hover_near(w, npc->ship, a->pos, a->radius + 60.0f);
+                npc_apply_flight_cmd(npc, cmd, dt);
+            } else {
+                vec2 ast_target = npc_target_routed_through_station_docks(w, npc, a->pos);
+                npc_steer_with_path(w, n, npc, ast_target, /*thrust_scale=*/1.0f, dt);
             }
-            vec2 ast_target = npc_target_routed_through_station_docks(w, npc, a->pos);
-            npc_steer_with_path(w, n, npc, ast_target, /*thrust_scale=*/1.0f, dt);
             npc_apply_physics(npc, dt, w);
             if (v2_dist_sq(npc->ship->pos, a->pos) < MINING_RANGE * MINING_RANGE)
                 npc->state = NPC_STATE_MINING;

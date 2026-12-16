@@ -19,7 +19,7 @@
 #define TEST_FLIGHT_CKPT_LEN  _Users_ratimics_develop_crlplrimes_build_float_signal_flight_longhorizon_live_signal_flight_nnckpt_len
 
 static bool test_load_embedded_flight_brain(void) {
-    const char *path = "/tmp/signal-test-flight-brain.nnckpt";
+    const char *path = TMP("signal-test-flight-brain.nnckpt");
     FILE *fp = fopen(path, "wb");
     if (!fp) return false;
     size_t wrote = fwrite(TEST_FLIGHT_CKPT_DATA, 1, TEST_FLIGHT_CKPT_LEN, fp);
