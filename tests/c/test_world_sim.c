@@ -8745,15 +8745,18 @@ TEST(test_furnace_casts_signed_billet_without_frame_shell) {
     vec2 smelt_target = prospect->pos;
     ASSERT(test_station_smelt_endpoint_for_ore(prospect, COMMODITY_FERRITE_ORE,
                                                &smelt_target));
+    vec2 behind = v2_norm(v2_sub(prospect->pos, smelt_target));
+    vec2 drop = v2_add(prospect->pos, v2_scale(behind, 60.0f));
+    for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
     int pod_units_before =
         test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT);
     w.time = 10.0;
     int frag = test_spawn_smelt_fragment(
-        &w, COMMODITY_FERRITE_ORE, 4.0f, smelt_target);
+        &w, COMMODITY_FERRITE_ORE, 4.0f, drop);
     ASSERT(frag >= 0);
 
     for (int i = 0; i < 600 && w.asteroids[frag].active; i++)
-        step_furnace_smelting(&w, SIM_DT);
+        world_sim_step(&w, SIM_DT);
 
     ASSERT(!w.asteroids[frag].active);
     ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT),
@@ -14408,7 +14411,19 @@ TEST(test_furnace_stops_at_full_rack_and_asks_for_frames) {
             smelted++;
         }
     }
-    ASSERT_EQ_INT(smelted, (int)module_buffer_capacity(MODULE_FURNACE));
+    int for_sale = 0;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &w->cargo_pods[i];
+        int owner, m;
+        if (pod->active && pod->commodity == COMMODITY_FERRITE_INGOT &&
+            cargo_pod_module_tractor_indices(pod, &owner, &m) && owner == 0 &&
+            w->stations[0].modules[m].type == MODULE_DOCK) {
+            ASSERT(!cargo_pod_hot_billet(pod, w->time));
+            for_sale++;
+        }
+    }
+    ASSERT_EQ_INT(for_sale, 1);
+    ASSERT_EQ_INT(smelted - for_sale, (int)module_buffer_capacity(MODULE_FURNACE));
     ASSERT(refused);
 
     /* Out of frames, the refinery asks for them. */

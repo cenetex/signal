@@ -10193,6 +10193,24 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
     }
     if (!cargo_pod_module_tractor_arrived(w, pod, station_idx, module_idx))
         return false;
+    /* Prospect's output rack shares one edge with the dock. Stage a
+     * cooled surplus load there for sale while keeping the other bars. */
+    if (producer_owner && module->type == MODULE_FURNACE && station_has_refinery_cluster(st) &&
+        pod->commodity == COMMODITY_FERRITE_INGOT && !cargo_pod_hot_billet(pod, w->time) &&
+        cargo_pod_custody_station(pod) == station_idx && !pod->shipment_id) {
+        bool spare = false;
+        for (int i = 0; i < MAX_CARGO_PODS; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (!other->active || i == pod_idx || other->commodity != pod->commodity) continue;
+            if (cargo_pod_is_station_market_pod(w, other, station_idx)) return false;
+            if (cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) spare = true;
+        }
+        if (spare)
+            for (int d = 0; d < st->module_count; d++)
+                if (station_dock_can_tractor_trade_pod(st, d, pod) && st->modules[d].ring == 1)
+                    return world_cargo_pod_set_module_tractor(w, pod_idx, station_idx, d);
+        return false;
+    }
     if (hopper_owner) {
         if (!cargo_pod_find_ready_producer_input(
                 w, station_idx, pod, &best_module)) return false;

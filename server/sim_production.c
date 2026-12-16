@@ -1379,13 +1379,20 @@ void step_furnace_smelting(world_t *w, float dt) {
                     world_asteroid_clear_tractor(w, i);
                 }
 
-                /* The furnace and its ore hopper are two real tractor
-                 * sources. Apply exactly the two links that are published to
-                 * clients so the visible field and authoritative momentum
-                 * cannot disagree. Their equal springs naturally converge
-                 * on the midpoint used by the smelting corridor below. */
                 vec2 midpoint = station_smelt_cradle(st, m, silo_module);
-                vec2 offset = v2_sub(midpoint, v2_scale(v2_add(furnace_pos, silo_pos), 0.5f));
+                vec2 aim = midpoint;
+                if (station_has_refinery_cluster(st) && v2_dist_sq(a->pos, midpoint) > pull_sq * 0.25f) {
+                    /* Sweep behind-the-hub deliveries around the solid hexes. */
+                    vec2 out = v2_norm(v2_sub(a->pos, st->pos));
+                    vec2 goal = v2_sub(midpoint, st->pos);
+                    if (v2_dot(out, goal) < v2_len(goal) * 0.6f) {
+                        vec2 side = v2_perp(out);
+                        float turn = v2_dot(side, goal) < 0 ? -1.0f : 1.0f;
+                        float reach = v2_len(goal);
+                        aim = v2_add(st->pos, v2_add(v2_scale(out, reach), v2_scale(side, turn * reach * 0.7f)));
+                    }
+                }
+                vec2 offset = v2_sub(aim, v2_scale(v2_add(furnace_pos, silo_pos), 0.5f));
                 vec2 beam_velocities[2] = {
                     module_world_velocity_ring(st, ring,
                                                st->modules[m].slot),
