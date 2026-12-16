@@ -3816,9 +3816,53 @@ static bool draw_published_cargo_pod_module_tractors(void) {
     return drew;
 }
 
-/* Draw furnace and cargo-pod tractors with the same traveling tow-band
- * field line used by ship tractors. Color still identifies the module or
- * commodity supplying the beam. */
+static float industry_pixel(void) {
+    return clampf(2.0f * g_cam_half_w / fmaxf(ui_window_width(), 1.0f), 0.65f, 2.25f);
+}
+
+static void draw_smelt_beam_edges(vec2 source, vec2 target, const asteroid_t *a, float strength) {
+    vec2 delta = v2_sub(target, source);
+    float length = v2_len(delta);
+    float pixel = industry_pixel();
+    float reach = length - a->radius - 2.0f * pixel;
+    if (reach <= pixel) return;
+    vec2 dir = v2_scale(delta, 1.0f / length);
+    vec2 end = v2_add(source, v2_scale(dir, reach));
+    float fan = fminf(reach * 0.17f, a->radius * 0.40f);
+    float heat = clampf(a->smelt_progress, 0.0f, 1.0f);
+    float light = 0.55f + 0.45f * fmaxf(heat, strength);
+    for (int side = -1; side <= 1; side += 2) {
+        vec2 tip = v2_add(end, v2_scale(v2_perp(dir), side * fan));
+        draw_segment(source, tip, light, light * (0.73f + 0.14f * heat), 0.32f, 0.95f);
+    }
+}
+
+static void draw_smelt_progress(void) {
+    const asteroid_render_lists_t *lists = asteroid_render_lists();
+    if (!lists->smelting_count) return;
+    float pixel = industry_pixel();
+    for (int i = 0; i < lists->smelting_count; i++) {
+        const asteroid_t *a = &g.world.asteroids[lists->smelting[i]];
+        if (!a->active || !(a->smelt_progress > 0.0f)) continue;
+        float radius = fmaxf(a->radius * 1.35f + pixel * 2, pixel * 10);
+        if (!on_screen(a->pos.x, a->pos.y, radius + pixel)) continue;
+        float progress = clampf(a->smelt_progress, 0.0f, 1.0f);
+        draw_circle_outline(a->pos, radius, 40, 0.34f, 0.27f, 0.23f, 0.96f);
+        int steps = (int)ceilf(progress * 40.0f);
+        sgl_begin_triangle_strip();
+        sgl_c4f(1.0f, 0.785f, 0.36f, 1.0f);
+        for (int j = 0; j <= steps; j++) {
+            float angle = PI_F * 0.5f - TWO_PI_F * progress * j / steps;
+            vec2 v = v2_from_angle(angle);
+            vec2 inner = v2_add(a->pos, v2_scale(v, radius - pixel));
+            vec2 outer = v2_add(a->pos, v2_scale(v, radius + pixel));
+            sgl_v2f(inner.x, inner.y);
+            sgl_v2f(outer.x, outer.y);
+        }
+        sgl_end();
+    }
+}
+
 void draw_hopper_tractors(void) {
     for (int i = 0; i < g.world.interactions.count; i++) {
         const sim_interaction_t *it = &g.world.interactions.items[i];
@@ -3853,14 +3897,10 @@ void draw_hopper_tractors(void) {
         tractor_beam_t beam = tractor_tow_beam(it->range, 0.0f);
         float tautness = tractor_beam_tautness(
             source_pos, target_pos, &beam);
-        float fr, fg, fb;
-        module_color(st->modules[module_idx].type, &fr, &fg, &fb);
-        float pulse = 0.78f + 0.22f *
-            sinf((float)g.world.time * 6.0f + (float)asteroid_idx * 1.7f);
-        float alpha = (0.22f + 0.58f * tautness) * pulse *
-                      clampf(it->intensity, 0.15f, 1.0f);
+        float strength = clampf(it->intensity, 0.0f, 1.0f);
+        if (strength > 0.0f) draw_smelt_beam_edges(source_pos, target_pos, a, strength);
         draw_tractor_tether_wave(
-            source_pos, target_pos, fr, fg, fb, alpha, tautness,
+            source_pos, target_pos, 0.50f, 0.34f, 0.13f, 0.45f * strength, tautness,
             (float)asteroid_idx * 1.7f + (float)module_idx,
             SIM_INTERACTION_ENTITY_STATION_MODULE,
             SIM_INTERACTION_ENTITY_ASTEROID,
@@ -3868,6 +3908,7 @@ void draw_hopper_tractors(void) {
             it->intensity);
     }
 
+    draw_smelt_progress();
     (void)draw_published_cargo_pod_module_tractors();
 }
 
@@ -5347,6 +5388,66 @@ static void cargo_pod_draw_active_hardpoint(const cargo_pod_t *pod,
     sgl_end();
 }
 
+static bool cargo_pod_furnace_reservation(const cargo_pod_t *pod, vec2 *emitter) {
+    int station, module;
+    if (pod->commodity != COMMODITY_FRAME || !pod->quantity || pod->custody_station ||
+        !cargo_pod_module_tractor_indices(pod, &station, &module)) return false;
+    const station_t *st = &g.world.stations[station];
+    if (!station_exists(st) || st->scaffold || module >= st->module_count ||
+        st->modules[module].scaffold || st->modules[module].type != MODULE_FURNACE)
+        return false;
+    return station_module_tractor_emitter(&g.world, station, module, pod->pos, emitter);
+}
+
+static void draw_reserved_frames(vec2 pos, float radius) {
+    float pixel = industry_pixel();
+    float ring = radius * 1.18f;
+    begin_line_batch();
+    for (int i = 0; i < 16; i++) {
+        vec2 a = v2_from_angle(TWO_PI_F * i / 16.0f);
+        vec2 b = v2_from_angle(TWO_PI_F * (i + 0.56f) / 16.0f);
+        draw_segment_batched(v2_add(pos, v2_scale(a, ring)), v2_add(pos, v2_scale(b, ring)),
+                             1.0f, 0.79f, 0.36f, 0.94f);
+    }
+    end_line_batch();
+    int rows = radius >= pixel * 12.0f ? 3 : 2;
+    float step = radius * 0.78f / rows;
+    for (int i = 0; i < rows; i++) {
+        vec2 center = v2_add(pos, v2(0, (i - (rows - 1) * 0.5f) * step));
+        draw_rect_centered(center, radius * 0.39f, step * 0.33f, 1, 0.79f, 0.36f, 1);
+        if (step < 4 * pixel) continue;
+        draw_rect_centered(center, radius * 0.34f, step * 0.19f, 0.30f, 0.22f, 0.11f, 1);
+        for (int side = -1; side <= 1; side += 2)
+            draw_rect_centered(v2_add(center, v2(radius * 0.23f * side, 0)),
+                               0.5f * pixel, step * 0.22f, 1, 0.79f, 0.36f, 1);
+    }
+    float u = fmaxf(radius * 0.038f, pixel);
+    vec2 lock = v2_add(pos, v2(ring * 0.78f, ring * 0.78f));
+    draw_circle_filled(v2_add(lock, v2(0, u)), 7.5f * u, 16, 0.03f, 0.08f, 0.10f, 1);
+    draw_circle_outline(v2_add(lock, v2(0, 3 * u)), 3 * u, 12, 1, 0.79f, 0.36f, 1);
+    draw_rect_centered(lock, 4.5f * u, 3 * u, 1, 0.79f, 0.36f, 1);
+    draw_rect_centered(lock, u, 1.6f * u, 0.04f, 0.09f, 0.12f, 1);
+}
+
+static void draw_frame_link(vec2 emitter, vec2 hp) {
+    vec2 d = v2_sub(hp, emitter);
+    float length = v2_len(d);
+    if (length < 1.0f) return;
+    float pixel = industry_pixel();
+    int steps = (int)clampf(ceilf(length / (8 * pixel)), 2.0f, 40.0f);
+    vec2 offset = v2_scale(v2_perp(d), 3.0f * pixel / length);
+    begin_line_batch();
+    for (int i = 0; i < steps; i++) {
+        vec2 a = v2_add(emitter, v2_scale(d, (i + 0.18f) / steps));
+        vec2 b = v2_add(emitter, v2_scale(d, (i + 0.82f) / steps));
+        for (int side = -1; side <= 1; side += 2) {
+            vec2 delta = v2_scale(offset, (float)side);
+            draw_segment_batched(v2_add(a, delta), v2_add(b, delta), 1, 0.79f, 0.36f, 0.95f);
+        }
+    }
+    end_line_batch();
+}
+
 void draw_cargo_pods(void) {
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         const cargo_pod_t *pod = &g.world.cargo_pods[i];
@@ -5358,6 +5459,14 @@ void draw_cargo_pods(void) {
 
         float r, g0, b;
         cargo_pod_content_color(pod, &r, &g0, &b);
+        vec2 emitter;
+        bool reserved = cargo_pod_furnace_reservation(pod, &emitter);
+        if (reserved) {
+            r = 1.0f;
+            g0 = 0.79f;
+            b = 0.36f;
+            draw_frame_link(emitter, cargo_pod_tow_hardpoint_world(pod, emitter));
+        }
         float pulse = 1.0f + 0.08f * sinf((float)g.world.time * 4.0f + pod->rotation);
 
         cargo_pod_content_shape_t content = cargo_pod_content_shape(pod);
@@ -5391,11 +5500,13 @@ void draw_cargo_pods(void) {
         vec2 payload_field[CARGO_POD_HEX_EDGES];
         for (int h = 0; h < CARGO_POD_HEX_EDGES; h++)
             payload_field[h] = v2_scale(shell[h], 0.70f);
-        cargo_pod_draw_hex_fill(payload_field, r, g0, b,
-                                0.05f + 0.13f * load);
+        if (reserved)
+            cargo_pod_draw_hex_fill(payload_field, 0.025f, 0.07f, 0.11f, 1);
+        else
+            cargo_pod_draw_hex_fill(payload_field, r, g0, b, 0.05f + 0.13f * load);
         cargo_pod_draw_load_rails(shell, filled_rails, r, g0, b);
 
-        switch (content) {
+        switch (reserved ? CARGO_POD_CONTENT_EMPTY : content) {
         case CARGO_POD_CONTENT_INGOT:
             cargo_pod_draw_ingot_blocks(filled_rails, pod->radius, r, g0, b);
             break;
@@ -5419,7 +5530,10 @@ void draw_cargo_pods(void) {
             break;
         }
 
-        cargo_pod_draw_hex_outline(shell, 0.54f, 0.67f, 0.72f, 0.96f);
+        if (reserved)
+            cargo_pod_draw_hex_outline(shell, r, g0, b, 1.0f);
+        else
+            cargo_pod_draw_hex_outline(shell, 0.54f, 0.67f, 0.72f, 0.96f);
         if (pod->has_shell_frame) {
             vec2 named_shell[CARGO_POD_HEX_EDGES];
             for (int h = 0; h < CARGO_POD_HEX_EDGES; h++)
@@ -5435,18 +5549,7 @@ void draw_cargo_pods(void) {
 
         sgl_pop_matrix();
 
-        int station, module;
-        if (pod->commodity == COMMODITY_FRAME && pod->quantity &&
-            !pod->custody_station &&
-            cargo_pod_module_tractor_indices(pod, &station, &module) &&
-            station >= 0 && station < MAX_STATIONS && module >= 0 &&
-            module < g.world.stations[station].module_count &&
-            g.world.stations[station].modules[module].type == MODULE_FURNACE) {
-            vec2 lock = v2_add(pod->pos, v2(visual_radius + 6, 0));
-            draw_circle_outline(v2_add(lock, v2(0, 3)), 3, 12, 1, 0.79f, 0.36f, 1);
-            draw_rect_centered(lock, 4, 3, 1, 0.79f, 0.36f, 1);
-            draw_rect_centered(lock, 0.85f, 1.6f, 0.04f, 0.09f, 0.12f, 1);
-        }
+        if (reserved) draw_reserved_frames(pod->pos, visual_radius);
         bool scan_reveal =
             LOCAL_PLAYER.scan_active &&
             LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD &&
