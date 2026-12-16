@@ -2382,7 +2382,7 @@ static void render_world(void) {
     draw_tracked_contract_highlight();  /* Pulsing ring on the current contract's next objective */
     draw_compass_ring();   /* Navigation compass around player ship */
 
-    /* Ring trusses and modules render ON TOP of ships */
+    /* Draw active station transfers above ships */
     for (int i = 0; i < MAX_STATIONS; i++) {
         const station_t* st = &g.world.stations[i];
         if (!station_exists(st)) continue;
