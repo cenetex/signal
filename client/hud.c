@@ -1283,15 +1283,12 @@ static void hud_draw_alpha_banner_and_connection(float screen_w, bool compact) {
                  "ALPHA // v%s // solo // %s // ",
                  client_hash, latency);
     }
-    int seg_len = (int)strlen(segment);
     int pos = 0;
-    while (pos < cols && pos < (int)sizeof(banner) - 1) {
-        int left = (int)sizeof(banner) - 1 - pos;
-        int copy = seg_len < left ? seg_len : left;
-        memcpy(&banner[pos], segment, copy);
-        pos += copy;
+    while (segment[0] && pos < cols && pos < (int)sizeof(banner) - 1) {
+        for (int i = 0; segment[i] && pos < (int)sizeof(banner) - 1; i++)
+            banner[pos++] = segment[i];
     }
-    banner[pos < (int)sizeof(banner) ? pos : (int)sizeof(banner) - 1] = '\0';
+    banner[pos] = '\0';
     sdtx_pos(0.0f, 0.0f);
     sdtx_color3b(PAL_ALPHA_BANNER);
     sdtx_puts(banner);

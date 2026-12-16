@@ -6856,7 +6856,8 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
 #define NPC_CONTACT_GOSSIP_INTERVAL_TICKS 120u
 
 void step_npc_ships(world_t *w, float dt) {
-    if (w && w->tick % 120 == 0) {
+    if (!w) return;
+    if (w->tick % 120 == 0) {
         for (uint32_t i = 0; i < w->fly_purchase_count; i++) {
             const fly_purchase_t *p = &w->fly_purchases[i];
             ship_asset_t *asset = world_ship_asset_by_id(w, p->asset_id);

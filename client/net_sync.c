@@ -1066,7 +1066,6 @@ void on_player_join(uint8_t player_id) {
     g.world.players[player_id].id = player_id;
     /* Don't show join notice here — callsign hasn't arrived yet.
      * We detect new players in apply_remote_player_state instead. */
-    (void)0;
 }
 
 void on_player_leave(uint8_t player_id) {
