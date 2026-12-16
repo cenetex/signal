@@ -14861,11 +14861,13 @@ static bool find_nearest_open_slot(const station_t *st, vec2 pos,
     float dist = v2_len(delta);
     if (dist > SCAFFOLD_SNAP_RANGE + STATION_RING_RADIUS[STATION_NUM_RINGS]) return false;
 
-    if (station_has_yard_berths(st)) {
+    bool grid = station_uses_hex_grid(st);
+    if (grid || station_has_yard_berths(st)) {
         float best = SCAFFOLD_SNAP_RANGE * SCAFFOLD_SNAP_RANGE;
         bool found = false;
         for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
-            if (ring > 1 && !ring_has_dock(st, ring - 1)) continue;
+            if (grid ? ring > station_max_plannable_ring(st)
+                     : (ring > 1 && !ring_has_dock(st, ring - 1))) continue;
             for (int slot = 0; slot < STATION_RING_SLOTS[ring]; slot++) {
                 if (station_placement_validate(st, type, ring, slot,
                         STATION_PLACEMENT_SCAFFOLD) != STATION_PLACEMENT_OK) continue;

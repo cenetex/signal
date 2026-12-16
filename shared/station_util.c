@@ -237,7 +237,7 @@ int station_max_ring(const station_t *st) {
 }
 
 bool station_has_refinery_cluster(const station_t *st) {
-    return st && st->module_count >= 4 &&
+    return st && st->module_count >= 4 && !station_uses_hex_grid(st) &&
            station_module_at(st, 1, 0) == MODULE_DOCK &&
            station_module_at(st, 1, 1) == MODULE_SIGNAL_RELAY &&
            station_module_at(st, 1, 2) == MODULE_FURNACE &&
@@ -245,7 +245,21 @@ bool station_has_refinery_cluster(const station_t *st) {
            !station_has_module(st, MODULE_SHIPYARD);
 }
 
-static bool refinery_site(int ring, int slot, vec2 *offset) {
+static vec2 hex_offset(cell_coord_t site) {
+    cell_point_t p = cell_coord_world(site, 46.18802f); /* 80 units between centers */
+    return v2(p.x, p.y);
+}
+
+vec2 station_hex_offset(int ring, int slot) {
+    return hex_offset(station_hex_site(ring, slot));
+}
+
+static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) {
+    if (station_uses_hex_grid(st)) {
+        *offset = station_hex_offset(ring, slot);
+        return true;
+    }
+    if (!station_has_refinery_cluster(st)) return false;
     if (ring == 1 && slot == 0) *offset = v2(104, 0);
     else if (ring == 1 && slot == 1) *offset = v2(-104, 0);
     else if (ring == 1 && slot == 2) *offset = v2(-90, 104);
@@ -281,14 +295,13 @@ float station_collision_envelope_radius(const station_t *st) {
     float radius = st->radius > 0.0f ? st->radius + 4.0f : 0.0f;
     if (st->dock_radius > radius) radius = st->dock_radius;
     bool yard = station_has_yard_berths(st);
-    bool refinery = station_has_refinery_cluster(st);
     for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
         int ring = (int)st->modules[i].ring;
         if (ring <= 0 || ring > STATION_NUM_RINGS) continue;
         float distance = yard ? yard_site(ring, st->modules[i].slot).radius
                               : STATION_RING_RADIUS[ring];
         vec2 offset;
-        if (refinery && refinery_site(ring, st->modules[i].slot, &offset))
+        if (compact_site(st, ring, st->modules[i].slot, &offset))
             distance = v2_len(offset);
         radius = fmaxf(radius, distance + STATION_MODULE_COL_RADIUS);
     }
@@ -319,8 +332,7 @@ int station_furnace_count(const station_t *st) {
 static bool station_has_adjacent_hopper_for(const station_t *st,
                                             const station_module_t *m,
                                             commodity_t commodity);
-static bool station_has_adjacent_hopper_on_ring(const station_t *st,
-                                                int ring,
+static bool station_has_paired_hopper(const station_t *st, int ring, int slot,
                                                 commodity_t commodity);
 
 bool station_can_smelt(const station_t *st, commodity_t ore) {
@@ -472,7 +484,7 @@ float station_ring_rotation(const station_t *st, int ring) {
 vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return st->pos;
     vec2 offset;
-    if (station_has_refinery_cluster(st) && refinery_site(ring, slot, &offset)) {
+    if (compact_site(st, ring, slot, &offset)) {
         vec2 x = v2_from_angle(station_ring_rotation(st, 1));
         return v2_add(st->pos, v2_add(v2_scale(x, offset.x), v2_scale(v2(-x.y, x.x), offset.y)));
     }
@@ -497,6 +509,9 @@ bool station_modules_adjacent(const station_t *st, int a, int b) {
         return false;
     const station_module_t *left = &st->modules[a], *right = &st->modules[b];
     if (left->scaffold || right->scaffold) return false;
+    if (station_uses_hex_grid(st))
+        return cell_coord_distance(station_hex_site(left->ring, left->slot),
+                                   station_hex_site(right->ring, right->slot)) == 1;
     vec2 p = module_world_pos_ring(st, left->ring, left->slot);
     vec2 q = module_world_pos_ring(st, right->ring, right->slot);
     float d2 = v2_dist_sq(p, q);
@@ -511,22 +526,26 @@ vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
     vec2 a = module_world_pos_ring(st, f->ring, f->slot);
     vec2 b = module_world_pos_ring(st, h->ring, h->slot);
     vec2 mid = v2_scale(v2_add(a, b), 0.5f);
-    if (!station_modules_adjacent(st, furnace, hopper)) return mid;
+    if (!station_uses_hex_grid(st) || !station_modules_adjacent(st, furnace, hopper)) return mid;
 
-    /* The open third vertex of an equilateral triangle clears both bodies. */
-    vec2 edge = v2_sub(b, a);
-    vec2 normal = v2_scale(v2(-edge.y, edge.x), 0.8660254f);
-    if (v2_dot(normal, v2_sub(mid, st->pos)) < 0.0f)
-        normal = v2_scale(normal, -1.0f);
-    vec2 target = v2_add(mid, normal);
-    for (int i = 0; i < st->module_count; i++) {
-        if (i == furnace || i == hopper) continue;
-        const station_module_t *m = &st->modules[i];
-        vec2 pos = module_world_pos_ring(st, m->ring, m->slot);
-        if (v2_dist_sq(target, pos) < 64.0f * 64.0f)
-            return v2_sub(mid, normal);
+    /* Pick the open third vertex in station coordinates, so the cradle
+     * cannot switch sides as a radial pair rotates. */
+    cell_coord_t fc = station_hex_site(f->ring, f->slot);
+    cell_coord_t hc = station_hex_site(h->ring, h->slot);
+    for (int side = 0; side < 6; side++) {
+        cell_coord_t site = cell_coord_neighbor(fc, side);
+        if ((!site.q && !site.r) || cell_coord_distance(site, hc) != 1) continue;
+        int i;
+        for (i = 0; i < st->module_count; i++) {
+            const station_module_t *m = &st->modules[i];
+            if (!cell_coord_distance(site, station_hex_site(m->ring, m->slot))) break;
+        }
+        if (i < st->module_count) continue;
+        vec2 local = hex_offset(site);
+        vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+        return v2_add(st->pos, v2_add(v2_scale(x, local.x), v2_scale(v2(-x.y, x.x), local.y)));
     }
-    return target;
+    return mid;
 }
 
 bool station_module_surface_point_toward(const station_t *st,
@@ -561,7 +580,8 @@ vec2 station_ring_point_velocity(const station_t *st, int ring, vec2 point) {
         return st->jostle_vel;
     vec2 offset = v2_sub(point, st->pos);
     float omega = 0.0f;
-    int idx = station_has_yard_berths(st) || (ring == 2 && station_has_refinery_cluster(st))
+    int idx = station_uses_hex_grid(st) || station_has_yard_berths(st) ||
+              (ring == 2 && station_has_refinery_cluster(st))
             ? 0 : ring - 1;
     if (idx >= 0 && idx < MAX_ARMS)
         omega = st->arm_omega[idx];
@@ -578,7 +598,7 @@ vec2 module_world_velocity_ring(const station_t *st, int ring, int slot) {
 float module_angle_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return 0.0f;
     vec2 offset;
-    if (station_has_refinery_cluster(st) && refinery_site(ring, slot, &offset))
+    if (compact_site(st, ring, slot, &offset))
         return station_ring_rotation(st, 1) + fixp_atan2f(offset.y, offset.x);
     if (station_has_yard_berths(st)) {
         berth_site_t site = yard_site(ring, slot);
@@ -718,6 +738,20 @@ station_placement_status_t station_placement_validate(
         }
     }
 
+    if (station_uses_hex_grid(st)) {
+        cell_coord_t site = station_hex_site(ring, slot);
+        bool connected = cell_coord_distance(site, (cell_coord_t){0,0}) == 1;
+        for (int i = 0; i < st->module_count && !connected; i++) {
+            const station_module_t *m = &st->modules[i];
+            connected = cell_coord_distance(site, station_hex_site(m->ring, m->slot)) == 1;
+        }
+        if (mode == STATION_PLACEMENT_PLAN) {
+            for (int i = 0; i < st->placement_plan_count && !connected; i++)
+                connected = cell_coord_distance(site, station_hex_site(
+                    st->placement_plans[i].ring, st->placement_plans[i].slot)) == 1;
+        }
+        if (!connected) return STATION_PLACEMENT_INVALID_SLOT;
+    }
     int planned = station_placement_plan_at(st, ring, slot);
     if (mode != STATION_PLACEMENT_PLAN) {
         if (planned >= 0 && st->placement_plans[planned].type != type)
@@ -749,6 +783,7 @@ const char *station_placement_status_label(station_placement_status_t status) {
 
 int station_max_plannable_ring(const station_t *st) {
     if (!st) return 1;
+    if (station_uses_hex_grid(st)) return STATION_NUM_RINGS;
     int counts[STATION_NUM_RINGS + 1] = {0};
     for (int m = 0; m < st->module_count; m++) {
         int ring = (int)st->modules[m].ring;
@@ -821,13 +856,12 @@ module_type_t station_module_at(const station_t *st, int ring, int slot) {
 
 bool station_pair_satisfied(const station_t *st, int ring, int slot,
                             module_type_t type) {
-    (void)slot;
     module_inputs_t req = module_required_inputs(type);
     if (req.count == 0) return true;
     if (req.any_satisfies) {
         for (int i = 0; i < req.count; i++) {
             if (type == MODULE_FURNACE) {
-                if (station_has_adjacent_hopper_on_ring(st, ring, req.commodities[i]))
+                if (station_has_paired_hopper(st, ring, slot, req.commodities[i]))
                     return true;
             } else if (station_find_hopper_for(st, req.commodities[i]) >= 0) {
                 return true;
@@ -848,6 +882,14 @@ int station_furnace_hopper(const station_t *st, int furnace) {
     if (f->scaffold || f->type != MODULE_FURNACE) return -1;
     commodity_t ore = module_instance_input_ore(f);
     if (ore >= COMMODITY_RAW_ORE_COUNT) return -1;
+    if (station_uses_hex_grid(st)) {
+        for (int i = 0; i < st->module_count; i++) {
+            const station_module_t *h = &st->modules[i];
+            if (h->type == MODULE_HOPPER && h->commodity == ore &&
+                station_modules_adjacent(st, furnace, i)) return i;
+        }
+        return -1;
+    }
     vec2 origin = module_world_pos_ring(st, f->ring, f->slot);
     float nearest = 1e18f;
     int best = -1;
@@ -1045,11 +1087,10 @@ static bool station_has_adjacent_hopper_for(const station_t *st,
                                             const station_module_t *m,
                                             commodity_t commodity) {
     if (!m) return false;
-    return station_has_adjacent_hopper_on_ring(st, (int)m->ring, commodity);
+    return station_has_paired_hopper(st, m->ring, m->slot, commodity);
 }
 
-static bool station_has_adjacent_hopper_on_ring(const station_t *st,
-                                                int ring,
+static bool station_has_paired_hopper(const station_t *st, int ring, int slot,
                                                 commodity_t commodity) {
     if (!st || commodity == COMMODITY_COUNT) return false;
     for (int i = 0; i < st->module_count; i++) {
@@ -1057,6 +1098,11 @@ static bool station_has_adjacent_hopper_on_ring(const station_t *st,
         if (h->scaffold) continue;
         if (h->type != MODULE_HOPPER) continue;
         if ((commodity_t)h->commodity != commodity) continue;
+        if (station_uses_hex_grid(st)) {
+            if (cell_coord_distance(station_hex_site(ring, slot),
+                                    station_hex_site(h->ring, h->slot)) == 1) return true;
+            continue;
+        }
         int dr = (int)h->ring - ring;
         if (dr == 1 || dr == -1) return true;
     }

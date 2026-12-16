@@ -47,6 +47,19 @@ static inline cell_coord_t station_cell_coord_for_ordinal(int ordinal) {
     return coords[ordinal];
 }
 
+/* Persistent ring/slot keys address the 18 cells surrounding a core dock.
+ * Keep each original 1:n and 2:2n pair on a common axis. */
+static inline cell_coord_t station_hex_site(int ring, int slot) {
+    static const cell_coord_t sites[3][9] = {
+        {{1,0}, {-1,1}, {0,-1}},
+        {{2,0}, {0,1}, {-2,2}, {-1,0}, {0,-2}, {1,-1}},
+        {{1,1}, {0,2}, {-1,2}, {-2,1}, {-2,0}, {-1,-1}, {1,-2}, {2,-2}, {2,-1}},
+    };
+    if (ring < 1 || ring > STATION_NUM_RINGS || slot < 0 ||
+        slot >= STATION_RING_SLOTS[ring]) return (cell_coord_t){0,0};
+    return sites[ring - 1][slot];
+}
+
 static inline bool station_cell_graph(const station_t *station,
                                       cell_graph_t *out) {
     if (!station || !out) return false;
@@ -65,6 +78,7 @@ static inline bool station_cell_graph(const station_t *station,
     if (module_count < 0) module_count = 0;
     if (module_count > MAX_MODULES_PER_STATION)
         module_count = MAX_MODULES_PER_STATION;
+    bool grid = station_uses_hex_grid(station);
     int volume_ordinal = 0;
     int directional_ordinal = 0;
     for (int i = 0; i < module_count; i++) {
@@ -72,7 +86,8 @@ static inline bool station_cell_graph(const station_t *station,
         float payload = module->input_buffer + module->output_buffer;
         if (payload < 0.0f) payload = 0.0f;
         if (payload > (float)UINT16_MAX) payload = (float)UINT16_MAX;
-        bool directional = (module->type == MODULE_DOCK ||
+        bool directional = (!grid || module->ring == 0) &&
+                           (module->type == MODULE_DOCK ||
                             module->type == MODULE_SIGNAL_RELAY) &&
                            directional_ordinal < CELL_ORIENTATION_COUNT;
         cell_shape_t shape = directional ? CELL_SHAPE_TRIANGLE
@@ -97,6 +112,18 @@ static inline bool station_cell_graph(const station_t *station,
             .orientation = orientation,
             .flags = module->scaffold ? CELL_NODE_FLAG_SCAFFOLD : 0,
         };
+    }
+    if (grid) {
+        for (int i = 0; i < module_count; i++) {
+            const station_module_t *m = &station->modules[i];
+            out->nodes[i+1].coord = station_hex_site(m->ring, m->slot);
+        }
+        if (cell_graph_validate(out)) return true;
+        /* Legacy saves may contain islands. Keep every module visible. */
+        volume_ordinal = 0;
+        for (int i = 1; i < out->count; i++)
+            if (out->nodes[i].shape == CELL_SHAPE_HEX)
+                out->nodes[i].coord = station_cell_coord_for_ordinal(volume_ordinal++);
     }
     return cell_graph_validate(out);
 }

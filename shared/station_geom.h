@@ -138,6 +138,27 @@ static inline vec2 station_corridor_closest_point(const geom_corridor_t *cor, ve
 
 static inline void station_build_corridors(const station_t *st, station_geom_t *out) {
     out->corridor_count = 0;
+    if (station_uses_hex_grid(st)) {
+        for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
+            const station_module_t *m = &st->modules[i];
+            if (!m->ring) continue;
+            vec2 end = module_world_pos_ring(st, m->ring, m->slot);
+            vec2 start = st->pos;
+            int inner = 0;
+            float best = v2_dist_sq(start, end);
+            for (int j = 0; j < i && best > 81.0f * 81.0f; j++) {
+                const station_module_t *n = &st->modules[j];
+                vec2 pos = module_world_pos_ring(st, n->ring, n->slot);
+                float d = v2_dist_sq(pos, end);
+                if (d >= best) continue;
+                start = pos;
+                inner = n->ring;
+                best = d;
+            }
+            out->corridors[out->corridor_count++] = (geom_corridor_t){start, end, m->ring, inner};
+        }
+        return;
+    }
     bool suspended[MAX_MODULES_PER_STATION] = {false};
     bool refinery = station_has_refinery_cluster(st);
     for (int f = 0; f < st->module_count && f < MAX_MODULES_PER_STATION; f++) {
