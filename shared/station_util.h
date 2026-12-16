@@ -150,6 +150,7 @@ typedef enum {
     STATION_PLACEMENT_MISSING_INPUT_PAIR,
 } station_placement_status_t;
 
+int station_placement_plan_at(const station_t *st, int ring, int slot);
 station_placement_status_t station_placement_validate(
     const station_t *st, module_type_t type, int ring, int slot,
     station_placement_mode_t mode);

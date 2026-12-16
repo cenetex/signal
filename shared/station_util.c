@@ -704,7 +704,7 @@ int station_ring_free_slot(const station_t *st, int ring, int port_count) {
     return -1;
 }
 
-static int station_placement_plan_at(const station_t *st, int ring, int slot) {
+int station_placement_plan_at(const station_t *st, int ring, int slot) {
     if (!st) return -1;
     for (int p = 0; p < st->placement_plan_count; p++) {
         if ((int)st->placement_plans[p].ring == ring &&
