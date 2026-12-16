@@ -6803,10 +6803,10 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     float reach = loaded ? HOPPER_PULL_RANGE : ship_tractor_range(ship);
     bool docked_pickup = false;
     if (!loaded && dest == 0) {
-        int owner, holder;
+        int dock_station, holder;
         const station_t *st = &w->stations[dest];
-        docked_pickup = cargo_pod_module_tractor_indices(&w->cargo_pods[idx], &owner, &holder) &&
-            owner == dest && holder >= 0 && holder < st->module_count &&
+        docked_pickup = cargo_pod_module_tractor_indices(&w->cargo_pods[idx], &dock_station, &holder) &&
+            dock_station == dest && holder >= 0 && holder < st->module_count &&
             st->modules[holder].type == MODULE_DOCK &&
             v2_dist_sq(ship->pos, st->pos) <= st->dock_radius * st->dock_radius;
     }
