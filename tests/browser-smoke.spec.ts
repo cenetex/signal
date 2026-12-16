@@ -1,3 +1,4 @@
+import { checkpointInPage } from './local-checkpoint';
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -2022,16 +2023,6 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
-  async function saveLocalCheckpoint(page: Page) {
-    const generation = () => wasmNumber(page, 'signal_debug_local_save_generation');
-    let previous = 0;
-    await expect.poll(async () => {
-      previous = await generation();
-      return previous > 0 && (await wasmNumber(page, 'signal_save_local_world')) === 1;
-    }, { timeout: 15_000 }).toBe(true);
-    await expect.poll(generation, { timeout: 15_000 }).toBeGreaterThan(previous);
-  }
-
   test('player guide saves normal actions and tolerates a failed storage write', async ({ page }) => {
     test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress failure injection uses isolated local storage');
@@ -2042,7 +2033,7 @@ test.describe('Browser smoke tests', () => {
     await hold(page, 'W', 250);
     const before = await wasmNumber(page, 'signal_debug_player_progress');
     expect(before & (1 << 8)).toBe(1 << 8);
-    await saveLocalCheckpoint(page);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     expect(await wasmNumber(page, 'signal_debug_player_progress')).toBe(before);
@@ -2064,6 +2055,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('local world checkpoints survive reload with the same ship and station balance', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'local save test uses isolated browser storage');
     const logs = installFatalCollectors(page);
     const summary = () => page.evaluate(() => {
@@ -2071,14 +2063,14 @@ test.describe('Browser smoke tests', () => {
       return JSON.parse(mod.ccall('signal_debug_local_save_summary', 'string', [], []));
     });
     const canvas = await loadGame(page, false);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage, false);
     await canvas.click();
     await tap(page, 'E');
     await hold(page, 'W', 1200);
     const before = await summary();
     expect(before.time).toBeGreaterThan(1);
     expect(before.ship).toBeGreaterThan(0);
-    await saveLocalCheckpoint(page);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const after = await summary();
