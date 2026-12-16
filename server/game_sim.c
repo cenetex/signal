@@ -9015,11 +9015,13 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     if (module->type == MODULE_FURNACE && pod && station_has_refinery_cluster(st) &&
         module->ring == 1 && module->slot == 2) {
         vec2 axis = v2_from_angle(station_ring_rotation(st, 1));
-        vec2 normal = v2(axis.y, -axis.x);
+        vec2 normal = v2(-axis.y, axis.x);
         float side = pod->commodity == COMMODITY_FRAME ? -1.0f : 1.0f;
+        vec2 base = side < 0 ? module_pos : module_world_pos_ring(st, 2, 4);
         float spacing = 2.0f * pod_radius + 8.0f;
-        return v2_add(st->pos, v2_add(v2_scale(axis, side * (54 + (slot % 4) * spacing)),
-                                      v2_scale(normal, 78 + (slot / 4) * spacing)));
+        float along = STATION_MODULE_COL_RADIUS + pod_radius + 8.0f + (slot / 8) * spacing;
+        return v2_add(base, v2_add(v2_scale(axis, side * along),
+                                   v2_scale(normal, (float)lane_for_column[slot % 8] * spacing)));
     }
     if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
         int intake = station_furnace_hopper(st, module_idx);

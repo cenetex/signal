@@ -246,10 +246,10 @@ bool station_has_refinery_cluster(const station_t *st) {
 }
 
 static bool refinery_site(int ring, int slot, vec2 *offset) {
-    if (ring == 1 && slot == 0) *offset = v2(76, 0);
-    else if (ring == 1 && slot == 1) *offset = v2(-76, 0);
-    else if (ring == 1 && slot == 2) *offset = v2(-80, 76);
-    else if (ring == 2 && slot == 4) *offset = v2(80, 76);
+    if (ring == 1 && slot == 0) *offset = v2(104, 0);
+    else if (ring == 1 && slot == 1) *offset = v2(-104, 0);
+    else if (ring == 1 && slot == 2) *offset = v2(-90, 104);
+    else if (ring == 2 && slot == 4) *offset = v2(90, 104);
     else return false;
     return true;
 }
