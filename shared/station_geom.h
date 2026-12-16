@@ -139,7 +139,9 @@ static inline vec2 station_corridor_closest_point(const geom_corridor_t *cor, ve
 static inline void station_build_corridors(const station_t *st, station_geom_t *out) {
     out->corridor_count = 0;
     bool suspended[MAX_MODULES_PER_STATION] = {false};
+    bool refinery = station_has_refinery_cluster(st);
     for (int f = 0; f < st->module_count && f < MAX_MODULES_PER_STATION; f++) {
+        if (refinery && st->modules[f].ring == 1 && st->modules[f].slot == 2) continue;
         if (st->modules[f].type != MODULE_FURNACE) continue;
         int h = station_furnace_hopper(st, f);
         if (h < 0) continue;

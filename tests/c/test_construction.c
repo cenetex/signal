@@ -4518,7 +4518,7 @@ TEST(test_station_geom_emitter_prospect) {
 	/* Circles: dock (half-size) + relay + furnace (ring 1) + ferrite
 	 * intake hopper (ring 2) = 4. */
 	ASSERT_EQ_INT(geom.circle_count, 4);
-    ASSERT_EQ_INT(geom.corridor_count, 3);
+    ASSERT_EQ_INT(geom.corridor_count, 4);
     const station_t *st = &w->stations[0];
     ASSERT_EQ_INT(station_furnace_hopper(st, 2), 3);
     vec2 midpoint = v2_scale(v2_add(module_world_pos_ring(st, 1, 2),
@@ -4527,7 +4527,7 @@ TEST(test_station_geom_emitter_prospect) {
         const geom_corridor_t *arm = &geom.corridors[i];
         const station_module_t *module = &st->modules[i];
         vec2 outer = module_world_pos_ring(st, module->ring, module->slot);
-        vec2 inner = st->pos;
+        vec2 inner = module->ring == 1 ? st->pos : module_world_pos_ring(st, 1, 0);
         ASSERT(v2_dist_sq(midpoint, station_corridor_closest_point(arm, midpoint)) >
                STATION_MODULE_COL_RADIUS * STATION_MODULE_COL_RADIUS);
         ASSERT_EQ_INT(arm->ring, module->ring);

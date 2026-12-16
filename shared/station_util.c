@@ -236,6 +236,24 @@ int station_max_ring(const station_t *st) {
     return max;
 }
 
+bool station_has_refinery_cluster(const station_t *st) {
+    return st && st->module_count >= 4 &&
+           station_module_at(st, 1, 0) == MODULE_DOCK &&
+           station_module_at(st, 1, 1) == MODULE_SIGNAL_RELAY &&
+           station_module_at(st, 1, 2) == MODULE_FURNACE &&
+           station_module_at(st, 2, 4) == MODULE_HOPPER &&
+           !station_has_module(st, MODULE_SHIPYARD);
+}
+
+static bool refinery_site(int ring, int slot, vec2 *offset) {
+    if (ring == 1 && slot == 0) *offset = v2(76, 0);
+    else if (ring == 1 && slot == 1) *offset = v2(-76, 0);
+    else if (ring == 1 && slot == 2) *offset = v2(-80, 76);
+    else if (ring == 2 && slot == 4) *offset = v2(80, 76);
+    else return false;
+    return true;
+}
+
 bool station_has_yard_berths(const station_t *st) {
     return station_active_shipyard_count(st) >= 2 &&
            station_has_module(st, MODULE_FRAME_PRESS);
@@ -263,11 +281,15 @@ float station_collision_envelope_radius(const station_t *st) {
     float radius = st->radius > 0.0f ? st->radius + 4.0f : 0.0f;
     if (st->dock_radius > radius) radius = st->dock_radius;
     bool yard = station_has_yard_berths(st);
+    bool refinery = station_has_refinery_cluster(st);
     for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
         int ring = (int)st->modules[i].ring;
         if (ring <= 0 || ring > STATION_NUM_RINGS) continue;
         float distance = yard ? yard_site(ring, st->modules[i].slot).radius
                               : STATION_RING_RADIUS[ring];
+        vec2 offset;
+        if (refinery && refinery_site(ring, st->modules[i].slot, &offset))
+            distance = v2_len(offset);
         radius = fmaxf(radius, distance + STATION_MODULE_COL_RADIUS);
     }
     return radius;
@@ -449,6 +471,11 @@ float station_ring_rotation(const station_t *st, int ring) {
 
 vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return st->pos;
+    vec2 offset;
+    if (station_has_refinery_cluster(st) && refinery_site(ring, slot, &offset)) {
+        vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+        return v2_add(st->pos, v2_add(v2_scale(x, offset.x), v2_scale(v2(-x.y, x.x), offset.y)));
+    }
     float angle = module_angle_ring(st, ring, slot);
     float r = station_has_yard_berths(st) ? yard_site(ring, slot).radius
                                          : STATION_RING_RADIUS[ring];
@@ -487,7 +514,8 @@ vec2 station_ring_point_velocity(const station_t *st, int ring, vec2 point) {
         return st->jostle_vel;
     vec2 offset = v2_sub(point, st->pos);
     float omega = 0.0f;
-    int idx = station_has_yard_berths(st) ? 0 : ring - 1;
+    int idx = station_has_yard_berths(st) || (ring == 2 && station_has_refinery_cluster(st))
+            ? 0 : ring - 1;
     if (idx >= 0 && idx < MAX_ARMS)
         omega = st->arm_omega[idx];
     return v2_add(st->jostle_vel,
@@ -502,6 +530,9 @@ vec2 module_world_velocity_ring(const station_t *st, int ring, int slot) {
 
 float module_angle_ring(const station_t *st, int ring, int slot) {
     if (ring < 1 || ring > STATION_NUM_RINGS) return 0.0f;
+    vec2 offset;
+    if (station_has_refinery_cluster(st) && refinery_site(ring, slot, &offset))
+        return station_ring_rotation(st, 1) + fixp_atan2f(offset.y, offset.x);
     if (station_has_yard_berths(st)) {
         berth_site_t site = yard_site(ring, slot);
         return station_ring_rotation(st, 1) + TWO_PI_F * (float)site.arm / 3.0f +

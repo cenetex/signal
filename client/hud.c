@@ -5086,7 +5086,7 @@ static int smoke_apply_loop_state(int state) {
 
         for (int i = 0; i < 2; i++) {
             int arm = st->modules[source_modules[i]].ring - 1;
-            st->arm_rotation[arm] = TWO_PI_F / 3.0f - st->ring_offset[arm];
+            st->arm_rotation[arm] = -st->ring_offset[arm];
         }
         vec2 source_a = module_world_pos_ring(
             st, st->modules[source_modules[0]].ring,

@@ -8011,6 +8011,11 @@ static vec2 dock_berth_pos(const station_t *st, int berth) {
     vec2 gap_tangent = v2(-gap_dir.y, gap_dir.x); /* not used but clarifies intent */
     (void)gap_tangent;
     vec2 pos;
+    if (station_has_refinery_cluster(st) && ring == 1 && slot == 0) {
+        vec2 tangent = v2(-radial.y, radial.x);
+        float spread = sub == 1 ? -DOCK_BERTH_OFFSET : (sub == 2 ? DOCK_BERTH_OFFSET : 0);
+        return v2_add(mod_pos, v2_add(v2_scale(radial, DOCK_BERTH_OFFSET), v2_scale(tangent, spread)));
+    }
     if (sub == 0) {
         /* Outward berth: radially away from center */
         pos = v2_add(mod_pos, v2_scale(radial, DOCK_BERTH_OFFSET));
@@ -9007,6 +9012,15 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     int lane = lane_for_column[slot % 11];
 
     float pod_radius = (pod && pod->radius > 0.0f) ? pod->radius : 18.0f;
+    if (module->type == MODULE_FURNACE && pod && station_has_refinery_cluster(st) &&
+        module->ring == 1 && module->slot == 2) {
+        vec2 axis = v2_from_angle(station_ring_rotation(st, 1));
+        vec2 normal = v2(axis.y, -axis.x);
+        float side = pod->commodity == COMMODITY_FRAME ? -1.0f : 1.0f;
+        float spacing = 2.0f * pod_radius + 8.0f;
+        return v2_add(st->pos, v2_add(v2_scale(axis, side * (54 + (slot % 4) * spacing)),
+                                      v2_scale(normal, 78 + (slot / 4) * spacing)));
+    }
     if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
         int intake = station_furnace_hopper(st, module_idx);
         if (intake >= 0) {
