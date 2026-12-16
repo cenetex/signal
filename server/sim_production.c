@@ -1232,6 +1232,31 @@ static bool crystal_stage_source_matches(const asteroid_t *a,
            a->crystal_stage_module == (uint8_t)module_idx;
 }
 
+bool sim_smelt_drop_point(const station_t *st, int station_idx, commodity_t ore,
+                          const asteroid_t *fragment, vec2 *drop_point) {
+    if (!st || ore >= COMMODITY_RAW_ORE_COUNT) return false;
+    float nearest = 1e18f;
+    bool found = false;
+    for (int m = 0; m < st->module_count; m++) {
+        const station_module_t *f = &st->modules[m];
+        if (f->type != MODULE_FURNACE || f->scaffold ||
+            module_instance_input_ore(f) != ore ||
+            crystal_stage_source_matches(fragment, station_idx, m)) continue;
+        int hopper = station_furnace_hopper(st, m);
+        if (hopper < 0) continue;
+        if (!drop_point) return true;
+        const station_module_t *h = &st->modules[hopper];
+        vec2 source = module_world_pos_ring(st, f->ring, f->slot);
+        vec2 target = module_world_pos_ring(st, h->ring, h->slot);
+        float distance = v2_dist_sq(source, target);
+        if (distance >= nearest) continue;
+        nearest = distance;
+        *drop_point = v2_scale(v2_add(source, target), 0.5f);
+        found = true;
+    }
+    return found;
+}
+
 static void crystal_fragment_make_intermediate(asteroid_t *a,
                                                int station_idx,
                                                int module_idx,
