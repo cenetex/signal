@@ -6756,9 +6756,9 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
         asset->hull_class != HULL_CLASS_DRONE_TRACTOR || asset->loaner ||
         asset->operator_kind != SHIP_ASSET_OPERATOR_NPC || asset->operator_slot != n ||
         asset->owner_quarantine_record_id) return false;
-    actor_principal_t yard;
-    if (!actor_principal_from_station(w, 1, &yard)) return false;
-    if (!actor_principal_equal(&asset->owner_principal, &yard) &&
+    actor_principal_t yard_owner;
+    if (!actor_principal_from_station(w, 1, &yard_owner)) return false;
+    if (!actor_principal_equal(&asset->owner_principal, &yard_owner) &&
         !npc_has_paid_assignment(w, asset, 1)) return false;
     ship_t *ship = npc->ship;
     bool loaded = ship->manifest.count > 0;
