@@ -284,6 +284,10 @@ test('active hauling and turns reuse verified history signatures', async ({ page
   await ready(page);
   await page.locator('canvas').click();
   expect(await call<number>(page, 'signal_smoke_prepare_tow_lifecycle')).toBeGreaterThan(0);
+  // The tow appends to Prospect's history. Verify the same signed shell
+  // on both sides of the append, independent of NPC production timing.
+  expect(await call(page, 'signal_smoke_verify_prospect_shell')).toBe(1);
+  const initial = JSON.parse(await call<string>(page, 'signal_smoke_origin_signature_stats', 'string'));
   await page.keyboard.down('Space');
   const attached = 0b111110001111100;
   await expect.poll(async () => (await call<number>(page, 'signal_smoke_tow_lifecycle_state')) & attached,
@@ -336,13 +340,11 @@ test('active hauling and turns reuse verified history signatures', async ({ page
   }
   const after = await capture();
   expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeGreaterThan(30);
-  // Station production appends records during ordinary play. Its next origin
-  // scan reads the full history and reuses successful checks for older headers.
-  await expect.poll(async () => JSON.parse(await call<string>(page,
-    'signal_smoke_origin_signature_stats', 'string')).hits, { timeout: 20_000 }).toBeGreaterThan(0);
+  expect(await call(page, 'signal_smoke_verify_prospect_shell')).toBe(1);
   const signatures = JSON.parse(await call<string>(page, 'signal_smoke_origin_signature_stats', 'string'));
   await attachJson(testInfo, 'hauling-signature-work', signatures);
-  expect(signatures.checks).toBeGreaterThan(0);
-  expect(signatures.historyScans).toBeGreaterThan(1);
+  expect(signatures.checks).toBeGreaterThan(initial.checks);
+  expect(signatures.hits).toBeGreaterThan(initial.hits);
+  expect(signatures.historyScans).toBeGreaterThan(initial.historyScans);
   expect(errors).toEqual([]);
 });

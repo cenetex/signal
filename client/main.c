@@ -3684,6 +3684,22 @@ int signal_smoke_prepare_crash_recovery(int all_loaners_used) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int signal_smoke_verify_prospect_shell(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback() || !emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'"))
+        return 0;
+    const world_t *world = local_server_world_const(&g.local_server);
+    if (!world) return 0;
+    cargo_unit_t shell;
+    if (!hash_legacy_migrate_unit((const uint8_t *)"PROSHELL",
+                                   COMMODITY_FRAME, 0, &shell)) return 0;
+    cargo_receipt_origin_proof_t proof;
+    return cargo_receipt_resolve_local_origin(
+        &world->stations[0], shell.pub, &proof) == CARGO_RECEIPT_ORIGIN_RESOLVE_VERIFIED;
+}
+
+EMSCRIPTEN_KEEPALIVE
 const char *signal_smoke_origin_signature_stats(void) {
     static char report[192];
     if (!gameplay_observability_enabled() || !g.local_server.active ||
@@ -3804,7 +3820,7 @@ int signal_smoke_prepare_tow_lifecycle(void) {
     const int target_idx = MAX_ASTEROIDS - 1;
     const int pod_idx = MAX_CARGO_PODS - 1;
     const vec2 test_pos = {
-        server_player->ship->pos.x + 600.0f,
+        server_player->ship->pos.x + (gameplay_observability_enabled() ? 1400.0f : 600.0f),
         server_player->ship->pos.y,
     };
 
