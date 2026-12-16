@@ -1982,8 +1982,8 @@ static void draw_station_cell_graph(const station_t *station,
             if (!far) {
                 glyph_ink_t ink = {0.98f, 0.74f, 0.28f, base_alpha * 0.68f};
                 for (int j = -1; j <= 1; j++) {
-                    float y = pos.y + j * 10;
-                    float x = i ? 4 : 0;
+                    float y = pos.y + (float)j * 10.0f;
+                    float x = i ? 4.0f : 0.0f;
                     glyph_line(pos.x - 14, y - x, pos.x + 14, y + x, 2, ink);
                 }
             }

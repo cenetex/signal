@@ -4384,7 +4384,7 @@ static vec2 relay_arm_midpoint(const station_t *st, vec2 *normal) {
 TEST(test_238_corridor_blocks_crossing) {
     WORLD_HEAP w = setup_collision_world_heap();
     vec2 normal;
-    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
+    vec2 midpoint = relay_arm_midpoint(&w->stations[1], &normal);
     ship_t *ship = w->players[0].ship;
     ship->pos = v2_add(midpoint, v2_scale(normal, 60.0f));
     ship->vel = v2_scale(normal, -150.0f);
@@ -4398,7 +4398,7 @@ TEST(test_238_corridor_blocks_crossing) {
 TEST(test_238_fragment_collides_with_corridor_wall) {
     WORLD_HEAP w = setup_collision_world_heap();
     vec2 normal;
-    vec2 midpoint = relay_arm_midpoint(&w->stations[0], &normal);
+    vec2 midpoint = relay_arm_midpoint(&w->stations[1], &normal);
     asteroid_t *a = &w->asteroids[0];
     a->active = true;
     a->tier = ASTEROID_TIER_S;
@@ -4429,12 +4429,12 @@ TEST(test_238_dock_gap_allows_entry) {
 
 TEST(test_238_corridor_endpoint_no_clip) {
     WORLD_HEAP w = setup_collision_world_heap();
-    station_t *st = &w->stations[0];
+    station_t *st = &w->stations[1];
     vec2 relay = module_world_pos_ring(st, 1, 1);
     vec2 axis = v2_norm(v2_sub(relay, st->pos));
     vec2 normal = v2(-axis.y, axis.x);
     ship_t *ship = w->players[0].ship;
-    ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 35.0f)), v2_scale(normal, 60.0f));
+    ship->pos = v2_add(v2_sub(relay, v2_scale(axis, 108.0f)), v2_scale(normal, 60.0f));
     ship->vel = v2_scale(normal, -150.0f);
     for (int i = 0; i < 60; i++)
         world_sim_step(w, SIM_DT);
@@ -5674,12 +5674,12 @@ TEST(test_hauler_delivers_to_planned_outpost) {
     ASSERT(worker_idx >= 0);
     w.npc_ships[worker_idx].state = NPC_STATE_DOCKED;
     w.npc_ships[worker_idx].state_timer = 0.0f;
-    w.npc_ships[worker_idx].ship->pos = w.stations[1].pos;
+    vec2 launch = station_approach_target(&w.stations[1], near_kepler);
     /* Resolve through the public actor lookup and seed its ship position. */
     {
         ship_t *worker_ship = world_npc_ship_for(&w, worker_idx);
         ASSERT(worker_ship != NULL);
-        worker_ship->pos = w.stations[1].pos;
+        worker_ship->pos = launch;
     }
 
     /* Run up to 30s — wait for the worker to grab the scaffold */

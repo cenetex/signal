@@ -9861,7 +9861,17 @@ static bool cargo_pod_current_module_tractor_link(
     if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
         vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
         vec2 radial = v2_sub(center, st->pos);
-        if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
+        if (station_has_yard_berths(st)) {
+            /* Either lip can receive frames without crossing the arm. */
+            for (int i = 0; i < st->module_count; i++) {
+                const station_module_t *press = &st->modules[i];
+                if (press->type != MODULE_FRAME_PRESS ||
+                    !station_modules_adjacent(st, i, module_idx)) continue;
+                vec2 lip = station_module_cargo_mouth(st, press, pod);
+                if (v2_dist_sq(lip, pod->pos) < v2_dist_sq(mouth, pod->pos)) anchor = lip;
+                break;
+            }
+        } else if (v2_dot(v2_sub(pod->pos, center), radial) < 0.0f &&
             v2_dist_sq(pod->pos, st->pos) < v2_len_sq(radial))
             anchor = v2_sub(center, v2_sub(mouth, center));
     }

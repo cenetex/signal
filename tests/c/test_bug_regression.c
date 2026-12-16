@@ -1649,9 +1649,9 @@ TEST(test_asteroid_station_corridor_uses_deterministic_normal) {
     WORLD_DECL;
     world_reset(&w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
-    for (int s = 1; s < MAX_STATIONS; s++) w.stations[s].pos = v2(100000.0f, 100000.0f);
+    for (int s = 0; s < MAX_STATIONS; s++) if (s != 1) w.stations[s].pos = v2(100000.0f, 100000.0f);
 
-    const station_t *st = &w.stations[0];
+    const station_t *st = &w.stations[1];
     vec2 relay = module_world_pos_ring(st, 1, 1);
     vec2 midpoint = v2_scale(v2_add(st->pos, relay), 0.5f);
     vec2 axis = v2_norm(v2_sub(relay, st->pos));
