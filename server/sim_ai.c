@@ -1715,8 +1715,19 @@ static int npc_claim_selected_asset(world_t *w, int station_idx,
     if (npc->ship->hull_class != hc)
         npc->ship->hull_class = hc;
     npc->state = NPC_STATE_DOCKED;
-    npc->ship->pos = v2_add(st->pos, v2(30.0f * (float)(slot % 3 - 1), -(st->radius + hull_def_for_class(hc)->ship_radius + 50.0f)));
+    float lane = (float)(slot % 3 - 1);
+    float radius = hull_def_for_class(hc)->ship_radius;
+    npc->ship->pos = v2_add(st->pos, v2(30.0f * lane, -(st->radius + radius + 50.0f)));
     npc->ship->angle = PI_F * 0.5f;
+    if (station_has_yard_berths(st) || station_has_refinery_cluster(st)) {
+        vec2 dock = station_approach_target(st, npc->ship->pos);
+        vec2 outward = v2_norm(v2_sub(dock, st->pos));
+        if (v2_len_sq(outward) > 0.0f) {
+            vec2 side = v2(-outward.y, outward.x);
+            npc->ship->pos = v2_add(dock, v2_scale(side, lane * 55.0f));
+            npc->ship->angle = fixp_atan2f(outward.y, outward.x);
+        }
+    }
     npc->ship->vel = v2(0.0f, 0.0f);
     npc->target_asteroid = -1;
     npc_clear_towed_fragment(npc);

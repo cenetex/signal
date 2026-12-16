@@ -7380,6 +7380,29 @@ TEST(test_world_sim_step_events_emitted) {
     ASSERT(found_launch);
 }
 
+TEST(test_miner_and_tug_spawn_clear_of_compact_modules) {
+    WORLD_DECL;
+    world_reset(&w);
+    bool seen[2] = {false};
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) {
+        const npc_ship_t *npc = &w.npc_ships[i];
+        if (!npc->active || npc->home_station < 0 || npc->home_station > 1) continue;
+        const station_t *st = &w.stations[npc->home_station];
+        vec2 pos = npc->ship->pos;
+        float r = ship_hull_def(npc->ship)->ship_radius;
+        ASSERT(v2_len(v2_sub(pos, st->pos)) > st->radius + r);
+        for (int j = 0; j < st->module_count; j++) {
+            const station_module_t *m = &st->modules[j];
+            vec2 center = module_world_pos_ring(st, m->ring, m->slot);
+            ASSERT(v2_len(v2_sub(pos, center)) > STATION_MODULE_COL_RADIUS + r);
+        }
+        vec2 exit = v2_add(pos, v2_scale(ship_forward(npc->ship->angle), 90.0f));
+        ASSERT(nav_station_segment_clear(&w, pos, exit, r));
+        seen[npc->home_station] = true;
+    }
+    ASSERT(seen[0] && seen[1]);
+}
+
 TEST(test_world_sim_step_npc_miners_work) {
     WORLD_DECL;
     world_reset(&w);
@@ -13956,6 +13979,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_engine_fab_consumes_frame_pod_and_both_ingot_pods);
     RUN(test_station_production_without_manifest_inputs_refuses_to_mint);
     RUN(test_world_sim_step_events_emitted);
+    RUN(test_miner_and_tug_spawn_clear_of_compact_modules);
     RUN(test_world_sim_step_npc_miners_work);
     RUN(test_embedded_neural_checkpoint_drives_npc_worker);
     RUN(test_holographic_npc_bootstrap_gate_blocks_forward_thrust);
