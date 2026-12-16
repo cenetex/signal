@@ -1831,19 +1831,24 @@ int ship_asset_claim_for_npc(world_t *w, int station_idx, npc_role_t role) {
     return npc_claim_selected_asset(w, station_idx, role, asset, NULL);
 }
 
+static bool npc_has_paid_assignment(const world_t *w, const ship_asset_t *asset, int station) {
+    if (asset->provenance != SHIP_ASSET_PROVENANCE_FLY_PURCHASE ||
+        asset->owner_principal.kind != ACTOR_PRINCIPAL_PLAYER ||
+        w->fly_purchase_count > MAX_FLY_PURCHASES) return false;
+    for (uint32_t i = 0; i < w->fly_purchase_count; i++) {
+        const fly_purchase_t *p = &w->fly_purchases[i];
+        if (p->asset_id != asset->asset_id || p->station != station ||
+            memcmp(p->wallet, asset->owner_principal.id, sizeof(p->wallet))) continue;
+        for (size_t k = 0; k < sizeof(p->burn_signature); k++)
+            if (p->burn_signature[k]) return true;
+    }
+    return false;
+}
+
 int ship_asset_launch_fly_worker(world_t *w, ship_asset_t *asset, int station) {
     if (!w || !asset || !asset->active || asset->destroyed ||
-        asset->provenance != SHIP_ASSET_PROVENANCE_FLY_PURCHASE ||
-        asset->owner_principal.kind != ACTOR_PRINCIPAL_PLAYER ||
-        asset->status != SHIP_ASSET_STATUS_STORED || station < 0 || station > 2)
-        return -1;
-    bool paid = false;
-    for (uint32_t i = 0; i < w->fly_purchase_count; i++) {
-        if (w->fly_purchases[i].asset_id != asset->asset_id) continue;
-        for (size_t k = 0; k < 64; k++)
-            if (w->fly_purchases[i].burn_signature[k]) paid = true;
-    }
-    if (!paid) return -1;
+        asset->status != SHIP_ASSET_STATUS_STORED || station < 0 || station > 2 ||
+        !npc_has_paid_assignment(w, asset, station)) return -1;
     npc_role_t role = station == 1 ? NPC_ROLE_TOW : NPC_ROLE_MINER;
     /* A rebuild keeps the worker's persisted ledger token so the rebuild debt
      * is repaid by the same account its work credits. */
@@ -2015,24 +2020,21 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         if (!miner_target_taken(w, idx, self_npc_slot)) return idx;
     }
 
-    /* Most-needed useful rock THE MINER CAN SEE. This used to sweep every
-     * asteroid in the world and rank them by home-station demand, which
-     * meant a rock on the far side of the map advertised itself exactly as
-     * loudly as one off the bow. Nothing was ever discovered because
-     * nothing was ever hidden, and every miner in a station converged on
-     * the same globally-optimal answer.
-     *
-     * Sight is bounded by scent_sight_radius(), which collapses out past
-     * the relay chain. A miner that sees nothing is not stuck: the caller
-     * falls back to smell, and the ore-scent field will walk it toward a
-     * patch until something comes into view. Returning -1 here is an
-     * ordinary answer, not a failure. */
+    /* Local sightings win. An idle worker can also take a contact
+     * reported by its home relay when the nearby belt is depleted. */
     const station_t *home = (npc->home_station >= 0 && npc->home_station < MAX_STATIONS)
                           ? &w->stations[npc->home_station]
                           : NULL;
     if (!home) return -1;
     float sight = scent_sight_radius(w, npc->ship);
     float sight_sq = sight * sight;
+    float range_sq = home->signal_range * home->signal_range;
+    bool linked = npc->state == NPC_STATE_IDLE && npc->role == NPC_ROLE_MINER &&
+        station_provides_signal(home) && station_has_module(home, MODULE_SIGNAL_RELAY) &&
+        v2_dist_sq(npc->ship->pos, home->pos) <= range_sq &&
+        signal_npc_confidence(signal_strength_at(w, npc->ship->pos)) >= 0.1f;
+    int contact = -1;
+    float contact_d = 1e18f;
     int best = -1;
     float best_need = 0.0f;
     float best_d = 1e18f;
@@ -2040,12 +2042,18 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         const asteroid_t *a = &w->asteroids[i];
         if (!mining_level_can_fracture_asteroid(npc->ship->mining_level, a)) continue;
         float d = v2_dist_sq(npc->ship->pos, a->pos);
-        if (d > sight_sq) continue;                 /* out of view */
+        if (d > sight_sq && (!linked || best >= 0 || d >= contact_d ||
+                             v2_dist_sq(home->pos, a->pos) > range_sq)) continue;
         if (signal_npc_confidence(signal_strength_at(w, a->pos)) < 0.1f) continue;
         if (miner_target_taken(w, i, self_npc_slot)) continue;
         if (!sim_smelt_drop_point(home, npc->home_station, a->commodity, NULL, NULL)) continue;
         float need = station_raw_ore_need_score(home, a->commodity);
         if (need <= 0.0f) continue;
+        if (d > sight_sq) {
+            contact = i;
+            contact_d = d;
+            continue;
+        }
         if (need > best_need + 0.05f ||
             (fabsf(need - best_need) <= 0.05f && d < best_d)) {
             best_need = need;
@@ -2053,7 +2061,7 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
             best = i;
         }
     }
-    return best;
+    return best >= 0 ? best : contact;
 }
 
 /* Where should a miner with nothing in sight go? Up the ore-scent
@@ -6744,11 +6752,14 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
          npc->brain_mode != SERVER_BRAIN_MODE_CONNECTOME) ||
         !station_is_active(&w->stations[0]) || !station_is_active(&w->stations[1])) return false;
     ship_asset_t *asset = world_ship_asset_by_id(w, npc->ship_asset_id);
-    actor_principal_t owner;
-    if (!asset || asset->provenance != SHIP_ASSET_PROVENANCE_GENESIS ||
+    if (!asset || asset->destroyed || asset->status != SHIP_ASSET_STATUS_ASSIGNED ||
+        asset->hull_class != HULL_CLASS_DRONE_TRACTOR || asset->loaner ||
         asset->operator_kind != SHIP_ASSET_OPERATOR_NPC || asset->operator_slot != n ||
-        !actor_principal_from_station(w, 1, &owner) ||
-        !actor_principal_equal(&asset->owner_principal, &owner)) return false;
+        asset->owner_quarantine_record_id) return false;
+    actor_principal_t yard_owner;
+    if (!actor_principal_from_station(w, 1, &yard_owner)) return false;
+    if (!actor_principal_equal(&asset->owner_principal, &yard_owner) &&
+        !npc_has_paid_assignment(w, asset, 1)) return false;
     ship_t *ship = npc->ship;
     bool loaded = ship->manifest.count > 0;
     if (npc->state != NPC_STATE_TRAVEL_TO_DEST) {

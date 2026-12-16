@@ -683,8 +683,18 @@ static void local_server_emit_frame(local_server_t *ls, int player_slot) {
     /* Default loopback: mirror the dedicated server's broadcast cadences
      * so packet work is bounded and singleplayer exercises the same
      * prediction/dead-reckoning path as multiplayer. */
-    if ((tick % LOCAL_SERVER_PLAYER_TICKS) == 0u)
+    if ((tick % LOCAL_SERVER_PLAYER_TICKS) == 0u) {
         local_server_emit_player_snapshots(ls, player_slot);
+        /* The shared batch excludes the pilot. Bound collision drift even
+         * when a held control only generates lightweight acknowledgements. */
+        server_player_t *sp = &LS_WORLD(ls).players[player_slot];
+        if (!sp->docked && sp->replication && !sp->replication->force_authoritative_resync &&
+            (!sp->replication->input_ack_state_valid ||
+             sp->replication->input_ack_state_tick != tick)) {
+            (void)server_emit_authoritative_player_state_snapshot(
+                sp, (uint8_t)player_slot, tick, local_server_send_packet, NULL);
+        }
+    }
     if ((tick % LOCAL_SERVER_WORLD_TICKS) == 0u)
         local_server_emit_world_snapshots(ls, player_slot, false);
     if (ls->private_snapshot_dirty ||
