@@ -6773,10 +6773,14 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     vec2 target = loaded ? module_world_pos_ring(&w->stations[dest], m->ring, m->slot)
                          : w->cargo_pods[idx].pos;
     float reach = loaded ? HOPPER_PULL_RANGE : ship_tractor_range(ship);
-    if (loaded && dest == 1 && m->type == MODULE_HOPPER) {
-        vec2 outward = v2_norm(v2_sub(target, w->stations[dest].pos));
-        target = v2_add(target, v2_scale(outward, HOPPER_PULL_RANGE * 0.5f));
-        reach = HOPPER_PULL_RANGE * 0.5f;
+    const station_t *port = &w->stations[dest];
+    bool returning = loaded && dest == 0 && station_has_refinery_cluster(port);
+    bool inlet = loaded && dest == 1 && m->type == MODULE_HOPPER;
+    if (returning || inlet) {
+        if (returning) target = station_refinery_berth_position(port, REFINERY_FRAME_BERTH);
+        reach = HOPPER_PULL_RANGE * (returning ? 0.25f : 0.5f);
+        vec2 outward = v2_norm(v2_sub(target, port->pos));
+        target = v2_add(target, v2_scale(outward, reach));
     }
     bool docked_pickup = false;
     if (!loaded && dest == 0) {
@@ -6790,20 +6794,24 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     if (!docked_pickup && v2_dist_sq(ship->pos, target) > reach * reach) {
         const station_t *yard = &w->stations[1];
         float radius = station_collision_envelope_radius(yard);
-        if (station_has_yard_berths(yard)) {
-            vec2 rel = v2_sub(ship->pos, yard->pos);
+        if (!dest && station_has_yard_berths(yard) &&
+            v2_dist_sq(ship->pos, yard->pos) < radius * radius) {
+            target = station_exit_target(yard, ship->pos);
+        } else if (returning || (inlet && station_has_yard_berths(yard))) {
+            vec2 rel = v2_sub(ship->pos, port->pos);
             vec2 radial = v2_norm(rel);
-            vec2 bearing = v2_norm(v2_sub(target, yard->pos));
-            bool around = dest == 1 && loaded && m->type == MODULE_HOPPER &&
-                          v2_dot(radial, bearing) < 0.65f;
-            if ((!dest || around) && v2_len_sq(rel) < radius * radius) {
-                target = station_exit_target(yard, ship->pos);
-            } else if (around) {
-                /* Round the yard outside its arms before turning in to the inlet. */
+            vec2 bearing = v2_norm(v2_sub(target, port->pos));
+            if (v2_dot(radial, bearing) < 0.65f) {
+                /* Round the station before turning in to the exposed berth. */
                 vec2 tangent = v2(-radial.y, radial.x);
                 float side = v2_dot(tangent, bearing) < 0 ? -1.0f : 1.0f;
                 vec2 lane = v2_add(v2_scale(radial, 0.5f), v2_scale(tangent, side * 0.8660254f));
-                target = v2_add(yard->pos, v2_scale(lane, radius + 160.0f));
+                if (returning)
+                    target = v2_add(port->pos, v2_scale(lane, v2_len(v2_sub(target, port->pos)) + reach));
+                else if (v2_len_sq(rel) < radius * radius)
+                    target = station_exit_target(yard, ship->pos);
+                else
+                    target = v2_add(yard->pos, v2_scale(lane, radius + 160.0f));
             }
         }
         npc_steer_with_path(w, n, npc, target, 1.0f, dt);
@@ -7190,7 +7198,7 @@ void step_npc_ships(world_t *w, float dt) {
         case NPC_STATE_RETURN_TO_STATION: {
             station_t *home = &w->stations[npc->home_station];
 
-            /* Deliver to the same furnace+ore-hopper midpoint the smelter
+            /* Deliver to the same open cradle the smelter
              * beam uses. Picking the first furnace strands crystal at
              * Helios when the first furnace is cuprite-tagged. */
             vec2 delivery_target = home->pos;
