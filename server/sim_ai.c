@@ -5817,6 +5817,8 @@ static vec2 npc_target_routed_through_station_docks(const world_t *w,
         bool target_inside = npc_point_inside_station_nav_envelope(st, want_target);
         if (!ship_inside || target_inside) continue;
         float d = v2_dist_sq(npc->ship->pos, st->pos);
+        float clearance = station_collision_envelope_radius(st) + 100.0f;
+        if (d > clearance * clearance) continue;
         if (d < best_exit_d) {
             best_exit_d = d;
             exit_station = s;
@@ -6850,6 +6852,10 @@ void step_npc_ships(world_t *w, float dt) {
                 }
             }
             asteroid_t *a = &w->asteroids[npc->target_asteroid];
+            if (v2_dist_sq(npc->ship->pos, a->pos) < MINING_RANGE * MINING_RANGE) {
+                npc->state = NPC_STATE_MINING;
+                break;
+            }
             vec2 ast_target = npc_target_routed_through_station_docks(w, npc, a->pos);
             npc_steer_with_path(w, n, npc, ast_target, /*thrust_scale=*/1.0f, dt);
             npc_apply_physics(npc, dt, w);
@@ -6884,7 +6890,6 @@ void step_npc_ships(world_t *w, float dt) {
             asteroid_t *a = &w->asteroids[npc->target_asteroid];
             float dist_sq = v2_dist_sq(npc->ship->pos, a->pos);
             float standoff = a->radius + 60.0f;
-            float approach_r = standoff + 20.0f;
 
             /* If we got shoved past mining range entirely (NPC↔NPC
              * collision, fracture knockback, gravity), drop back to
@@ -6894,12 +6899,6 @@ void step_npc_ships(world_t *w, float dt) {
              * across the map". */
             if (dist_sq > MINING_RANGE * MINING_RANGE) {
                 npc->state = NPC_STATE_TRAVEL_TO_ASTEROID;
-                break;
-            }
-
-            if (dist_sq > approach_r * approach_r) {
-                npc_steer_with_path(w, n, npc, a->pos, /*thrust_scale=*/1.0f, dt);
-                npc_apply_physics(npc, dt, w);
                 break;
             }
 
@@ -7025,8 +7024,8 @@ void step_npc_ships(world_t *w, float dt) {
 
             /* Slow down when towing so the fragment can keep up */
             float tow_thrust_scale = (npc_towed_fragment_index(npc) >= 0) ? 0.5f : 1.0f;
-            delivery_target = npc_target_routed_through_station_docks(w, npc, delivery_target);
-            npc_steer_with_path(w, n, npc, delivery_target, tow_thrust_scale, dt);
+            vec2 waypoint = npc_target_routed_through_station_docks(w, npc, delivery_target);
+            npc_steer_with_path(w, n, npc, waypoint, tow_thrust_scale, dt);
             npc_apply_physics(npc, dt, w);
 
             /* Speed cap when towing */

@@ -8029,6 +8029,57 @@ TEST(test_kepler_frame_hauler_reaches_helios_dock) {
     ASSERT(reached);
 }
 
+TEST(test_miner_clears_prospect_exit_to_reach_asteroid) {
+    WORLD_DECL;
+    world_reset(&w);
+
+    int miner = -1;
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) {
+        if (w.npc_ships[i].active && w.npc_ships[i].role == NPC_ROLE_MINER
+            && w.npc_ships[i].home_station == 0) {
+            miner = i;
+            break;
+        }
+    }
+    ASSERT(miner >= 0);
+
+    ASSERT(test_load_embedded_flight_brain());
+    station_t *st = &w.stations[0];
+    st->arm_rotation[0] = 3832.16357421875f;
+    st->arm_rotation[1] = 4096.060546875f;
+    st->arm_omega[0] = 0.01397651f;
+    st->arm_omega[1] = 0.02602358f;
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    asteroid_t *rock = &w.asteroids[100];
+    rock->active = true;
+    rock->tier = ASTEROID_TIER_M;
+    rock->commodity = COMMODITY_FERRITE_ORE;
+    rock->pos = v2(-2109.0f, -1531.0f);
+    rock->hp = rock->max_hp = 33.0f;
+    rock->ore = rock->max_ore = 20.0f;
+    rock->radius = 22.0f;
+    npc_ship_t *npc = &w.npc_ships[miner];
+    npc->brain_mode = SERVER_BRAIN_MODE_NEURAL_FLIGHT;
+    npc->state = NPC_STATE_TRAVEL_TO_ASTEROID;
+    npc->target_asteroid = 100;
+    npc_clear_towed_fragment(npc);
+    npc->ship->pos = v2(-215.87552f, -2769.22412f);
+    npc->ship->vel = v2(20.34064f, -134.67143f);
+    npc->ship->angle = -0.77744f;
+    *nav_npc_path(miner) = (nav_path_t){0};
+    for (int i = 0; i < 3600 && npc->state == NPC_STATE_TRAVEL_TO_ASTEROID; i++) {
+        world_sim_step(&w, SIM_DT);
+    }
+    ASSERT_EQ_INT(npc->target_asteroid, 100);
+    ASSERT_EQ_INT(npc->state, NPC_STATE_MINING);
+    for (int i = 0; i < 1200 && npc_towed_fragment_index(npc) < 0; i++) {
+        world_sim_step(&w, SIM_DT);
+    }
+    ASSERT(npc_towed_fragment_index(npc) >= 0);
+}
+
+static bool test_station_smelt_endpoint_for_ore(const station_t *st, commodity_t ore, vec2 *out_target);
+
 TEST(test_miner_enters_station_before_smelt_delivery) {
     WORLD_DECL;
     world_reset(&w);
@@ -8063,7 +8114,7 @@ TEST(test_miner_enters_station_before_smelt_delivery) {
     npc_ship_t *npc = &w.npc_ships[miner];
     npc->state = NPC_STATE_RETURN_TO_STATION;
     npc->target_asteroid = -1;
-    npc_set_towed_fragment_index(npc, frag);
+    ASSERT(world_asteroid_set_npc_tractor(&w, frag, miner));
     npc->ship->hull_class = HULL_CLASS_NPC_MINER;
     npc->ship->pos = v2_add(w.stations[0].pos, v2(900.0f, 0.0f));
     npc->ship->vel = v2(0.0f, 0.0f);
@@ -8081,6 +8132,13 @@ TEST(test_miner_enters_station_before_smelt_delivery) {
 
     const nav_path_t *path = nav_npc_path(miner);
     ASSERT(v2_dist_sq(path->goal, expected_entry) < 5.0f * 5.0f);
+    for (int i = 0; i < 5400 && npc_towed_fragment_index(npc) >= 0; i++) {
+        world_sim_step(&w, SIM_DT);
+    }
+    vec2 endpoint;
+    ASSERT(test_station_smelt_endpoint_for_ore(&w.stations[0], COMMODITY_FERRITE_ORE, &endpoint));
+    ASSERT_EQ_INT(npc_towed_fragment_index(npc), -1);
+    ASSERT(v2_dist_sq(tow->pos, endpoint) < 150.0f * 150.0f);
 }
 
 static bool test_station_smelt_endpoint_for_ore(const station_t *st,
@@ -13339,6 +13397,7 @@ void register_world_sim_scenarios_tests(void) {
     RUN(test_miner_inside_station_nav_envelope_routes_to_outer_gap);
     RUN(test_hauler_near_station_does_not_post_distress_contract);
     RUN(test_hauler_distress_requires_sustained_stall);
+    RUN(test_miner_clears_prospect_exit_to_reach_asteroid);
     RUN(test_miner_enters_station_before_smelt_delivery);
     RUN(test_kepler_frame_hauler_reaches_helios_dock);
     RUN(test_autopilot_routes_towed_fragment_to_smelt_even_near_station);
