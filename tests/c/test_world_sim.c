@@ -6121,6 +6121,44 @@ TEST(test_station_physical_craft_append_failure_is_inert) {
     }
 }
 
+TEST(test_kepler_snap_arms_and_ingot_approach) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *st = &w.stations[1];
+    st->arm_rotation[0] = 0.7f;
+    station_geom_t geom;
+    station_build_geom(st, &geom);
+    ASSERT_EQ_INT(geom.corridor_count, 3);
+    ASSERT(geom.has_core);
+    int open = 0, cells = 0;
+    for (int m = 0; m < st->module_count; m++) {
+        const station_module_t *mod = &st->modules[m];
+        vec2 center = module_world_pos_ring(st, mod->ring, mod->slot);
+        if (v2_len(v2_sub(center, st->pos)) < 100.0f) {
+            ASSERT_EQ_FLOAT(v2_len(v2_sub(center, st->pos)), 80.0f, 0.1f);
+            cells++;
+        }
+    }
+    ASSERT_EQ_INT(cells, 6);
+    int hopper = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(hopper >= 0);
+    vec2 pos = module_world_pos_ring(st, st->modules[hopper].ring, st->modules[hopper].slot);
+    vec2 approach = v2_add(st->pos, v2_scale(v2_norm(v2_sub(pos, st->pos)), 150.0f));
+    for (int arm = 0; arm < 3; arm++) {
+        const geom_corridor_t *c = &geom.corridors[arm];
+        vec2 axis = v2_sub(c->b, c->a);
+        ASSERT_EQ_FLOAT(v2_len(axis), v2_len(v2_sub(geom.corridors[0].b, geom.corridors[0].a)), 0.1f);
+        ASSERT(v2_len(v2_sub(approach, station_corridor_closest_point(c, approach))) > 60.0f);
+        for (int b = 0; b < 3; b++) {
+            vec2 p = station_yard_berth_position(st, arm, b);
+            vec2 q = station_yard_berth_position(st, arm, (b + 1) % 3);
+            ASSERT_EQ_FLOAT(v2_len(v2_sub(p, q)), 80.0f, 0.1f);
+            if (station_yard_berth_open(st, arm, b)) open++;
+        }
+    }
+    ASSERT_EQ_INT(open, 5);
+}
+
 TEST(test_frame_press_accepts_player_towed_ingot_pod_at_press) {
     WORLD_DECL;
     world_reset(&w);
@@ -6144,17 +6182,6 @@ TEST(test_frame_press_accepts_player_towed_ingot_pod_at_press) {
                       fragment_a, 0, &input));
     ASSERT(test_anchor_smelt_unit(&w, 1, &input));
 
-    /* Exercise the local hopper handoff with both cells on the press arm. */
-    int intake = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
-    ASSERT(intake >= 0);
-    for (int i = 0; i < st->module_count; i++) {
-        if (st->modules[i].ring != 2 || st->modules[i].slot != 3) continue;
-        st->modules[i].ring = st->modules[intake].ring;
-        st->modules[i].slot = st->modules[intake].slot;
-        st->modules[intake].ring = 2;
-        st->modules[intake].slot = 3;
-        break;
-    }
     vec2 press_pos = module_world_pos_ring(
         st, st->modules[press_idx].ring, st->modules[press_idx].slot);
     vec2 ferrite_hopper_pos = st->pos;
@@ -6163,6 +6190,7 @@ TEST(test_frame_press_accepts_player_towed_ingot_pod_at_press) {
     int ferrite_hopper = station_find_hopper_for(
         st, COMMODITY_FERRITE_INGOT);
     ASSERT(ferrite_hopper >= 0);
+    ASSERT(station_modules_adjacent(st, press_idx, ferrite_hopper));
 
     int input_pod = spawn_cargo_pod_with_manifest(
         &w, v2_add(press_pos, v2(24.0f, 0.0f)), v2(0.0f, 0.0f),
@@ -6237,7 +6265,7 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
 
     /* Exercise the remote-hopper layout independently of the new adjacent
      * default. The test ingot is beside the press on the opposite berth. */
-    kepler->modules[hopper_idx].slot = 3;
+    kepler->modules[hopper_idx].slot = 7;
     kepler->arm_rotation[1] = 0.0f;
     kepler->arm_rotation[2] = PI_F;
     vec2 press_pos = module_world_pos_ring(
@@ -6329,6 +6357,16 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
     ASSERT(world_cargo_pod_set_player_tractor(
         &w, first_output, 0));
 
+    /* The unfolded carrier must finish its edge transfer before reuse. */
+    int rack = station_find_hopper_for(kepler, COMMODITY_FRAME);
+    ASSERT(rack >= 0 && station_modules_adjacent(kepler, press_idx, rack));
+    step_station_cargo_pod_tractors(&w, SIM_DT);
+    cargo_pod_t *carrier = &w.cargo_pods[input_pod];
+    ASSERT(cargo_pod_is_tractored_by_module(carrier, 1, rack));
+    ASSERT(cargo_pod_module_tractor_anchor(&w, carrier, 1, rack, &carrier->pos));
+    carrier->vel = station_ring_point_velocity(kepler, kepler->modules[rack].ring, carrier->pos);
+    ASSERT(cargo_pod_module_tractor_arrived(&w, carrier, 1, rack));
+
     fragment_b[31] = 0x2a;
     ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_FINE,
                       fragment_b, 0, &second_input));
@@ -6341,6 +6379,7 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
     ASSERT(second_pod >= 0);
     ASSERT(world_cargo_pod_set_module_tractor(
         &w, second_pod, 1, press_idx));
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[second_pod], 1, press_idx));
     kepler->modules[press_idx].craft_progress = 1.0f;
 
     sim_step_station_production(&w, 0.0f);
@@ -13890,6 +13929,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_frame_press_reuses_its_self_packaged_frame_pod);
     RUN(test_station_physical_stock_counts_payload_and_frame_shell);
     RUN(test_station_physical_craft_append_failure_is_inert);
+    RUN(test_kepler_snap_arms_and_ingot_approach);
     RUN(test_frame_press_accepts_player_towed_ingot_pod_at_press);
     RUN(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake);
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
