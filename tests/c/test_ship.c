@@ -334,20 +334,30 @@ TEST(test_ship_asteroid_pushback_deterministic_reference) {
     ASSERT(rock.net_dirty);
 }
 
-TEST(test_ship_annular_pushback_uses_deterministic_angle_margin) {
+TEST(test_ship_corridor_pushback_preserves_tangential_motion) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_MINER;
-    ship.pos = v2(50.0f, 0.0f);
-    ship.vel = v2(-7.0f, 0.0f);
-
-    float impact = resolve_ship_annular_pushback(&ship, v2(0.0f, 0.0f),
-                                                 50.0f, -0.2f, 0.4f);
-    float outer = 50.0f + STATION_CORRIDOR_HW +
-                  ship_hull_def(&ship)->ship_radius + SHIP_COLLISION_SKIN;
-    ASSERT(fixp_asinf(ship_hull_def(&ship)->ship_radius / 50.0f) > 0.0f);
-    ASSERT_EQ_FLOAT(impact, 7.0f, 0.001f);
-    ASSERT_EQ_FLOAT(v2_len(ship.pos), outer, 0.001f);
-    ASSERT_EQ_FLOAT(v2_len(ship.vel), 0.0f, 0.001f);
+    geom_corridor_t arm = {.a = v2(10, 20), .b = v2(110, 20)};
+    float edge = STATION_CORRIDOR_HW + ship_hull_def(&ship)->ship_radius +
+                 SHIP_COLLISION_SKIN;
+    for (int side = -1; side <= 1; side += 2) {
+        ship.pos = v2(50, 20 + side * 5);
+        ship.vel = v2(3, -7 * side);
+        float impact = resolve_ship_corridor_pushback(&ship, &arm);
+        ASSERT_EQ_FLOAT(impact, 7.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.pos.x, 50.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.pos.y, 20 + side * edge, 0.001f);
+        ASSERT_EQ_FLOAT(ship.vel.x, 3.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.vel.y, 0.0f, 0.001f);
+    }
+    ship.pos = v2(50, 20);
+    ship.vel = v2(0, 7);
+    ASSERT_EQ_FLOAT(resolve_ship_corridor_pushback(&ship, &arm), 7.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship.pos.y, 20 - edge, 0.001f);
+    ship.pos = v2(110 + edge + 1, 20);
+    ship.vel = v2(-7, 0);
+    ASSERT_EQ_FLOAT(resolve_ship_corridor_pushback(&ship, &arm), 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship.vel.x, -7.0f, 0.001f);
 }
 
 TEST(test_ship_fragment_tow_applies_ship_reaction) {
@@ -632,7 +642,7 @@ void register_ship_tests(void) {
     RUN(test_ship_boost_curve_uses_deterministic_exp);
     RUN(test_ship_circle_pushback_deterministic_reference);
     RUN(test_ship_asteroid_pushback_deterministic_reference);
-    RUN(test_ship_annular_pushback_uses_deterministic_angle_margin);
+    RUN(test_ship_corridor_pushback_preserves_tangential_motion);
     RUN(test_ship_fragment_tow_applies_ship_reaction);
     RUN(test_tender_supports_two_extra_tows_within_wire_limit);
     RUN(test_ship_tow_applies_to_ship_like_body);
