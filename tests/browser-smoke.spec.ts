@@ -2022,6 +2022,16 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  async function saveLocalCheckpoint(page: Page) {
+    const generation = () => wasmNumber(page, 'signal_debug_local_save_generation');
+    let previous = 0;
+    await expect.poll(async () => {
+      previous = await generation();
+      return previous > 0 && (await wasmNumber(page, 'signal_save_local_world')) === 1;
+    }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(generation, { timeout: 15_000 }).toBeGreaterThan(previous);
+  }
+
   test('player guide saves normal actions and tolerates a failed storage write', async ({ page }) => {
     test.skip(usesLiveSmokeUrl(), 'progress failure injection uses isolated local storage');
     const logs = installFatalCollectors(page);
@@ -2031,8 +2041,7 @@ test.describe('Browser smoke tests', () => {
     await hold(page, 'W', 250);
     const before = await wasmNumber(page, 'signal_debug_player_progress');
     expect(before & (1 << 8)).toBe(1 << 8);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await saveLocalCheckpoint(page);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     expect(await wasmNumber(page, 'signal_debug_player_progress')).toBe(before);
@@ -2068,8 +2077,7 @@ test.describe('Browser smoke tests', () => {
     const before = await summary();
     expect(before.time).toBeGreaterThan(1);
     expect(before.ship).toBeGreaterThan(0);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
+    await saveLocalCheckpoint(page);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const after = await summary();
