@@ -507,6 +507,10 @@ static uint32_t net_input_lead_ticks(void) {
 }
 
 static uint32_t net_next_input_apply_tick(void) {
+    if (g.local_server.active && net_is_loopback()) {
+        const world_t *authority = local_server_world_const(&g.local_server);
+        if (authority) return authority->tick + 1u;
+    }
     if (g.net_last_server_tick != 0) {
         uint32_t server_tick =
             net_estimated_server_tick_now(g.net_last_server_tick);

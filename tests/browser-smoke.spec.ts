@@ -2504,6 +2504,7 @@ test.describe('Browser smoke tests', () => {
       .toBeGreaterThan(0);
 
     const motion = await netMotionSnapshot(page);
+    expect(motion.maxInputApplyErrorAbs).toBe(0);
     expect(motion.deferredSamples).toBe(0);
     /* Raw loopback distance varies with browser frame scheduling because the
      * in-process server advances before this frame records prediction. Guard
