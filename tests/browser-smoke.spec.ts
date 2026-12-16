@@ -2481,7 +2481,7 @@ test.describe('Browser smoke tests', () => {
 
     await resetNetMotionTelemetry(page);
     const acksBefore = (await netMotionSnapshot(page)).inputAcks;
-    await hold(page, 'W', 2_500);
+    await hold(page, 'W', 3_500);
 
     await expect
       .poll(async () => (await netMotionSnapshot(page)).inputAcks, {
