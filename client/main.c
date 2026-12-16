@@ -2437,7 +2437,13 @@ static void render_world(void) {
                 case MODULE_ENGINE_FAB:  sell_c = COMMODITY_ENGINE_MODULE; break;
                 default: break;
             }
-            if ((int)sell_c >= 0) {
+            char cycle[64];
+            bool furnace = client_furnace_status(g.target_station, g.target_module,
+                                                   cycle, sizeof(cycle));
+            if (furnace) {
+                sdtx_color3b(245, 210, 115);
+                sdtx_puts(cycle);
+            } else if ((int)sell_c >= 0) {
                 int stock = (int)lroundf(
                     client_station_stock_amount(tst, sell_c));
                 int price = (int)lroundf(station_sell_price(tst, sell_c));
@@ -2461,7 +2467,12 @@ static void render_world(void) {
 
             station_flow_diag_t flow = station_module_flow_diag_view(
                 tst, g.target_module, g.net_authority_enabled && net_is_connected());
-            if (flow != STATION_FLOW_DIAG_NONE) {
+            if (furnace) {
+                int stock = (int)lroundf(client_station_stock_amount(tst, sell_c));
+                sdtx_color3b(180, 190, 210);
+                sdtx_pos((sx + 60.0f) / cell, (sy + 4.0f) / cell);
+                sdtx_printf("Stock %d  //  %s", stock, commodity_short_name(sell_c));
+            } else if (flow != STATION_FLOW_DIAG_NONE) {
                 if (flow == STATION_FLOW_DIAG_RUNNING)
                     sdtx_color3b(120, 230, 180);
                 else if (flow == STATION_FLOW_DIAG_SLOW_FEED)

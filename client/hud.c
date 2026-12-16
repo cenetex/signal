@@ -1401,7 +1401,13 @@ static void hud_draw_module_inspect_pane(float screen_w) {
         sdtx_color3b(PAL_ACTIVE);
         sdtx_puts("ONLINE");
     }
-    if (flow != STATION_FLOW_DIAG_NONE) {
+    char cycle[64];
+    if (client_furnace_status(g.inspect_station, g.inspect_module, cycle, sizeof(cycle))) {
+        sdtx_pos(px / cell, (py + next_y) / cell);
+        sdtx_color3b(PAL_ORE_AMBER);
+        sdtx_puts(cycle);
+        next_y += 14.0f;
+    } else if (flow != STATION_FLOW_DIAG_NONE) {
         sdtx_pos(px / cell, (py + next_y) / cell);
         if (flow == STATION_FLOW_DIAG_RUNNING)
             sdtx_color3b(120, 230, 180);
@@ -5078,6 +5084,10 @@ static int smoke_apply_loop_state(int state) {
         }
         if (source_modules[0] < 0 || source_modules[1] < 0) return 0;
 
+        for (int i = 0; i < 2; i++) {
+            int arm = st->modules[source_modules[i]].ring - 1;
+            st->arm_rotation[arm] = TWO_PI_F / 3.0f - st->ring_offset[arm];
+        }
         vec2 source_a = module_world_pos_ring(
             st, st->modules[source_modules[0]].ring,
             st->modules[source_modules[0]].slot);
