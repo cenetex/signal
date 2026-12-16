@@ -8380,7 +8380,7 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
         float dx = sp->ship->pos.x - a->pos.x;
         float dy = sp->ship->pos.y - a->pos.y;
         if (dx * dx > broad_sq || dy * dy > broad_sq) continue;
-        if (is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        if (a->smelt_progress > 0.0f || is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
         float d_sq = dx * dx + dy * dy;
         if (d_sq <= nearby_sq) sp->nearby_fragments++;
         if (d_sq <= tr_sq) {
@@ -8439,23 +8439,6 @@ static void step_leashed_fragments(world_t *w, server_player_t *sp, float dt) {
         resolve_towed_body_ship_overlap(sp->ship, &a->pos, &a->vel,
                                         a->radius, 4.0f);
     }
-}
-
-/* Deposit towed fragments: when the SHIP is near an ore buyer module,
- * all towed fragments get consumed (ore → station, credits → player).
- * Fragments don't need to individually reach the hopper — the ship does. */
-/* HOPPER_PULL_RANGE → game_sim.h */
-#define FURNACE_SMELT_RANGE 250.0f  /* fragment counts as "held" by furnace within this range */
-
-static void release_towed_fragments(world_t *w, server_player_t *sp);
-
-/* Clean up dead refs AND auto-detach ALL towed fragments when ship is near a hopper. */
-static void step_towed_cleanup(world_t *w, server_player_t *sp) {
-    (void)w;
-    (void)sp;
-    /* Auto-release removed — player must manually release with R key.
-     * Furnace smelting (step_furnace_smelting) consumes S-tier fragments held by 2+ tractors
-     * directly, crediting the towing player. */
 }
 
 /* Slingshot release. Fire the towed rocks along the BAND AXIS using
@@ -12037,7 +12020,6 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                 } else {
                     sp->ship->tractor_active = sp->input.tractor_hold;
                 }
-                step_towed_cleanup(w, sp);
                 if (sp->ship->tractor_active) {
                     step_fragment_collection(w, sp, dt);
                     step_cargo_pod_collection(w, sp, dt, fresh_press);

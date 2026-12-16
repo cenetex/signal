@@ -1351,49 +1351,23 @@ void step_furnace_smelting(world_t *w, float dt) {
                 int ring = st->modules[m].ring;
                 vec2 furnace_pos = module_world_pos_ring(st, ring, st->modules[m].slot);
 
-                /* Find nearest matching ORE-tagged hopper on an adjacent
-                 * ring. Filtering by commodity matters now that stations
-                 * carry both input AND output hoppers (Slice 1) — without
-                 * the filter, a ferrite-furnace's silo could anchor on a
-                 * neighboring FERRITE_INGOT output hopper at certain
-                 * angles, shifting the smelt midpoint and the visible
-                 * beam endpoint to the wrong hopper. */
-                vec2 silo_pos = furnace_pos;
-                int silo_ring = ring;
-                int silo_module = -1;
-                bool has_silo = false;
-                float best_d = 1e18f;
-                int adj_rings[] = { ring + 1, ring - 1 };
-                for (int ri = 0; ri < 2; ri++) {
-                    int adj = adj_rings[ri];
-                    if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-                    for (int m2 = 0; m2 < st->module_count; m2++) {
-                        if (st->modules[m2].ring != adj) continue;
-                        if (st->modules[m2].scaffold) continue;
-                        if (st->modules[m2].type != MODULE_HOPPER) continue;
-                        if ((commodity_t)st->modules[m2].commodity != a->commodity) continue;
-                        vec2 mp2 = module_world_pos_ring(st, adj, st->modules[m2].slot);
-                        float dd = v2_dist_sq(furnace_pos, mp2);
-                        if (dd < best_d) {
-                            best_d = dd;
-                            silo_pos = mp2;
-                            silo_ring = adj;
-                            silo_module = m2;
-                            has_silo = true;
-                        }
-                    }
-                }
-                if (!has_silo) continue;
-
-                /* Check if BOTH furnace and silo can reach this fragment */
-                float d_furnace_sq = v2_dist_sq(a->pos, furnace_pos);
-                float d_silo_sq = v2_dist_sq(a->pos, silo_pos);
-                if (d_furnace_sq > pull_sq && d_silo_sq > pull_sq) continue;
-                bool furnace_reach = (d_furnace_sq <= pull_sq);
-                bool silo_reach = (d_silo_sq <= pull_sq);
-                if (!furnace_reach || !silo_reach) continue;  /* both must reach */
+                int silo_module = station_furnace_hopper(st, m);
+                if (silo_module < 0) continue;
+                int silo_ring = st->modules[silo_module].ring;
+                vec2 silo_pos = module_world_pos_ring(st, silo_ring, st->modules[silo_module].slot);
+                if (v2_dist_sq(a->pos, furnace_pos) > pull_sq ||
+                    v2_dist_sq(a->pos, silo_pos) > pull_sq) continue;
                 if (!crystal_stage_one && !furnace_has_smelt_shell(w, s, m))
                     continue;
+
+                /* End the predicted tow without a throw. Preserve the tower's
+                 * token for payout and start station forces on the next tick. */
+                if (asteroid_tractor_player(a) >= 0) {
+                    if (st->chain_append_blocked || a->ore < 1.0f ||
+                        (!crystal_stage_one && production_find_free_pod_slot(w) < 0))
+                        continue;
+                    world_asteroid_clear_tractor(w, i);
+                }
 
                 /* The furnace and its ore hopper are two real tractor
                  * sources. Apply exactly the two links that are published to
@@ -1468,19 +1442,11 @@ void step_furnace_smelting(world_t *w, float dt) {
                 st->modules[m].last_smelt_commodity = (uint8_t)a->commodity;
                 st->modules[m].active_pulse = 1.0f;
 
-                float d_mid = v2_len(v2_sub(a->pos, midpoint));
-                /* Smelt once the fragment is in the central beam corridor.
-                 * The both-module reach gate above keeps this local to the
-                 * furnace/hopper pair; the wider midpoint radius lets player
-                 * and NPC tow bands finish deliveries instead of holding ore
-                 * just outside the old 80u threshold forever. */
-                if (d_mid < HOPPER_PULL_RANGE * 0.5f) {
-                    st->modules[m].processing = true;
-                    smelt_station = s;
-                    smelt_module = m;
-                    smelt_midpoint = midpoint;
-                    smelted = true;
-                }
+                st->modules[m].processing = true;
+                smelt_station = s;
+                smelt_module = m;
+                smelt_midpoint = midpoint;
+                smelted = true;
             }
         }
 
@@ -1493,27 +1459,15 @@ void step_furnace_smelting(world_t *w, float dt) {
             laser_apply_effect(&a->smelt_progress, -SMELT_RATE, 1.0f, dt);
             continue;
         }
-        laser_apply_effect(&a->smelt_progress, +SMELT_RATE, 1.0f, dt);
-
-        /* Hold fragment in place while smelting. Player tow is client
-         * predicted, so station forces must stay out of it (see
-         * test_ship_tow_excludes_hidden_station_fragment_forces). NPC tows
-         * are server-authoritative and are the ones that whipped fragments
-         * back and forth against the station's two tractors, so damp those
-         * and untowed fragments. Instrumented: logs an NPC-towed fragment
-         * held in the corridor at most every 2 s. */
-        bool player_tow = asteroid_tractor_player(a) >= 0;
-        if (!player_tow) {
-            a->vel = v2_scale(a->vel, 1.0f / (1.0f + 10.0f * dt));
-            if (ship_tow_owns_motion) {
-                static uint32_t last_damp_log_tick = 0;
-                if ((uint32_t)(w->tick - last_damp_log_tick) >= 240u) {
-                    last_damp_log_tick = w->tick;
-                    SIM_LOG("[smelt] damping NPC-towed fragment %d in "
-                            "corridor (tick %u)\n", i, w->tick);
-                }
-            }
+        /* Reserve the first wire step for intake. A held tractor must
+         * not reacquire this fragment as the station centers it. */
+        if (v2_dist_sq(a->pos, smelt_midpoint) > 80.0f * 80.0f) {
+            a->smelt_progress = fmaxf(a->smelt_progress, 1.0f / 255.0f);
+            continue;
         }
+        laser_apply_effect(&a->smelt_progress, +SMELT_RATE, 1.0f, dt);
+        if (!ship_tow_owns_motion)
+            a->vel = v2_scale(a->vel, 1.0f / (1.0f + 4.0f * dt));
 
         if (a->smelt_progress >= 1.0f && smelt_station >= 0) {
             station_t *st = &w->stations[smelt_station];

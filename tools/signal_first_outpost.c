@@ -244,6 +244,16 @@ static int nearest_rock(const world_t *w, const ship_t *ship, bool fragment, int
     return best;
 }
 
+static bool delivery_in_beam(const world_t *w, const server_player_t *sp) {
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        const asteroid_t *ore = &w->asteroids[i];
+        if (ore->active && ore->smelt_progress > 0.0f &&
+            memcmp(ore->last_towed_token, sp->session_token, sizeof(ore->last_towed_token)) == 0)
+            return true;
+    }
+    return false;
+}
+
 static vec2 drop_point(const station_t *st) {
     float best = 1e30f;
     vec2 target = st->pos;
@@ -553,7 +563,7 @@ int main(int argc, char **argv) {
                 last_payout = sp->ship->stat_credits_earned;
                 fprintf(stderr, "payout %.2f earned=%.1f balance=%.1f home=%d\n", tick * dt, last_payout, ledger_balance_by_pubkey(&w->stations[home], pubkey), home);
             }
-            if (!ship_has_towed_fragments(sp->ship)) {
+            if (!ship_has_towed_fragments(sp->ship) && !delivery_in_beam(w, sp)) {
                 stage = affordable_pod(w, sp, 0, COMMODITY_FERRITE_INGOT) >= 0 ? PHASE_DOCK : PHASE_SELECT_ROCK;
                 path = (nav_path_t){0};
             }

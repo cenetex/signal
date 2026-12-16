@@ -8480,6 +8480,79 @@ static int test_spawn_smelt_fragment(world_t *w,
     return frag;
 }
 
+TEST(test_furnace_takes_player_ore_outside_heat_zone_once) {
+    WORLD_DECL;
+    world_reset(&w);
+    for (int n = 0; n < MAX_NPC_SHIPS; n++) w.npc_ships[n].active = false;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[0];
+    for (int arm = 0; arm < MAX_ARMS; arm++)
+        st->arm_speed[arm] = st->arm_rotation[arm] = 0;
+    int furnace = -1;
+    for (int m = 0; m < st->module_count; m++)
+        if (st->modules[m].type == MODULE_FURNACE) furnace = m;
+    ASSERT(furnace >= 0);
+    vec2 center;
+    ASSERT(test_station_smelt_endpoint_for_ore(st, COMMODITY_FERRITE_ORE, &center));
+    vec2 burner = module_world_pos_ring(st, st->modules[furnace].ring, st->modules[furnace].slot);
+    vec2 axis = v2_norm(v2_sub(center, burner));
+    vec2 side = v2_perp(axis);
+    vec2 drop = v2_add(v2_add(center, v2_scale(side, 120)), v2_scale(axis, -102));
+    ASSERT(v2_dist_sq(drop, center) > 150.0f * 150.0f);
+    server_player_t *pilot = &w.players[0];
+    player_init_ship(pilot, &w);
+    actor_principal_t actor = actor_principal_none();
+    ASSERT(test_make_verified_player_principal(pilot, 0x5A, &actor));
+    pilot->docked = false;
+    pilot->ship->pos = v2_add(center, v2_scale(side, 90));
+    pilot->ship->vel = v2(0, 0);
+    int index = test_attach_towed_fragment(&w, pilot, COMMODITY_FERRITE_ORE, drop);
+    ASSERT(index >= 0);
+    asteroid_t *ore = &w.asteroids[index];
+    ore->fracture_child = true;
+    memset(ore->fracture_seed, 19, sizeof(ore->fracture_seed));
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_INT(asteroid_tractor_player(ore), 0);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 0.0f, 0.0001f);
+
+    int shell = test_spawn_exact_pod(&w, burner, COMMODITY_FRAME, 2);
+    ASSERT(shell >= 0);
+    ASSERT(test_anchor_pod_legacy_cargo(&w, 0, shell));
+    ASSERT(world_cargo_pod_set_module_tractor(&w, shell, 0, furnace));
+    cargo_pod_t *pack = &w.cargo_pods[shell];
+    ASSERT(cargo_pod_module_tractor_anchor(&w, pack, 0, furnace, &pack->pos));
+    st->chain_append_blocked = true;
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_INT(asteroid_tractor_player(ore), 0);
+    st->chain_append_blocked = false;
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT(!asteroid_has_tractor(ore));
+    ASSERT_EQ_INT(pilot->ship->towed_count, 0);
+    ASSERT_EQ_FLOAT(ore->smelt_progress, 1.0f / 255.0f, 0.0001f);
+    ASSERT_EQ_INT(station_module_flow_diag(st, furnace), STATION_FLOW_DIAG_RUNNING);
+    ASSERT_EQ_INT(pack->quantity, 2);
+    bool heated = false;
+    for (int tick = 0; tick < 600 && ore->active; tick++) {
+        pilot->input.tractor_hold = true;
+        world_sim_step(&w, SIM_DT);
+        ASSERT_EQ_INT(pilot->ship->towed_count, 0);
+        if (ore->active) {
+            ASSERT(memcmp(ore->last_towed_token, pilot->session_token, 8) == 0);
+            if (ore->smelt_progress > 0.5f) heated = true;
+        }
+    }
+    ASSERT(heated);
+    ASSERT(!ore->active);
+    ASSERT_EQ_INT(pack->quantity, 1);
+    ASSERT(pilot->ship->stat_credits_earned > 0);
+    ASSERT_EQ_FLOAT(pilot->ship->stat_ore_mined, 0, 0.001f);
+    const cargo_pod_t *pod = test_first_exact_pod_with_units(&w, COMMODITY_FERRITE_INGOT, 1);
+    ASSERT(pod && pod->has_shell_frame);
+    ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+        &w, 0, &pod->manifest_units[0]).accepted);
+}
+
 TEST(test_furnace_smelting_requires_frame_shell) {
     WORLD_DECL;
     world_reset(&w);
@@ -13651,6 +13724,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_refinery_deposits_named_ingot);
     RUN(test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames);
     RUN(test_furnace_smelting_accepts_beam_corridor_delivery);
+    RUN(test_furnace_takes_player_ore_outside_heat_zone_once);
     RUN(test_furnace_smelting_requires_frame_shell);
     RUN(test_furnace_smelting_consumes_loose_frame_shell);
     RUN(test_furnace_reuses_only_intact_prospect_reserve_as_packaging);

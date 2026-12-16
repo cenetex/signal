@@ -1988,7 +1988,7 @@ static int npc_find_loose_fragment(const world_t *w, const npc_ship_t *self, flo
         if (!f->active || f->tier != ASTEROID_TIER_S) continue;
         if (!npc_home_has_smelt_endpoint_for_fragment(w, self, f, NULL)) continue;
         if (station_raw_ore_need_score(home, f->commodity) <= 0.0f) continue;
-        if (asteroid_has_tractor(f)) continue;
+        if (f->smelt_progress > 0.0f || asteroid_has_tractor(f)) continue;
         float d2 = v2_dist_sq(self->ship->pos, f->pos);
         if (d2 < best_d) { best_d = d2; best = fi; }
     }
@@ -2025,6 +2025,7 @@ static bool npc_attach_fragment(world_t *w, int npc_slot, npc_ship_t *npc,
     if (!w || !npc || npc_slot < 0 || npc_slot >= MAX_NPC_SHIPS ||
         fragment < 0 || fragment >= MAX_ASTEROIDS ||
         !w->asteroids[fragment].active ||
+        w->asteroids[fragment].smelt_progress > 0.0f ||
         asteroid_has_tractor(&w->asteroids[fragment])) {
         return false;
     }
