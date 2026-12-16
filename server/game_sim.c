@@ -5791,13 +5791,9 @@ static void resolve_ship_asteroid_collision(world_t *w,
     }
 }
 
-/* Player corridor collision: shared annular pushback in sim_ship,
- * then apply player-only damage on top of the impact magnitude. */
-static void resolve_ship_annular_sector(world_t *w, server_player_t *sp,
-                                         vec2 center, float ring_r,
-                                         float angle_a, float arc_delta) {
-    float impact = resolve_ship_annular_pushback(sp->ship, center, ring_r,
-                                                  angle_a, arc_delta);
+static void resolve_ship_corridor(world_t *w, server_player_t *sp,
+                                  const geom_corridor_t *cor) {
+    float impact = resolve_ship_corridor_pushback(sp->ship, cor);
     if (impact <= 0.0f) return;
     if (sp->docked || w->player_only_mode) return;
     float dmg = collision_damage_for(impact, 1.0f);
@@ -7809,45 +7805,14 @@ static void resolve_module_collisions(world_t *w, server_player_t *sp,
                                       int *collision_count) {
     station_geom_t geom;
     station_build_geom(st, &geom);
-    float ship_r = ship_hull_def(sp->ship)->ship_radius;
-
-    /* Core: station center is empty space (construction yard).
-     * Modules and corridors form the structure; the center is fly-through. */
 
     /* Module circles */
     for (int i = 0; i < geom.circle_count; i++)
         resolve_ship_circle(w, sp, geom.circles[i].center,
                             geom.circles[i].radius, collision_count);
 
-    /* Near-module suppression: if ship is angularly close to any module
-     * on a corridor's ring, skip corridor tests (module circle takes priority,
-     * prevents junction jitter). */
-    float ship_dist = v2_len(v2_sub(sp->ship->pos, st->pos));
-    vec2 ship_delta = v2_sub(sp->ship->pos, st->pos);
-    float ship_ang = fixp_atan2f(ship_delta.y, ship_delta.x);
-
-    for (int ci = 0; ci < geom.corridor_count; ci++) {
-        float ring_r = geom.corridors[ci].ring_radius;
-
-        /* Check if ship is near any module on this corridor's ring */
-        bool near_module = false;
-        if (fabsf(ship_dist - ring_r) < STATION_CORRIDOR_HW + ship_r + STATION_MODULE_COL_RADIUS) {
-            for (int mi = 0; mi < geom.circle_count; mi++) {
-                if (geom.circles[mi].ring != geom.corridors[ci].ring) continue;
-                float ang_diff = wrap_angle(ship_ang - geom.circles[mi].angle);
-                float angular_size = (ring_r > 1.0f) ? (STATION_MODULE_COL_RADIUS + ship_r) / ring_r : 0.0f;
-                if (fabsf(ang_diff) < angular_size) {
-                    near_module = true;
-                    break;
-                }
-            }
-        }
-
-        if (!near_module) {
-            resolve_ship_annular_sector(w, sp, geom.center,
-                ring_r, geom.corridors[ci].angle_a, geom.corridors[ci].arc_delta);
-        }
-    }
+    for (int ci = 0; ci < geom.corridor_count; ci++)
+        resolve_ship_corridor(w, sp, &geom.corridors[ci]);
 }
 
 static bool is_already_towed(world_t *w, const server_player_t *sp,
@@ -10067,13 +10032,13 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
         module_idx >= MAX_MODULES_PER_STATION) return false;
     const station_module_t *module = &st->modules[module_idx];
     if (module->type == MODULE_SHIPYARD && pod->commodity == COMMODITY_FRAME) {
-        float radius_sq = v2_dist_sq(pod->pos, st->pos);
         for (int h = 0; h < st->module_count && h < MAX_MODULES_PER_STATION; h++) {
             const station_module_t *hopper = &st->modules[h];
             if (hopper->ring <= module->ring || hopper->ring > STATION_NUM_RINGS ||
                 !station_hopper_can_tractor_pod(st, h, pod)) continue;
-            float wall = STATION_RING_RADIUS[hopper->ring];
-            if (radius_sq < wall * wall) continue;
+            vec2 center = module_world_pos_ring(st, hopper->ring, hopper->slot);
+            if (v2_dot(v2_sub(pod->pos, center), v2_sub(center, st->pos)) < 0.0f)
+                continue;
             vec2 mouth = station_module_cargo_mouth(st, hopper, pod);
             if (v2_dist_sq(pod->pos, mouth) <= HOPPER_PULL_RANGE * HOPPER_PULL_RANGE)
                 return world_cargo_pod_set_module_tractor(w, pod_idx, station_idx, h);
@@ -10379,87 +10344,10 @@ static bool resolve_cargo_pod_circle_collision(world_t *w,
     return false;
 }
 
-static bool cargo_pod_near_corridor_module(const cargo_pod_t *pod,
-                                           const station_geom_t *geom,
-                                           const geom_corridor_t *cor) {
-    if (!pod || !geom || !cor) return false;
-    vec2 delta = v2_sub(pod->pos, geom->center);
-    float dist = v2_len(delta);
-    if (fabsf(dist - cor->ring_radius) >=
-        STATION_CORRIDOR_HW + pod->radius + STATION_MODULE_COL_RADIUS) {
-        return false;
-    }
-
-    float pod_ang = fixp_atan2f(delta.y, delta.x);
-    for (int mi = 0; mi < geom->circle_count; mi++) {
-        const geom_circle_t *circle = &geom->circles[mi];
-        if (circle->ring != cor->ring) continue;
-        float angular_size = (cor->ring_radius > 1.0f)
-            ? (STATION_MODULE_COL_RADIUS + pod->radius) / cor->ring_radius
-            : 0.0f;
-        if (fabsf(wrap_angle(pod_ang - circle->angle)) < angular_size)
-            return true;
-    }
-    return false;
-}
-
 static bool cargo_pod_near_station_collision_envelope(
     const cargo_pod_t *pod, const station_t *st) {
     float reach = station_collision_envelope_radius(st) + pod->radius;
     return v2_dist_sq(pod->pos, st->pos) <= reach * reach;
-}
-
-static bool resolve_cargo_pod_corridor_collision(world_t *w,
-                                                 int pod_idx,
-                                                 vec2 center,
-                                                 float ring_r,
-                                                 float angle_a,
-                                                 float arc_delta,
-                                                 vec2 obstacle_vel) {
-    if (!w || pod_idx < 0 || pod_idx >= MAX_CARGO_PODS) return false;
-    cargo_pod_t *pod = &w->cargo_pods[pod_idx];
-    if (!pod->active) return false;
-
-    vec2 delta = v2_sub(pod->pos, center);
-    float dist = v2_len(delta);
-    if (dist < 1.0f) return false;
-
-    float hull_radius = cargo_pod_support_radius(pod, delta);
-    float r_inner = ring_r - STATION_CORRIDOR_HW - hull_radius;
-    float r_outer = ring_r + STATION_CORRIDOR_HW + hull_radius;
-    if (dist <= r_inner || dist >= r_outer) return false;
-
-    float pod_angle = fixp_atan2f(delta.y, delta.x);
-    float angular_margin = fixp_asinf(fminf(hull_radius / dist, 1.0f));
-    float expanded_start = angle_a - angular_margin;
-    float expanded_delta = arc_delta + 2.0f * angular_margin;
-    if (angle_in_arc(pod_angle, expanded_start, expanded_delta) < 0.0f)
-        return false;
-
-    vec2 radial = v2_scale(delta, 1.0f / dist);
-    vec2 push_normal;
-    float d_inner = dist - (ring_r - STATION_CORRIDOR_HW);
-    float d_outer = (ring_r + STATION_CORRIDOR_HW) - dist;
-    if (d_inner < d_outer) {
-        pod->pos = v2_add(center, v2_scale(radial,
-            ring_r - STATION_CORRIDOR_HW - hull_radius - 1.0f));
-        push_normal = v2_scale(radial, -1.0f);
-    } else {
-        pod->pos = v2_add(center, v2_scale(radial,
-            ring_r + STATION_CORRIDOR_HW + hull_radius + 1.0f));
-        push_normal = radial;
-    }
-
-    float closing = -v2_dot(v2_sub(pod->vel, obstacle_vel), push_normal);
-    if (closing > CARGO_POD_BREAK_SPEED && !w->player_only_mode) {
-        clear_cargo_pod_and_tow_refs(w, pod_idx);
-        return true;
-    }
-    float vel_along = v2_dot(v2_sub(pod->vel, obstacle_vel), push_normal);
-    if (vel_along < 0.0f)
-        pod->vel = v2_sub(pod->vel, v2_scale(push_normal,
-                                             vel_along * CARGO_POD_BOUNCE_SCALE));
-    return false;
 }
 
 static bool resolve_cargo_pod_station_collisions(world_t *w, int pod_idx) {
@@ -10493,12 +10381,12 @@ static bool resolve_cargo_pod_station_collisions(world_t *w, int pod_idx) {
         }
         for (int i = 0; i < geom.corridor_count; i++) {
             const geom_corridor_t *cor = &geom.corridors[i];
-            if (cargo_pod_near_corridor_module(pod, &geom, cor)) continue;
-            vec2 corridor_vel = station_ring_point_velocity(
-                st, cor->ring, pod->pos);
-            if (resolve_cargo_pod_corridor_collision(
-                    w, pod_idx, geom.center, cor->ring_radius,
-                    cor->angle_a, cor->arc_delta, corridor_vel)) {
+            sim_body_contact_t contact = sim_body_resolve_corridor(
+                sim_body_from_cargo_pod(pod), cor, st, pod,
+                CARGO_POD_BOUNCE_SCALE, 1.0f);
+            if (contact.closing_speed > CARGO_POD_BREAK_SPEED &&
+                !w->player_only_mode) {
+                clear_cargo_pod_and_tow_refs(w, pod_idx);
                 return true;
             }
             if (!w->cargo_pods[pod_idx].active) return true;
@@ -11045,35 +10933,27 @@ static bool find_scan_target(world_t *w, server_player_t *sp, vec2 muzzle, vec2 
             sp->scan_module_index = -1; /* core */
             sp->beam_end = hit;
         }
-        /* Check structural rings — ray vs annulus. Each station ring
-         * is a thin band of girders at STATION_RING_RADIUS[r]. Cast the
-         * beam against each ring circle and pick the nearest entry point. */
-        for (int r = 1; r <= STATION_NUM_RINGS; r++) {
-            float rr = STATION_RING_RADIUS[r];
-            if (rr <= 0.0f) continue;
-            const float ring_thickness = 12.0f;
-            /* Ray-circle intersection: |muzzle + t*forward - st->pos|^2 = rr^2 */
-            vec2 oc = v2_sub(muzzle, st->pos);
-            float b_coef = v2_dot(oc, forward);
-            float c_coef = v2_dot(oc, oc) - rr * rr;
-            float disc = b_coef * b_coef - c_coef;
-            if (disc < 0.0f) continue;
-            float sq = fixp_sqrtf(disc);
-            float t_near = -b_coef - sq;
-            float t_far  = -b_coef + sq;
-            /* Choose the first positive intersection (entry point) */
-            float t_hit = (t_near > 0.0f) ? t_near : ((t_far > 0.0f) ? t_far : -1.0f);
-            if (t_hit < 0.0f || t_hit >= best_dist) continue;
-            /* Verify the hit is on the ring band, not just crossing the
-             * inner empty space (annulus check via distance from station). */
-            vec2 ring_hit = v2_add(muzzle, v2_scale(forward, t_hit));
-            float hit_dist = v2_len(v2_sub(ring_hit, st->pos));
-            if (fabsf(hit_dist - rr) > ring_thickness) continue;
-            best_dist = t_hit;
-            sp->scan_target_type = 1;
+        float reach = best_dist + station_collision_envelope_radius(st);
+        if (v2_dist_sq(st->pos, muzzle) > reach * reach) continue;
+        station_geom_t geom;
+        station_build_corridors(st, &geom);
+        for (int i = 0; i < geom.corridor_count; i++) {
+            const geom_corridor_t *arm = &geom.corridors[i];
+            vec2 axis = v2_sub(arm->b, arm->a);
+            vec2 normal = v2_norm(v2(-axis.y, axis.x));
+            float rate = v2_dot(forward, normal);
+            if (fabsf(rate) < 0.00001f) continue;
+            float edge = rate < 0.0f ? STATION_CORRIDOR_HW : -STATION_CORRIDOR_HW;
+            float t = (edge - v2_dot(v2_sub(muzzle, arm->a), normal)) / rate;
+            if (t < 0.0f || t >= best_dist) continue;
+            vec2 point = v2_add(muzzle, v2_scale(forward, t));
+            float projection = v2_dot(v2_sub(point, arm->a), axis);
+            if (projection < 0.0f || projection > v2_len_sq(axis)) continue;
+            best_dist = t;
+            sp->scan_target_type = INSPECT_TARGET_STATION;
             sp->scan_target_index = si;
             sp->scan_module_index = -1;
-            sp->beam_end = ring_hit;
+            sp->beam_end = point;
         }
         /* Check individual modules */
         for (int mi = 0; mi < st->module_count; mi++) {

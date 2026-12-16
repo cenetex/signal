@@ -5728,17 +5728,6 @@ static bool resolve_npc_circle(npc_ship_t *npc, vec2 center, float radius) {
     return v2_dist_sq(before, npc->ship->pos) > 0.001f;
 }
 
-/* NPC corridor collision: routed through the shared sim_ship
- * primitive on the embedded ship_t. Returns true on push so the
- * caller can force a nav replan. */
-static bool resolve_npc_annular_sector(npc_ship_t *npc, vec2 center,
-                                        float ring_r, float angle_a, float arc_delta) {
-    vec2 before = npc->ship->pos;
-    (void)resolve_ship_annular_pushback(npc->ship, center, ring_r,
-                                        angle_a, arc_delta);
-    return v2_dist_sq(before, npc->ship->pos) > 0.001f;
-}
-
 static float npc_station_nav_envelope_radius(const station_t *st) {
     int max_ring = station_max_ring(st);
     float r = (max_ring >= 1 && max_ring <= STATION_NUM_RINGS)
@@ -5900,35 +5889,10 @@ static void npc_resolve_station_collisions(world_t *w, npc_ship_t *npc) {
             }
         }
 
-        /* Near-module suppression + corridor annular sectors
-         * (matches player collision logic) */
-        float npc_dist = v2_len(v2_sub(npc->ship->pos, st->pos));
-        vec2 npc_delta = v2_sub(npc->ship->pos, st->pos);
-        float npc_ang = fixp_atan2f(npc_delta.y, npc_delta.x);
-
         for (int ci = 0; ci < geom.corridor_count; ci++) {
-            float ring_r = geom.corridors[ci].ring_radius;
-
-            /* Check if NPC is near any module on this corridor's ring */
-            bool near_module = false;
-            if (fabsf(npc_dist - ring_r) < STATION_CORRIDOR_HW + ship_r + STATION_MODULE_COL_RADIUS) {
-                for (int mi = 0; mi < geom.circle_count; mi++) {
-                    if (geom.circles[mi].ring != geom.corridors[ci].ring) continue;
-                    float ang_diff = wrap_angle(npc_ang - geom.circles[mi].angle);
-                    float angular_size = (ring_r > 1.0f) ? (STATION_MODULE_COL_RADIUS + ship_r) / ring_r : 0.0f;
-                    if (fabsf(ang_diff) < angular_size) {
-                        near_module = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!near_module) {
-                if (resolve_npc_annular_sector(npc, geom.center,
-                        ring_r, geom.corridors[ci].angle_a, geom.corridors[ci].arc_delta)) {
-                    any_push = true;
-                }
-            }
+            vec2 before = npc->ship->pos;
+            resolve_ship_corridor_pushback(npc->ship, &geom.corridors[ci]);
+            if (v2_dist_sq(before, npc->ship->pos) > 0.001f) any_push = true;
         }
     }
     /* Any corridor push means our cached A* path is leading us into

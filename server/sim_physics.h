@@ -116,6 +116,10 @@ sim_body_contact_t sim_body_resolve_static_circle(
     sim_body_t body, vec2 center, float obstacle_radius,
     vec2 obstacle_vel, float bounce_scale, float skin);
 
+sim_body_contact_t sim_body_resolve_corridor(
+    sim_body_t body, const geom_corridor_t *cor, const station_t *station,
+    const cargo_pod_t *pod, float bounce_scale, float skin);
+
 /* Physics API — called from world_sim_step. Build once from the already-built
  * asteroid_grid, then pass the same immutable plan to both pair paths. */
 bool asteroid_pair_plan_build(const world_t *w, asteroid_pair_plan_t *plan);

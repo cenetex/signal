@@ -710,9 +710,9 @@ void sim_world_integrate_bodies(world_t *w, sim_body_phase_t phase,
     }
 }
 
-sim_body_contact_t sim_body_resolve_static_circle(
+static sim_body_contact_t resolve_static_contact(
     sim_body_t body, vec2 center, float obstacle_radius,
-    vec2 obstacle_vel, float bounce_scale, float skin) {
+    vec2 obstacle_vel, float bounce_scale, float skin, vec2 fallback) {
     sim_body_contact_t contact = {0};
     if (!body.pos || !body.vel || body.radius < 0.0f ||
         obstacle_radius < 0.0f) {
@@ -728,7 +728,7 @@ sim_body_contact_t sim_body_resolve_static_circle(
     /* Coincident centers need a unit direction; keep the real distance
      * for separation so the fallback adds only the overlap. */
     contact.normal = dist < 0.001f
-        ? v2(1.0f, 0.0f) : v2_scale(delta, 1.0f / dist);
+        ? fallback : v2_scale(delta, 1.0f / dist);
     vec2 relative_vel = v2_sub(*body.vel, obstacle_vel);
     contact.closing_speed = -v2_dot(relative_vel, contact.normal);
 
@@ -742,6 +742,42 @@ sim_body_contact_t sim_body_resolve_static_circle(
                                     vel_along * bounce_scale));
     }
     return contact;
+}
+
+sim_body_contact_t sim_body_resolve_static_circle(
+    sim_body_t body, vec2 center, float obstacle_radius,
+    vec2 obstacle_vel, float bounce_scale, float skin) {
+    return resolve_static_contact(body, center, obstacle_radius, obstacle_vel,
+                                  bounce_scale, skin, v2(1.0f, 0.0f));
+}
+
+sim_body_contact_t sim_body_resolve_corridor(
+    sim_body_t body, const geom_corridor_t *cor, const station_t *station,
+    const cargo_pod_t *pod, float bounce_scale, float skin) {
+    vec2 nearest = station_corridor_closest_point(cor, *body.pos);
+    vec2 offset = v2_sub(*body.pos, nearest);
+    float reach = body.radius + STATION_CORRIDOR_HW;
+    if (v2_len_sq(offset) >= reach * reach) return (sim_body_contact_t){0};
+
+    vec2 axis = v2_sub(cor->b, cor->a);
+    vec2 velocity = v2(0.0f, 0.0f);
+    if (station) {
+        vec2 va = station_ring_point_velocity(station, cor->inner_ring, cor->a);
+        vec2 vb = station_ring_point_velocity(station, cor->ring, cor->b);
+        float length_sq = v2_len_sq(axis);
+        float t = length_sq > 0.0f
+            ? v2_dot(v2_sub(nearest, cor->a), axis) / length_sq : 0.0f;
+        velocity = v2_add(va, v2_scale(v2_sub(vb, va), t));
+    }
+    vec2 normal = v2_norm(v2(-axis.y, axis.x));
+    if (v2_dot(v2_sub(*body.vel, velocity), normal) > 0.0f)
+        normal = v2_scale(normal, -1.0f);
+    if (pod) {
+        body.radius = cargo_pod_support_radius(
+            pod, v2_len_sq(offset) < 0.000001f ? normal : offset);
+    }
+    return resolve_static_contact(body, nearest, STATION_CORRIDOR_HW,
+                                  velocity, bounce_scale, skin, normal);
 }
 
 void asteroid_clear_thrown(asteroid_t *a) {
@@ -1028,65 +1064,6 @@ static void resolve_asteroid_module_collision(asteroid_t *a, vec2 mod_pos, float
     if (contact.collided) a->net_dirty = true;
 }
 
-static void resolve_asteroid_corridor_collision(asteroid_t *a, vec2 center,
-                                                float ring_r, float angle_a,
-                                                float arc_delta) {
-    vec2 delta = v2_sub(a->pos, center);
-    float dist = v2_len(delta);
-    if (dist < 1.0f) return;
-
-    float r_inner = ring_r - STATION_CORRIDOR_HW - a->radius;
-    float r_outer = ring_r + STATION_CORRIDOR_HW + a->radius;
-    if (dist <= r_inner || dist >= r_outer) return;
-
-    float ast_angle = fixp_atan2f(delta.y, delta.x);
-    float angular_margin = fixp_asinf(fminf(a->radius / dist, 1.0f));
-    float expanded_start = angle_a - angular_margin;
-    float expanded_delta = arc_delta + 2.0f * angular_margin;
-    if (angle_in_arc(ast_angle, expanded_start, expanded_delta) < 0.0f) return;
-
-    vec2 radial = v2_scale(delta, 1.0f / dist);
-    vec2 push_normal;
-    float d_inner = dist - (ring_r - STATION_CORRIDOR_HW);
-    float d_outer = (ring_r + STATION_CORRIDOR_HW) - dist;
-    if (d_inner < d_outer) {
-        a->pos = v2_add(center, v2_scale(radial,
-            ring_r - STATION_CORRIDOR_HW - a->radius - 1.0f));
-        push_normal = v2_scale(radial, -1.0f);
-    } else {
-        a->pos = v2_add(center, v2_scale(radial,
-            ring_r + STATION_CORRIDOR_HW + a->radius + 1.0f));
-        push_normal = radial;
-    }
-
-    float vel_along = v2_dot(a->vel, push_normal);
-    if (vel_along < 0.0f)
-        a->vel = v2_sub(a->vel, v2_scale(push_normal, vel_along));
-    a->net_dirty = true;
-}
-
-static bool asteroid_near_corridor_module(const asteroid_t *a,
-                                          const station_geom_t *geom,
-                                          const geom_corridor_t *cor) {
-    vec2 delta = v2_sub(a->pos, geom->center);
-    float dist = v2_len(delta);
-    if (fabsf(dist - cor->ring_radius) >=
-        STATION_CORRIDOR_HW + a->radius + STATION_MODULE_COL_RADIUS)
-        return false;
-
-    float ast_ang = fixp_atan2f(delta.y, delta.x);
-    for (int mi = 0; mi < geom->circle_count; mi++) {
-        const geom_circle_t *circle = &geom->circles[mi];
-        if (circle->ring != cor->ring) continue;
-        float angular_size = (cor->ring_radius > 1.0f)
-            ? (STATION_MODULE_COL_RADIUS + a->radius) / cor->ring_radius
-            : 0.0f;
-        if (fabsf(wrap_angle(ast_ang - circle->angle)) < angular_size)
-            return true;
-    }
-    return false;
-}
-
 static bool asteroid_near_station_collision_envelope(const asteroid_t *a,
                                                      const station_t *st) {
     float reach = station_collision_envelope_radius(st) + a->radius;
@@ -1106,10 +1083,9 @@ static void resolve_asteroid_station_geometry_collision(
     }
     for (int ci = 0; ci < geom->corridor_count; ci++) {
         const geom_corridor_t *cor = &geom->corridors[ci];
-        if (asteroid_near_corridor_module(a, geom, cor)) continue;
-        resolve_asteroid_corridor_collision(
-            a, geom->center, cor->ring_radius,
-            cor->angle_a, cor->arc_delta);
+        sim_body_contact_t contact = sim_body_resolve_corridor(
+            sim_body_from_asteroid(a), cor, NULL, NULL, 1.0f, 1.0f);
+        if (contact.collided) a->net_dirty = true;
     }
 }
 
