@@ -15084,12 +15084,18 @@ static void step_scaffolds(world_t *w, float dt) {
                 vec2 delta = v2_sub(st->pos, sc->pos);
                 float dist = v2_len(delta);
                 float vortex_range = st->dock_radius * 2.0f;
-                if (dist < 10.0f || dist > vortex_range) continue;
-                vec2 norm = v2_scale(delta, 1.0f / dist);
-                /* Tangential orbit + gentle inward pull */
+                if (dist > vortex_range) continue;
+                bool yard = station_has_yard_berths(st);
+                if (!yard && dist < 10.0f) continue;
+                vec2 norm = dist > 0.001f ? v2_scale(delta, 1.0f / dist) : v2(-1, 0);
                 vec2 tangent = v2(-norm.y, norm.x);
                 float orbit_speed = 15.0f;
                 float pull = 5.0f;
+                if (yard) {
+                    /* Send finished kits and stranded older orders past the solid arms. */
+                    float orbit = station_collision_envelope_radius(st) + sc->radius + 24.0f;
+                    pull = clampf((dist - orbit) * 2.0f, -120.0f, pull);
+                }
                 sc->vel = v2_add(sc->vel, v2_scale(tangent, orbit_speed * dt));
                 sc->vel = v2_add(sc->vel, v2_scale(norm, pull * dt));
             }

@@ -4704,6 +4704,31 @@ TEST(test_scaffold_physics_loose) {
     ASSERT(w.scaffolds[idx].rotation != 0.0f);
 }
 
+TEST(test_compact_yard_recovers_stranded_relay) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *yard = &w.stations[1];
+    ASSERT(station_has_yard_berths(yard));
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) w.npc_ships[i].active = false;
+    int idx = spawn_scaffold(&w, MODULE_SIGNAL_RELAY, v2_add(yard->pos, v2(-9, 4)), 0);
+    ASSERT(idx >= 0);
+    scaffold_t *relay = &w.scaffolds[idx];
+    relay->vel = v2(0, 0);
+    for (int i = 0; i < 1440; i++) world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(relay->state, SCAFFOLD_LOOSE);
+    vec2 offset = v2_sub(relay->pos, yard->pos);
+    ASSERT(v2_len(offset) > station_collision_envelope_radius(yard) + relay->radius);
+
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    player_init_ship(sp, &w);
+    sp->docked = false;
+    sp->ship->pos = v2_add(relay->pos, v2_scale(v2_norm(offset), 60.0f));
+    sp->input.tractor_hold = true;
+    for (int i = 0; i < 10; i++) world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(sp->ship->towed_scaffold, idx);
+}
+
 TEST(test_scaffold_towed_scaffold_init) {
     WORLD_DECL;
     world_reset(&w);
@@ -7987,6 +8012,7 @@ void register_construction_scaffold_tests(void) {
     TEST_SECTION("\nScaffold entity (#277):\n");
     RUN(test_scaffold_spawn);
     RUN(test_scaffold_physics_loose);
+    RUN(test_compact_yard_recovers_stranded_relay);
     RUN(test_scaffold_towed_scaffold_init);
     RUN(test_scaffold_tow_pickup);
     RUN(test_scaffold_tow_release_on_r);
