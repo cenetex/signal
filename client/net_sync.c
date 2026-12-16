@@ -649,14 +649,13 @@ static void sync_local_undocked_dock_proximity(server_player_t *sp) {
     sp->nearby_station = -1;
     if (sp->docked) return;
 
-    float approach_sq = DOCK_APPROACH_RANGE * DOCK_APPROACH_RANGE;
     float best_d = INFINITY;
     for (int i = 0; i < MAX_STATIONS; i++) {
         const station_t *st = &g.world.stations[i];
         if (!station_exists(st) || !station_has_module(st, MODULE_DOCK))
             continue;
         float d_sq = v2_dist_sq(sp->ship->pos, st->pos);
-        if (d_sq <= approach_sq && d_sq < best_d) {
+        if (d_sq <= station_dock_range_sq(st) && d_sq < best_d) {
             best_d = d_sq;
             sp->nearby_station = i;
         }

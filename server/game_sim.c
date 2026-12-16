@@ -7921,7 +7921,6 @@ static void resolve_world_collisions(world_t *w, server_player_t *sp) {
 /* Module-based docking: each MODULE_DOCK provides 3 berth slots spread
  * around the dock module (center, left, right of the outward offset).
  * dock_berth = dock_module_index * BERTHS_PER_DOCK + sub_slot. */
-#define DOCK_BERTH_OFFSET 55.0f    /* radial offset from dock module center */
 #define DOCK_BERTH_SPREAD 28.0f    /* tangential spread between sub-berths */
 #define BERTHS_PER_DOCK 3          /* berths per MODULE_DOCK */
 #define DOCK_SNAP_DISTANCE 30.0f   /* snap-to-docked threshold */
@@ -8096,7 +8095,6 @@ static void update_docking_state(world_t *w, server_player_t *sp, float dt) {
 
     /* Find nearest station with a dock module within approach range.
      * Distance measured to station CENTER (core), not to rotating module. */
-    float approach_sq = DOCK_APPROACH_RANGE * DOCK_APPROACH_RANGE;
     float best_d = 1e18f;
     sp->nearby_station = -1;
     for (int i = 0; i < MAX_STATIONS; i++) {
@@ -8104,7 +8102,7 @@ static void update_docking_state(world_t *w, server_player_t *sp, float dt) {
         if (!station_exists(st)) continue;
         if (!station_has_module(st, MODULE_DOCK)) continue;
         float d_sq = v2_dist_sq(sp->ship->pos, st->pos);
-        if (d_sq > approach_sq) continue;
+        if (d_sq > station_dock_range_sq(st)) continue;
         if (d_sq < best_d) {
             best_d = d_sq;
             sp->nearby_station = i;

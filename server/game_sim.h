@@ -1852,7 +1852,14 @@ void activate_outpost(world_t *w, int station_idx,
                       outpost_completion_t completion,
                       const uint8_t completed_by[32]);
 
-#define DOCK_APPROACH_RANGE 300.0f /* range to detect station for docking */
+#define DOCK_APPROACH_RANGE 300.0f
+#define DOCK_BERTH_OFFSET 55.0f
+static inline float station_dock_range_sq(const station_t *st) {
+    float range = DOCK_APPROACH_RANGE;
+    if (station_has_yard_berths(st))
+        range = fmaxf(range, station_collision_envelope_radius(st) + DOCK_BERTH_OFFSET);
+    return range * range;
+}
 
 /* Hopper/furnace constants — shared between game_sim.c and sim_production.c */
 #define HOPPER_PULL_RANGE 300.0f    /* furnace attracts fragments from this far */
