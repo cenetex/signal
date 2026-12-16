@@ -266,17 +266,18 @@ static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) 
         *offset = station_hex_offset(ring, slot);
         return true;
     }
-    if (fabrication_cluster(st) && (ring == 2 || ring == 3) &&
-        !(ring == 2 && (slot == 3 || slot == 4)) &&
-        !(ring == 3 && (slot == 4 || slot == 6)) &&
+    if (fabrication_cluster(st) && ring >= 1 && ring <= STATION_NUM_RINGS &&
         slot >= 0 && slot < STATION_RING_SLOTS[ring]) {
-        /* Fabricators wrap the frame rack. Two outer lanes keep ore clear. */
+        /* Fabricators wrap the frame rack. Empty entries keep their original
+         * docking and ore lanes outside the cluster. */
         static const cell_coord_t works[3][9] = {
-            {{2,0}, {0,1}, {-2,-3}},
-            {{-1,1}, {-2,1}, {-3,2}, {0,-3}, {-3,3}, {0,-1}},
-            {{-2,0}, {-1,-2}, {-2,2}, {-1,0}, {2,-3}, {-1,-1}, {-1,3}, {0,-2}, {-3,0}},
+            {{0,0}, {0,1}, {0,0}},
+            {{-1,1}, {-2,1}, {-3,2}, {0,0}, {0,0}, {0,-1}},
+            {{-2,0}, {-1,-2}, {-2,2}, {-1,0}, {0,0}, {-1,-1}, {0,0}, {1,-2}, {-3,0}},
         };
-        *offset = hex_offset(works[ring-1][slot]);
+        cell_coord_t site = works[ring-1][slot];
+        if (!site.q && !site.r) return false;
+        *offset = hex_offset(site);
         return true;
     }
     if (!station_has_refinery_cluster(st)) return false;

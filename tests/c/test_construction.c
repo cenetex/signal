@@ -8313,6 +8313,12 @@ TEST(test_seeded_fabricators_touch_input_and_output_racks) {
         station_t *st = &w.stations[i];
         for (int j = 0; j < st->module_count; j++) {
             const station_module_t *m = &st->modules[j];
+            vec2 center = module_world_pos_ring(st, m->ring, m->slot);
+            for (int k = 0; k < j; k++) {
+                const station_module_t *peer = &st->modules[k];
+                vec2 other = module_world_pos_ring(st, peer->ring, peer->slot);
+                ASSERT(v2_dist_sq(center, other) >= 68.0f * 68.0f);
+            }
             if (module_kind(m->type) != MODULE_KIND_PRODUCER ||
                 m->type == MODULE_FURNACE) continue;
             producers++;
