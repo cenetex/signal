@@ -1932,7 +1932,7 @@ static void draw_station_cell_graph(const station_t *station,
     bool compact = station_has_refinery_cluster(station);
     bool snapped = compact || station_has_yard_berths(station) || station_uses_hex_grid(station);
     float plate_angle = snapped ? station_ring_rotation(station, 1) + PI_F / 6.0f : 0;
-    float plate_radius = 44.0f;
+    const float plate_radius = 44.0f;
     if (!far && (geom.corridor_count > 0 || compact)) {
         float radius = station_collision_envelope_radius(station);
         if (compact) {
@@ -2074,7 +2074,8 @@ void draw_station(const station_t* station, bool is_current, bool is_nearby) {
     float extent = station_collision_envelope_radius(station);
     float screen_ratio = g_cam_half_w > 0.0f ? extent / g_cam_half_w : 1.0f;
     station_structure_lod_t lod = STATION_STRUCTURE_LOD_NORMAL;
-    if (screen_ratio < 0.24f) {
+    float cell_px = STATION_MODULE_COL_RADIUS * ui_window_width() / fmaxf(1, 2 * g_cam_half_w);
+    if (screen_ratio < 0.24f && cell_px < 19.0f) {
         lod = STATION_STRUCTURE_LOD_FAR;
     } else if ((is_current || is_nearby) && screen_ratio >= 0.48f) {
         lod = STATION_STRUCTURE_LOD_CLOSE;

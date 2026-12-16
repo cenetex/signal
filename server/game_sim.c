@@ -4845,8 +4845,9 @@ static int world_seed_prospect_frame_shell_pod(world_t *w) {
     }
     if (furnace_idx < 0) return -1;
     const station_module_t *furnace = &prospect->modules[furnace_idx];
-    vec2 shell_pos = module_world_pos_ring(prospect, furnace->ring,
-                                           furnace->slot);
+    vec2 shell_pos = station_has_refinery_cluster(prospect)
+        ? station_refinery_berth_position(prospect, REFINERY_FRAME_BERTH)
+        : module_world_pos_ring(prospect, furnace->ring, furnace->slot);
     return world_seed_frame_pod_near(w, 0, shell_pos,
                                      STARTER_FRAME_POD_UNITS,
                                      STARTER_PROSPECT_FRAME_ORIGIN, 0.70f);
