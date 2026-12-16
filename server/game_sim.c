@@ -8839,6 +8839,10 @@ static vec2 station_module_cargo_mouth(const station_t *st,
                                        const station_module_t *module,
                                        const cargo_pod_t *pod) {
     if (!st || !module) return v2(0.0f, 0.0f);
+    if (pod && module->type == MODULE_FURNACE && module->ring == 1 &&
+        module->slot == 2 && station_has_refinery_cluster(st))
+        return station_refinery_berth_position(st, pod->commodity == COMMODITY_FRAME
+            ? REFINERY_FRAME_BERTH : REFINERY_OUTPUT_BERTH);
     vec2 module_pos = module_world_pos_ring(st, module->ring, module->slot);
     vec2 outward = v2_sub(module_pos, st->pos);
     float len = v2_len(outward);
@@ -9017,14 +9021,24 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     float pod_radius = (pod && pod->radius > 0.0f) ? pod->radius : 18.0f;
     if (module->type == MODULE_FURNACE && pod && station_has_refinery_cluster(st) &&
         module->ring == 1 && module->slot == 2) {
+        /* One live pod occupies each open rack. Overflow waits outside it. */
+        vec2 rack = station_module_cargo_mouth(st, module, pod);
+        bool first = true;
+        for (int i = 0; i < slot; i++) {
+            const cargo_pod_t *other = &w->cargo_pods[i];
+            if (other->active && other->commodity == pod->commodity &&
+                cargo_pod_is_tractored_by_module(other, station_idx, module_idx)) {
+                first = false;
+                break;
+            }
+        }
+        if (first) return rack;
         vec2 axis = v2_from_angle(station_ring_rotation(st, 1));
         vec2 normal = v2(-axis.y, axis.x);
         float side = pod->commodity == COMMODITY_FRAME ? -1.0f : 1.0f;
-        vec2 base = side < 0 ? module_pos : module_world_pos_ring(st, 2, 4);
         float spacing = 2.0f * pod_radius + 8.0f;
-        float along = STATION_MODULE_COL_RADIUS + pod_radius + 8.0f + (slot / 8) * spacing;
-        return v2_add(base, v2_add(v2_scale(axis, side * along),
-                                   v2_scale(normal, (float)lane_for_column[slot % 8] * spacing)));
+        return v2_add(rack, v2_add(v2_scale(axis, side * (slot % 8) * spacing),
+                                   v2_scale(normal, -(1 + slot / 8) * spacing)));
     }
     if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
         int intake = station_furnace_hopper(st, module_idx);
@@ -9521,6 +9535,10 @@ static bool cargo_pod_find_shell_frame_module(const world_t *w,
             vec2 anchor = module_world_pos_ring(st, st->modules[m].ring,
                                                 st->modules[m].slot);
             float d = v2_dist_sq(pod->pos, anchor);
+            if (st->modules[m].type == MODULE_FURNACE &&
+                station_has_refinery_cluster(st))
+                d = fminf(d, v2_dist_sq(pod->pos,
+                    station_module_cargo_mouth(st, &st->modules[m], pod)));
             if (d > acquire_sq) continue;
             float score = cargo_pod_module_candidate_score(w, s, m, d,
                                                            acquire_sq);
@@ -9682,6 +9700,10 @@ static bool cargo_pod_find_station_work_module(const world_t *w,
             vec2 anchor = module_world_pos_ring(st, st->modules[m].ring,
                                                 st->modules[m].slot);
             float d = v2_dist_sq(pod->pos, anchor);
+            if (st->modules[m].type == MODULE_FURNACE &&
+                station_has_refinery_cluster(st))
+                d = fminf(d, v2_dist_sq(pod->pos,
+                    station_module_cargo_mouth(st, &st->modules[m], pod)));
             if (d > acquire_sq) continue;
             float score = cargo_pod_module_candidate_score(
                 w, station_idx, m, d, acquire_sq);

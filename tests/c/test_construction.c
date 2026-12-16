@@ -4561,6 +4561,23 @@ TEST(test_station_geom_emitter_prospect) {
     ASSERT_EQ_FLOAT(geom.cells[1].center.y, first_module_pos.y, 0.001f);
 }
 
+TEST(test_refinery_open_frame_berth_holds_a_real_pod) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    station_t *st = &w.stations[0];
+    vec2 rack = station_refinery_berth_position(st, REFINERY_FRAME_BERTH);
+    int pod = construction_spawn_loose_material_pod(
+        &w, rack, COMMODITY_FRAME, 2, (const uint8_t *)"RACK0001");
+    ASSERT(pod >= 0);
+    step_station_cargo_pod_tractors(&w, SIM_DT);
+    ASSERT(cargo_pod_is_tractored_by_module(&w.cargo_pods[pod], 0, 2));
+    vec2 hold;
+    ASSERT(cargo_pod_module_tractor_anchor(&w, &w.cargo_pods[pod], 0, 2, &hold));
+    ASSERT(v2_dist_sq(hold, rack) < 0.01f);
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pod], 0, 2));
+}
+
 TEST(test_station_cell_topology_is_canonical_from_persisted_module_records) {
     station_t source = {0};
     source.id = 77;
@@ -7960,6 +7977,7 @@ void register_construction_collision238_tests(void) {
 void register_construction_station_geom_tests(void) {
     TEST_SECTION("\nStation geometry emitter:\n");
     RUN(test_station_geom_emitter_prospect);
+    RUN(test_refinery_open_frame_berth_holds_a_real_pod);
     RUN(test_station_cell_topology_is_canonical_from_persisted_module_records);
     RUN(test_furnace_geom_spokes_use_instance_ore_tag);
     RUN(test_station_geom_spoke_uses_module_diag_fallback);
