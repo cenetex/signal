@@ -4714,7 +4714,11 @@ TEST(test_refinery_smelts_fragment_into_ingot_pod) {
     ASSERT(cargo_pod_module_tractor_indices(pod, &pod_station, &pod_module));
     ASSERT_EQ_INT(pod_station, 0);
     ASSERT(pod_module >= 0 && pod_module < w.stations[0].module_count);
-    ASSERT_EQ_INT(w.stations[0].modules[pod_module].type, MODULE_DOCK);
+    const station_module_t *rack = &w.stations[0].modules[pod_module];
+    ASSERT_EQ_INT(rack->type, MODULE_FURNACE);
+    ASSERT_EQ_INT(module_instance_output(rack), COMMODITY_FERRITE_INGOT);
+    ASSERT_EQ_INT(cargo_pod_custody_station(pod), 0);
+    ASSERT(cargo_pod_hot_billet(pod, w.time));
     ASSERT_EQ_INT(cargo_pod_player_tractor(pod), -1);
     ASSERT_EQ_INT(pod->manifest_count, 10);
     ASSERT_EQ_INT(pod->quantity, 10);
