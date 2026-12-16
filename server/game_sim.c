@@ -10377,6 +10377,23 @@ static void accept_unclaimed_press_input(
     cargo_pod_set_station_custody(pod, station);
 }
 
+/* Guide arriving frames around the relay. The final rack stays the only
+ * valid destination for delivery and recipe consumption. */
+static vec2 station_cargo_pull_target(const station_t *st, const cargo_pod_t *pod,
+                                     const cargo_pod_module_tractor_link_t *link) {
+    const station_module_t *module = &st->modules[link->module_idx];
+    if (pod->commodity != COMMODITY_FRAME || module->type != MODULE_FURNACE ||
+        module->ring != 1 || module->slot != 2 || !station_has_refinery_cluster(st) ||
+        v2_dist_sq(pod->pos, link->anchor) <= 48.0f * 48.0f) return link->anchor;
+    vec2 x = v2_from_angle(station_ring_rotation(st, 1));
+    vec2 y = v2(-x.y, x.x);
+    vec2 rel = v2_sub(pod->pos, st->pos);
+    float along = v2_dot(rel, x), down = v2_dot(rel, y);
+    if (down <= -60.0f) return link->anchor;
+    float corner = along > -128.0f && down > 36.0f ? 122.0f : -112.0f;
+    return v2_add(st->pos, v2_add(v2_scale(x, -162.0f), v2_scale(y, corner)));
+}
+
 void step_station_cargo_pod_tractors(world_t *w, float dt) {
     if (!w) return;
 
@@ -10402,8 +10419,10 @@ void step_station_cargo_pod_tractors(world_t *w, float dt) {
         }
         accept_unclaimed_press_input(w, pod, &resolved);
         if (dt > 0.0f) {
+            vec2 pull = station_cargo_pull_target(&w->stations[resolved.station_idx],
+                                                 pod, &resolved);
             (void)apply_fixed_anchor_pod_tow(
-                pod, resolved.anchor, resolved.anchor_vel,
+                pod, pull, resolved.anchor_vel,
                 &resolved.beam, dt);
             if (resolved.station_idx >= 0 &&
                 resolved.station_idx < MAX_STATIONS &&

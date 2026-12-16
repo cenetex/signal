@@ -7078,6 +7078,13 @@ TEST(test_furnace_tractor_holds_frame_pod_outside_module) {
     ASSERT(dist >= STATION_MODULE_COL_RADIUS + support - 0.5f);
     vec2 outward = v2_norm(v2_sub(furnace_pos, st->pos));
     ASSERT(v2_dot(v2_sub(w.cargo_pods[pod_idx].pos, furnace_pos), outward) > 0.0f);
+
+    for (int i = 0; i < 1200 &&
+         !cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pod_idx], 0, furnace_idx); i++)
+        world_sim_step(&w, SIM_DT);
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[pod_idx], 0, furnace_idx));
+    vec2 rack = station_refinery_berth_position(st, REFINERY_FRAME_BERTH);
+    ASSERT(v2_dist_sq(w.cargo_pods[pod_idx].pos, rack) <= 48.0f * 48.0f);
 }
 
 TEST(test_station_production_ejects_laser_pod) {
