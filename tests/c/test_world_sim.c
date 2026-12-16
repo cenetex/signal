@@ -5783,6 +5783,58 @@ TEST(test_station_production_consumes_loose_ingot_pod) {
     ASSERT(pod->has_shell_frame);
 }
 
+TEST(test_press_takes_hot_billet_over_shared_edge_only) {
+    WORLD_DECL;
+    for (int hot = 0; hot <= 1; hot++) {
+        world_reset(&w);
+        w.time = 20.0;
+        memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+        station_t *st = &w.stations[1];
+        manifest_clear(&st->manifest);
+        memset(st->_inventory_cache, 0, sizeof(st->_inventory_cache));
+        int press = -1;
+        int feed = station_find_hopper_for(st, COMMODITY_FERRITE_INGOT);
+        for (int m = 0; m < st->module_count; m++)
+            if (st->modules[m].type == MODULE_FRAME_PRESS) press = m;
+        ASSERT(station_modules_adjacent(st, press, feed));
+        station_module_t *hopper = &st->modules[feed];
+        uint8_t slot = hopper->slot;
+        hopper->slot = 3;
+        ASSERT(!station_modules_adjacent(st, press, feed));
+
+        cargo_unit_t input;
+        ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON,
+                          (const uint8_t[32]){98}, 0, &input));
+        input.mined_block = hot ? 2200 : 200;
+        ASSERT(test_anchor_smelt_unit(&w, 0, &input));
+        vec2 start = module_world_pos_ring(st, hopper->ring, hopper->slot);
+        int idx = spawn_cargo_pod_with_manifest(&w, start, v2(0,0),
+            COMMODITY_FERRITE_INGOT, &input, 1, CARGO_POD_CARGO);
+        ASSERT(idx >= 0);
+        cargo_pod_t *pod = &w.cargo_pods[idx];
+        cargo_pod_set_station_custody(pod, 1);
+        ASSERT_EQ_INT(cargo_pod_hot_billet(pod, w.time), hot);
+        ASSERT(world_cargo_pod_set_module_tractor(&w, idx, 1, feed));
+        ASSERT(cargo_pod_module_tractor_anchor(&w, pod, 1, feed, &pod->pos));
+        sim_step_station_production(&w, 1.0f);
+        ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT), 1);
+        ASSERT_EQ_FLOAT(st->modules[press].craft_progress, 0.0f, 0.0001f);
+
+        hopper->slot = slot;
+        pod->pos = module_world_pos_ring(st, hopper->ring, hopper->slot);
+        ASSERT(cargo_pod_module_tractor_anchor(&w, pod, 1, feed, &pod->pos));
+        sim_step_station_production(&w, 0.5f);
+        ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT), 1 - hot);
+        if (!hot) sim_step_station_production(&w, 0.5f);
+        ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT), 0);
+        const cargo_pod_t *frames = test_first_exact_pod_with_units(
+            &w, COMMODITY_FRAME, CELL_STRUTS_PER_INGOT - 1);
+        ASSERT(frames && frames->has_shell_frame);
+        ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+            &w, 1, &frames->manifest_units[0]).accepted);
+    }
+}
+
 TEST(test_frame_press_self_packages_when_frame_shells_are_exhausted) {
     WORLD_DECL;
     world_reset(&w);
@@ -13831,6 +13883,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_station_production_ejects_frame_pod);
     RUN(test_station_production_fills_existing_frame_output_pod);
     RUN(test_station_production_consumes_loose_ingot_pod);
+    RUN(test_press_takes_hot_billet_over_shared_edge_only);
     RUN(test_frame_press_self_packages_when_frame_shells_are_exhausted);
     RUN(test_frame_press_reuses_its_self_packaged_frame_pod);
     RUN(test_station_physical_stock_counts_payload_and_frame_shell);
