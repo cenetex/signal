@@ -1380,12 +1380,6 @@ static void fill_circle_local(float cx, float cy, float r, int segs, float cr, f
     sgl_end();
 }
 
-/* 6-shape module system: shape=function, hull color=faction, accent=product/ore.
- *   Dock(+repair) = U-shape    Intake(hopper+silo) = Triangle
- *   Furnace       = Circle     Fabricator(all)     = Pentagon
- *   Relay         = Diamond    Shipyard            = Open frame
- * Drawn in local rotated space, ~64x64 bounding. */
-
 /* Helper: outline a regular polygon */
 static void outline_ngon(int n, float r, float cr, float cg, float cb, float ca) {
     sgl_c4f(cr, cg, cb, ca);
@@ -1413,252 +1407,142 @@ static void fill_ngon(int n, float r, float cr, float cg, float cb, float ca) {
     sgl_end();
 }
 
-static void draw_module_shape(module_type_t type, float mr, float mg, float mb, float alpha) {
-    switch (type) {
+static void draw_filled_strut(vec2 a, vec2 b, float half_width,
+                              float r, float g0, float b0, float alpha);
 
-    /* ---- DOCK (+repair): U-shape ---- */
-    case MODULE_DOCK:
-    case MODULE_REPAIR_BAY: {
-        /* Solid backplate covers corridor end underneath */
-        sgl_c4f(mr*0.12f, mg*0.12f, mb*0.12f, alpha);
-        fill_quad(-30, -26, 30, -26, 30, 26, -30, 26);
-        /* U-shape fill: back plate + two arms */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        fill_quad(-28, 24, 28, 24, 28, 12, -28, 12);   /* back plate */
-        fill_quad(-28, -24, -14, -24, -14, 24, -28, 24); /* left arm */
-        fill_quad(14, -24, 28, -24, 28, 24, 14, 24);     /* right arm */
-        /* Clamp teeth */
-        sgl_c4f(mr*0.55f, mg*0.55f, mb*0.55f, alpha);
-        fill_quad(-14, -24, -6, -24, -6, -18, -14, -18);
-        fill_quad(6, -24, 14, -24, 14, -18, 6, -18);
-        /* Guide lights */
-        fill_circle_local(-8, -4, 4, 6, mr*0.9f, mg*0.9f, mb*0.9f, alpha*0.7f);
-        fill_circle_local( 8, -4, 4, 6, mr*0.9f, mg*0.9f, mb*0.9f, alpha*0.7f);
-        /* Repair wrench hint (small, bottom-right) */
-        if (type == MODULE_REPAIR_BAY) {
-            sgl_c4f(mr*0.6f, mg*0.6f, mb*0.6f, alpha*0.5f);
-            sgl_begin_lines();
-            sgl_v2f(4, 20); sgl_v2f(14, 10);
-            sgl_end();
-            fill_circle_local(3, 21, 3, 6, mr*0.4f, mg*0.4f, mb*0.4f, alpha*0.4f);
+typedef struct { float r, g, b, a; } glyph_ink_t;
+
+static void glyph_line(float x, float y, float u, float v, float width, glyph_ink_t ink) {
+    draw_filled_strut(v2(x, y), v2(u, v), width * 0.5f, ink.r, ink.g, ink.b, ink.a);
+}
+
+static void draw_furnace_vanes(float alpha, bool detailed) {
+    if (detailed)
+        fill_circle_local(0, 0, 10.5f, 12, 1, 0.29f, 0.06f, alpha * 0.16f);
+    for (int i = -1; i <= 1; i++) {
+        float x = i * 5.4f;
+        sgl_c4f(1, 0.57f, 0.33f, alpha);
+        fill_quad(x-1.3f,-9.8f, x+2.4f,-2, x-0.8f,8.7f, x-2.2f,1);
+        if (detailed) {
+            sgl_c4f(0.53f, 0.19f, 0.12f, alpha);
+            fill_quad(x-0.7f,-6.4f, x+1.2f,-2, x-0.7f,4.8f, x-1.1f,1);
+            glyph_line(x-1,-8.6f, x+1.8f,-2, 0.8f, (glyph_ink_t){1,0.85f,0.56f,alpha});
         }
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-28, 24); sgl_v2f(-28, -24);
-        sgl_v2f(-28, -24); sgl_v2f(-6, -24);
-        sgl_v2f(6, -24); sgl_v2f(28, -24);
-        sgl_v2f(28, -24); sgl_v2f(28, 24);
-        sgl_v2f(28, 24); sgl_v2f(-28, 24);
-        sgl_end();
-        break;
-    }
-
-    /* ---- INTAKE (hopper): Triangle ---- */
-    case MODULE_HOPPER: {
-        /* Triangle pointing outward (-Y) = funnel mouth */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        sgl_begin_triangles();
-        sgl_v2f(-32, -20); sgl_v2f(32, -20); sgl_v2f(0, 28);
-        sgl_end();
-        /* Mouth rim highlight */
-        sgl_c4f(mr*0.8f, mg*0.8f, mb*0.8f, alpha);
-        fill_quad(-32, -22, 32, -22, 32, -18, -32, -18);
-        /* Ore accent glow in center */
-        fill_circle_local(0, 0, 7, 8, mr*0.5f, mg*0.5f, mb*0.5f, alpha*0.2f);
-        fill_circle_local(0, 0, 3, 6, mr*0.7f, mg*0.7f, mb*0.7f, alpha*0.35f);
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-32, -20); sgl_v2f(32, -20);
-        sgl_v2f(32, -20); sgl_v2f(0, 28);
-        sgl_v2f(0, 28); sgl_v2f(-32, -20);
-        sgl_end();
-        break;
-    }
-
-    case MODULE_FURNACE: {
-        fill_ngon(6, 32, 0.05f, 0.10f, 0.14f, alpha);
-        outline_ngon(6, 32, 1, 0.55f, 0.36f, alpha);
-        outline_ngon(6, 26, mr, mg, mb, alpha);
-        for (int i = -1; i <= 1; ++i) {
-            float x = i*9.0f;
-            sgl_c4f(1, 0.56f, 0.36f, alpha);
-            fill_quad(x-2,-16, x+4,-3, x-1,16, x-4,2);
-            sgl_c4f(mr*0.72f, mg*0.60f, mb*0.58f, alpha);
-            fill_quad(x-1,-9, x+2,-3, x-1,9, x-2,2);
-        }
-        break;
-    }
-
-    /* ---- FABRICATOR (press, laser, tractor): Pentagon ---- */
-    case MODULE_FRAME_PRESS:
-    case MODULE_LASER_FAB:
-    case MODULE_TRACTOR_FAB:
-    case MODULE_ENGINE_FAB: {
-        /* Filled pentagon hull */
-        fill_ngon(5, 28, mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        /* Inner pentagon (product chamber) */
-        fill_ngon(5, 14, mr*0.15f, mg*0.15f, mb*0.15f, alpha*0.8f);
-        /* The Frame Press is the first factory most players deliberately
-         * feed. Give it opposing jaws and a framed workpiece so its silhouette
-         * reads as a machine even before the player can parse its color. */
-        if (type == MODULE_FRAME_PRESS) {
-            sgl_c4f(mr*0.68f, mg*0.68f, mb*0.68f, alpha*0.88f);
-            fill_quad(-19, -13, -7, -13, -7, 15, -19, 15);
-            fill_quad(  7, -13, 19, -13, 19, 15,   7, 15);
-            sgl_c4f(mr*0.95f, mg*0.95f, mb*0.95f, alpha*0.92f);
-            fill_quad(-7, -5, 7, -5, 7, 7, -7, 7);
-            sgl_c4f(0.08f, 0.11f, 0.13f, alpha*0.96f);
-            fill_quad(-3, -2, 3, -2, 3, 4, -3, 4);
-            sgl_c4f(mr*0.92f, mg*0.92f, mb*0.92f, alpha*0.78f);
-            sgl_begin_lines();
-            sgl_v2f(-23, -17); sgl_v2f(-23, 18);
-            sgl_v2f( 23, -17); sgl_v2f( 23, 18);
-            sgl_end();
-        } else {
-            /* Product accent dot for the other fabricators. */
-            fill_circle_local(0, 2, 4, 6, mr*0.8f, mg*0.8f, mb*0.8f,
-                              alpha*0.4f);
-        }
-        /* Bold outline */
-        outline_ngon(5, 28, mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        break;
-    }
-
-    /* ---- RELAY: Diamond ---- */
-    case MODULE_SIGNAL_RELAY: {
-        /* Filled diamond (rotated square) */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        sgl_begin_triangles();
-        sgl_v2f(0, -32); sgl_v2f(26, 0); sgl_v2f(0, 32);
-        sgl_v2f(0, -32); sgl_v2f(0, 32); sgl_v2f(-26, 0);
-        sgl_end();
-        /* Beacon center */
-        fill_circle_local(0, 0, 7, 8, mr*0.4f, mg*0.4f, mb*0.4f, alpha*0.8f);
-        fill_circle_local(0, 0, 3, 6, mr*1.0f, mg*1.0f, mb*1.0f, alpha*0.8f);
-        /* Signal ripple diamond (inner echo) */
-        sgl_c4f(mr*0.6f, mg*0.6f, mb*0.6f, alpha*0.15f);
-        sgl_begin_lines();
-        sgl_v2f(0, -18); sgl_v2f(14, 0);
-        sgl_v2f(14, 0); sgl_v2f(0, 18);
-        sgl_v2f(0, 18); sgl_v2f(-14, 0);
-        sgl_v2f(-14, 0); sgl_v2f(0, -18);
-        sgl_end();
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(0, -32); sgl_v2f(26, 0);
-        sgl_v2f(26, 0); sgl_v2f(0, 32);
-        sgl_v2f(0, 32); sgl_v2f(-26, 0);
-        sgl_v2f(-26, 0); sgl_v2f(0, -32);
-        sgl_end();
-        break;
-    }
-
-    /* ---- SHIPYARD: Open square frame ---- */
-    case MODULE_SHIPYARD: {
-        /* Solid backplate covers corridor end underneath */
-        sgl_c4f(mr*0.12f, mg*0.12f, mb*0.12f, alpha);
-        fill_quad(-30, -30, 30, -30, 30, 30, -30, 30);
-        /* Corner blocks (filled) */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        fill_quad(-28, -28, -16, -28, -16, -16, -28, -16); /* TL */
-        fill_quad( 16, -28,  28, -28,  28, -16,  16, -16); /* TR */
-        fill_quad(-28,  16, -16,  16, -16,  28, -28,  28); /* BL */
-        fill_quad( 16,  16,  28,  16,  28,  28,  16,  28); /* BR */
-        /* Cross-bracing */
-        sgl_c4f(mr*0.5f, mg*0.5f, mb*0.5f, alpha*0.4f);
-        sgl_begin_lines();
-        sgl_v2f(-16, -16); sgl_v2f(16, 16);
-        sgl_v2f(16, -16); sgl_v2f(-16, 16);
-        sgl_end();
-        /* Work lights */
-        fill_circle_local(-22, 0, 2.5f, 4, mr*0.9f, mg*0.7f, mb*0.2f, alpha*0.35f);
-        fill_circle_local( 22, 0, 2.5f, 4, mr*0.9f, mg*0.7f, mb*0.2f, alpha*0.35f);
-        /* Bold frame outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-28, -28); sgl_v2f(28, -28);
-        sgl_v2f(28, -28); sgl_v2f(28, 28);
-        sgl_v2f(28, 28); sgl_v2f(-28, 28);
-        sgl_v2f(-28, 28); sgl_v2f(-28, -28);
-        sgl_end();
-        break;
-    }
-
-    default: {
-        /* Generic chamfered square fallback */
-        float ch = 6.0f;
-        sgl_c4f(mr*0.35f, mg*0.35f, mb*0.35f, alpha);
-        fill_quad(-24+ch, -24, 24-ch, -24, 24-ch, 24, -24+ch, 24);
-        fill_quad(-24, -24+ch, -24+ch, -24, -24+ch, 24, -24, 24-ch);
-        fill_quad(24-ch, -24, 24, -24+ch, 24, 24-ch, 24-ch, 24);
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-24+ch, -24); sgl_v2f(24-ch, -24);
-        sgl_v2f(24-ch, -24); sgl_v2f(24, -24+ch);
-        sgl_v2f(24, -24+ch); sgl_v2f(24, 24-ch);
-        sgl_v2f(24, 24-ch); sgl_v2f(24-ch, 24);
-        sgl_v2f(24-ch, 24); sgl_v2f(-24+ch, 24);
-        sgl_v2f(-24+ch, 24); sgl_v2f(-24, 24-ch);
-        sgl_v2f(-24, 24-ch); sgl_v2f(-24, -24+ch);
-        sgl_v2f(-24, -24+ch); sgl_v2f(-24+ch, -24);
-        sgl_end();
-        break;
-    }
     }
 }
 
-static void draw_hopper_shape(float br, float bg, float bb,
-                              float ar, float ag, float ab,
-                              float alpha) {
-    /* Triangle pointing outward (-Y) = funnel mouth. The body carries the
-     * resource-family base; the rim/core carries the accent. */
-    sgl_c4f(br * 0.46f, bg * 0.46f, bb * 0.46f, alpha);
-    sgl_begin_triangles();
-    sgl_v2f(-32, -20); sgl_v2f(32, -20); sgl_v2f(0, 28);
-    sgl_end();
+static void draw_storage_stack(float alpha, bool detailed) {
+    const glyph_ink_t amber = {1, 0.78f, 0.35f, alpha};
+    for (int i = -1; i <= 1; i++) {
+        float y = i * 6.0f;
+        glyph_line(-8.8f, y, 8.8f, y, detailed ? 4.5f : 3.5f, amber);
+        if (detailed) {
+            glyph_line(-7.8f, y, 7.8f, y, 2.5f, (glyph_ink_t){0.31f,0.22f,0.12f,alpha});
+            glyph_line(-5.8f, y-1.3f, -5.8f, y+1.3f, 1, amber);
+            glyph_line(5.8f, y-1.3f, 5.8f, y+1.3f, 1, amber);
+        }
+    }
+}
 
-    /* Large inset keeps ore hoppers visibly "full resource" instead of
-     * reading as a dark generic triangle at station scale. */
-    sgl_c4f(br * 0.82f, bg * 0.82f, bb * 0.82f, alpha * 0.72f);
-    sgl_begin_triangles();
-    sgl_v2f(-22, -14); sgl_v2f(22, -14); sgl_v2f(0, 18);
-    sgl_end();
+static void draw_intake(float alpha, bool detailed, bool dock) {
+    const glyph_ink_t pale = {0.86f, 0.96f, 0.99f, alpha};
+    const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
+    float width = detailed ? 1.35f : 2.25f;
+    for (int i = -1; i <= 1; i += 2) {
+        glyph_line(i*8, -6.8f, i*8, 8.2f, width, pale);
+        if (detailed) glyph_line(i*5, -5, i*5, 5, 1.1f, pale);
+        if (dock) glyph_line(i*8, -6.8f, i*4, -6.8f, width, pale);
+        glyph_line(i*2.9f, -2.4f, 0, 1.3f, width, mint);
+    }
+    glyph_line(-8.5f, 7.5f, 8.5f, 7.5f, width, pale);
+    if (detailed) glyph_line(-5.5f, 4.7f, 5.5f, 4.7f, 1.1f, pale);
+    glyph_line(0, -10.5f, 0, 1.2f, width, mint);
+}
 
-    /* Wide capture wings are intentionally outside the storage cell. They
-     * make an intake unmistakable from normal flight distance and point at
-     * the physical mouth the player should tow through. */
-    sgl_c4f(0.055f, 0.075f, 0.085f, alpha * 0.98f);
-    fill_quad(-44, -28, -28, -23, -28, -15, -40, -18);
-    fill_quad( 28, -23,  44, -28,  40, -18,  28, -15);
-    sgl_c4f(ar * 0.92f, ag * 0.92f, ab * 0.92f, alpha * 0.90f);
-    fill_quad(-43, -29, -28, -24, -28, -20, -42, -24);
-    fill_quad( 28, -24,  43, -29,  42, -24,  28, -20);
+static void draw_relay(float alpha, bool detailed) {
+    const glyph_ink_t violet = {0.78f, 0.61f, 1, alpha};
+    if (detailed) {
+        fill_ngon(24, 9.4f, violet.r, violet.g, violet.b, alpha);
+        fill_ngon(24, 8.1f, 0.05f, 0.09f, 0.16f, alpha);
+        outline_ngon(16, 5, violet.r, violet.g, violet.b, alpha);
+        for (int i = -1; i <= 1; i += 2) {
+            glyph_line(0, i*4.5f, 0, i*11, 1, violet);
+            glyph_line(i*4.5f, 0, i*11, 0, 1, violet);
+        }
+    } else {
+        outline_ngon(10, 8.5f, violet.r, violet.g, violet.b, alpha);
+    }
+    fill_ngon(8, 2.6f, violet.r, violet.g, violet.b, alpha);
+}
 
-    sgl_c4f(ar * 0.95f, ag * 0.95f, ab * 0.95f, alpha);
-    fill_quad(-34, -23, 34, -23, 34, -17, -34, -17);
+static void draw_fabricator(module_type_t type, float alpha, bool detailed, glyph_ink_t accent) {
+    const glyph_ink_t ice = {0.44f, 0.75f, 1, alpha};
+    const glyph_ink_t steel = {0.12f, 0.26f, 0.38f, alpha};
+    if (type == MODULE_FRAME_PRESS) {
+        for (int i = -1; i <= 1; i += 2) {
+            glyph_line(i*7, -7, i*7, 7, 4, ice);
+            glyph_line(i*7, 0, i*3, 0, 4, ice);
+            if (detailed) glyph_line(i*7, -6, i*7, 6, 2, steel);
+        }
+        glyph_line(-2, 0, 2, 0, 5, (glyph_ink_t){1,0.78f,0.35f,alpha});
+        return;
+    }
+    sgl_push_matrix();
+    for (int i = 0; i < 3; i++) {
+        glyph_line(-2.8f, -2.5f, -5.6f, -7.8f, 3.8f, ice);
+        glyph_line(-6.6f, -6.8f, 0.5f, -10.1f, 3.5f, ice);
+        glyph_line(-0.6f, -10.1f, 5.1f, -7.2f, 3.5f, ice);
+        if (detailed) {
+            glyph_line(-3.2f,-3, -5.3f,-7.2f, 1.7f, steel);
+            glyph_line(-5.6f,-7.2f, 0,-10, 1.7f, steel);
+            glyph_line(0,-10, 4.1f,-7.8f, 1.7f, steel);
+        }
+        sgl_rotate(TWO_PI_F / 3.0f, 0, 0, 1);
+    }
+    sgl_pop_matrix();
+    fill_ngon(8, 3.1f, ice.r, ice.g, ice.b, alpha);
+    if (type == MODULE_SHIPYARD)
+        fill_ngon(3, 2.6f, 0.86f, 1, 1, alpha);
+    else
+        fill_ngon(6, 2, accent.r, accent.g, accent.b, alpha);
+}
 
-    fill_circle_local(0, 0, 8, 8, ar * 0.7f, ag * 0.7f, ab * 0.7f, alpha * 0.26f);
-    fill_circle_local(0, 0, 4, 6, ar * 1.0f, ag * 1.0f, ab * 1.0f, alpha * 0.42f);
+static void draw_module_glyph(module_type_t type, bool storage, bool detailed,
+                              float alpha, glyph_ink_t accent) {
+    switch (type) {
+    case MODULE_FURNACE:
+        draw_furnace_vanes(alpha, detailed);
+        break;
+    case MODULE_HOPPER:
+        if (storage) draw_storage_stack(alpha, detailed);
+        else draw_intake(alpha, detailed, false);
+        break;
+    case MODULE_DOCK:
+        draw_intake(alpha, detailed, true);
+        break;
+    case MODULE_SIGNAL_RELAY:
+        draw_relay(alpha, detailed);
+        break;
+    case MODULE_REPAIR_BAY: {
+        const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
+        glyph_line(-8, 0, 8, 0, 4, mint);
+        glyph_line(0, -8, 0, 8, 4, mint);
+        break;
+    }
+    default:
+        draw_fabricator(type, alpha, detailed, accent);
+        break;
+    }
+}
 
-    sgl_c4f(ar * 0.55f + br * 0.25f,
-            ag * 0.55f + bg * 0.25f,
-            ab * 0.55f + bb * 0.25f,
-            alpha);
-    sgl_begin_lines();
-    sgl_v2f(-32, -20); sgl_v2f(32, -20);
-    sgl_v2f(32, -20); sgl_v2f(0, 28);
-    sgl_v2f(0, 28); sgl_v2f(-32, -20);
-    sgl_end();
+static void draw_module_shape(module_type_t type, float mr, float mg, float mb, float alpha) {
+    draw_module_glyph(type, false, true, alpha, (glyph_ink_t){mr,mg,mb,alpha});
+}
 
-    /* Three bright intake teeth remain visible when the body is only a few
-     * pixels tall and reinforce the direction of travel into the throat. */
-    sgl_c4f(ar, ag, ab, alpha * 0.95f);
-    fill_quad(-20, -26, -14, -26, -14, -20, -20, -20);
-    fill_quad( -3, -26,   3, -26,   3, -20,  -3, -20);
-    fill_quad( 14, -26,  20, -26,  20, -20,  14, -20);
+static void draw_hopper_shape(float br, float bg, float bb, float ar, float ag, float ab, float alpha) {
+    draw_intake(alpha, true, false);
+    glyph_line(-4, 10, 0, 10, 1.35f, (glyph_ink_t){br,bg,bb,alpha});
+    glyph_line(0, 10, 4, 10, 1.35f, (glyph_ink_t){ar,ag,ab,alpha});
 }
 
 static void draw_layout_warning_outline(module_type_t type,
@@ -2058,16 +1942,9 @@ static void draw_station_triangle_cell_at(const cell_node_t *node,
 }
 
 static float station_module_icon_scale(station_structure_lod_t lod) {
-    float base = lod == STATION_STRUCTURE_LOD_CLOSE ? 0.43f
-               : (lod == STATION_STRUCTURE_LOD_NORMAL ? 0.50f : 0.46f);
-    float screen_w = ui_screen_width();
-    if (screen_w <= 1.0f || g_cam_half_w <= 1.0f) return base;
-
-    float pixels_per_world = screen_w / (2.0f * g_cam_half_w);
-    float target_radius_px = lod == STATION_STRUCTURE_LOD_FAR ? 8.0f : 11.0f;
-    float minimum = target_radius_px / (32.0f * pixels_per_world);
-    float cap = lod == STATION_STRUCTURE_LOD_FAR ? 0.72f : 0.64f;
-    return clampf(fmaxf(base, minimum), base, cap);
+    float radius = lod == STATION_STRUCTURE_LOD_CLOSE ? 21.0f
+                 : lod == STATION_STRUCTURE_LOD_NORMAL ? 26.0f : 27.0f;
+    return radius / 20.0f;
 }
 
 static void draw_station_cell_icon(const station_t *station,
@@ -2075,28 +1952,23 @@ static void draw_station_cell_icon(const station_t *station,
                                    vec2 center, float angle,
                                    float visual_scale, float alpha) {
     if (!station || !module || module->scaffold) return;
-    float mr, mg, mb;
-    float hr = 0.0f, hg = 0.0f, hb = 0.0f;
-    bool hopper = module->type == MODULE_HOPPER &&
-                  module->commodity < COMMODITY_COUNT;
-    if (hopper) {
-        commodity_hopper_palette((commodity_t)module->commodity,
-                                 &mr, &mg, &mb, &hr, &hg, &hb);
-    } else {
-        module_color(module->type, &mr, &mg, &mb);
-    }
+    (void)angle;
+    float radius_px = visual_scale * 20.0f * ui_window_width() / fmaxf(1, 2*g_cam_half_w);
+    bool detailed = radius_px >= 19 && visual_scale < station_module_icon_scale(STATION_STRUCTURE_LOD_FAR);
+    bool storage = module->type == MODULE_HOPPER && !commodity_is_ore((commodity_t)module->commodity);
+    glyph_ink_t accent = {0};
+    module_color(module->type, &accent.r, &accent.g, &accent.b);
+    if (module->type == MODULE_HOPPER && module->commodity < COMMODITY_COUNT)
+        commodity_color((commodity_t)module->commodity, &accent.r, &accent.g, &accent.b);
     if (module->type == MODULE_FURNACE)
-        station_palette_furnace_module_color(station, module, &mr, &mg, &mb);
-
+        station_palette_furnace_module_color(station, module, &accent.r, &accent.g, &accent.b);
+    accent.a = fminf(1.0f, alpha * 1.32f);
     sgl_push_matrix();
     sgl_translate(center.x, center.y, 0.0f);
-    sgl_rotate(angle + PI_F * 0.5f, 0.0f, 0.0f, 1.0f);
-    sgl_scale(visual_scale, visual_scale, 1.0f);
-    if (hopper) {
-        draw_hopper_shape(mr, mg, mb, hr, hg, hb, alpha);
-    } else {
-        draw_module_shape(module->type, mr, mg, mb, alpha);
-    }
+    sgl_scale(visual_scale, -visual_scale, 1.0f);
+    draw_module_glyph(module->type, storage, detailed, accent.a, accent);
+    if (detailed && (module->type == MODULE_HOPPER || module->type == MODULE_FURNACE))
+        glyph_line(-2.5f, 10, 2.5f, 10, 1.35f, accent);
     sgl_pop_matrix();
 
     g_readability_telemetry.module_glyph_count++;
