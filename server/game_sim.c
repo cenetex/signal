@@ -9064,7 +9064,8 @@ static bool station_producer_can_tractor_output_pod(const station_t *st,
     if (module->scaffold)
         return false;
     if (module->type == MODULE_FURNACE)
-        return false;
+        return module_instance_output(module) == pod->commodity &&
+               cargo_pod_custody_station(pod) == pod->manifest_units[0].origin_station;
     if (pod->manifest_count >= CARGO_POD_UNIT_CAPACITY)
         return false;
     const module_schema_t *schema = module_schema(module->type);
@@ -9832,6 +9833,11 @@ static bool cargo_pod_current_module_tractor_link(
 
     const station_module_t *held_module = &st->modules[module_idx];
     vec2 mouth = station_module_cargo_mouth(st, held_module, pod);
+    if (held_module->type == MODULE_FURNACE && held_module->ring == 1 &&
+        held_module->slot == 2 && pod->commodity != COMMODITY_FRAME &&
+        station_has_refinery_cluster(st)) {
+        mouth = module_world_pos_ring(st, 2, 4);
+    }
     vec2 anchor = mouth;
     if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
         vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
@@ -10159,6 +10165,8 @@ static bool cargo_pod_try_handoff_from_station_module(world_t *w,
         return false;
     }
 
+    if (!dock_owner && !station_modules_adjacent(st, module_idx, best_module))
+        return false;
     if (!world_cargo_pod_set_module_tractor(
             w, pod_idx, station_idx, best_module)) return false;
     st->modules[module_idx].active_pulse = 1.0f;

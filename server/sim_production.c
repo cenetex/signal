@@ -1350,7 +1350,7 @@ void step_furnace_smelting(world_t *w, float dt) {
              * can anchor the beam, paired with the nearest matching hopper
              * on an adjacent ring. */
             for (int m = 0; m < st->module_count && !smelted; m++) {
-                if (st->modules[m].scaffold) continue;
+                if (st->chain_append_blocked || st->modules[m].scaffold) continue;
                 if (st->modules[m].type != MODULE_FURNACE) continue;
                 if (module_instance_input_ore(&st->modules[m]) != a->commodity) continue;
                 if (crystal_stage_source_matches(a, s, m)) continue;
@@ -1375,7 +1375,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                 /* End the predicted tow without a throw. Preserve the tower's
                  * token for payout and start station forces on the next tick. */
                 if (ship_tow_owns_motion) {
-                    if (st->chain_append_blocked || a->ore < 1.0f)
+                    if (a->ore < 1.0f)
                         continue;
                     world_asteroid_clear_tractor(w, i);
                 }
