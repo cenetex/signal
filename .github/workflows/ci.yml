@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install native dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y clang cmake ninja-build cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Run native and policy gates
         run: |
@@ -139,7 +139,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install native dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Run functional soak suite
         run: make test-soak TEST_FAILURE_LOG_DIR=test-results/soak
@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install fuzz toolchain
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build clang
       - name: Replay corpus and fuzz all receipt/handoff modes
         run: make fuzz-receipts FUZZ_TIME=120 FUZZ_TIMEOUT=10
@@ -303,7 +303,7 @@ jobs:
       - name: Install Linux client dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Configure release targets
         run: cmake -S . -B build-compile -DCMAKE_BUILD_TYPE=Release -DBUILD_TOOLS=OFF -DGIT_HASH=${{ github.sha }}
@@ -320,7 +320,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install toolchain
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Compile maintained Signal tools
         run: |
@@ -341,7 +341,7 @@ jobs:
             2> test-results/first-outpost/route.log
           python3 scripts/check_release_restart.py \
             --server build-tools/signal_server \
-            --output "$RUNNER_TEMP/signal-server-restart" --protocol 8
+            --output "$RUNNER_TEMP/signal-server-restart" --protocol 9
           cp "$RUNNER_TEMP/signal-server-restart/restart-report.json" \
             test-results/first-outpost/
       - name: Upload First Outpost evidence
