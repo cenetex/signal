@@ -1719,9 +1719,7 @@ TEST(test_kepler_ingot_hopper_auto_trades_and_feeds_frame_press) {
     }
     ASSERT(described_handoff);
 
-    /* The hopper is the press input even when the rotating rings place the
-     * two modules far apart; production consumes station-custody cargo from
-     * that relevant hopper. */
+    /* The adjacent press can draw only after the delivery arrives. */
     vec2 hopper_hold = v2(0.0f, 0.0f);
     ASSERT(cargo_pod_module_tractor_anchor(
         &w, &w.cargo_pods[pod_idx], 1,
@@ -5210,7 +5208,7 @@ TEST(test_mining_class_prefix_round_trip) {
     ASSERT(seen[MINING_CLASS_K]);
 }
 
-static void test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames(void);
+static void test_furnace_stops_at_full_rack_and_asks_for_frames(void);
 TEST(test_refinery_deposits_named_ingot) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     ASSERT(w != NULL);
@@ -8380,20 +8378,23 @@ TEST(test_miner_enters_station_before_smelt_delivery) {
 
     const nav_path_t *path = nav_npc_path(miner);
     ASSERT(v2_dist_sq(path->goal, expected_entry) < 5.0f * 5.0f);
-    vec2 endpoint;
-    for (int i = 0; i < 5400; i++) {
+    for (int i = 0; i < 5400 && npc_towed_fragment_index(npc) == frag; i++) {
+        ASSERT_EQ_FLOAT(tow->smelt_progress, 0.0f, 0.0001f);
         world_sim_step(&w, SIM_DT);
-        ASSERT(test_station_smelt_endpoint_for_ore(
-            &w.stations[0], COMMODITY_FERRITE_ORE, &endpoint));
-        if (v2_dist_sq(tow->pos, endpoint) < 150.0f * 150.0f) break;
     }
-    ASSERT(v2_dist_sq(tow->pos, endpoint) < 150.0f * 150.0f);
-    ASSERT_EQ_INT(npc_towed_fragment_index(npc), frag);
-    ASSERT_EQ_FLOAT(tow->smelt_progress, 0.0f, 0.0001f);
-    ASSERT(test_set_station_finished_units(
-        &w.stations[0], COMMODITY_FRAME, 1));
-    ASSERT(test_anchor_station_legacy_cargo(&w, 0));
-    step_furnace_smelting(&w, SIM_DT);
+    const station_t *station = &w.stations[0];
+    int f = -1;
+    for (int i = 0; i < station->module_count; i++)
+        if (station->modules[i].type == MODULE_FURNACE) f = i;
+    ASSERT(f >= 0);
+    int h = station_furnace_hopper(station, f);
+    ASSERT(h >= 0);
+    int pair[] = {f,h};
+    for (int i = 0; i < 2; i++) {
+        const station_module_t *m = &station->modules[pair[i]];
+        vec2 pos = module_world_pos_ring(station, m->ring, m->slot);
+        ASSERT(v2_dist_sq(tow->pos, pos) <= HOPPER_PULL_RANGE * HOPPER_PULL_RANGE);
+    }
     ASSERT_EQ_INT(npc_towed_fragment_index(npc), -1);
     ASSERT(tow->smelt_progress > 0.0f);
 }
@@ -8560,10 +8561,12 @@ TEST(test_furnace_takes_player_ore_outside_heat_zone_once) {
     asteroid_t *ore = &w.asteroids[index];
     ore->fracture_child = true;
     memset(ore->fracture_seed, 19, sizeof(ore->fracture_seed));
+    st->chain_append_blocked = true;
     step_furnace_smelting(&w, SIM_DT);
     ASSERT_EQ_INT(asteroid_tractor_player(ore), 0);
     ASSERT_EQ_FLOAT(ore->smelt_progress, 0.0f, 0.0001f);
 
+    st->chain_append_blocked = false;
     int shell = test_spawn_exact_pod(&w, burner, COMMODITY_FRAME, 2);
     ASSERT(shell >= 0);
     ASSERT(test_anchor_pod_legacy_cargo(&w, 0, shell));
@@ -8601,7 +8604,7 @@ TEST(test_furnace_takes_player_ore_outside_heat_zone_once) {
         &w, 0, &pod->manifest_units[0]).accepted);
 }
 
-TEST(test_furnace_smelting_requires_frame_shell) {
+TEST(test_furnace_casts_signed_billet_without_frame_shell) {
     WORLD_DECL;
     world_reset(&w);
     for (int i = 0; i < MAX_NPC_SHIPS; i++) w.npc_ships[i].active = false;
@@ -8619,6 +8622,7 @@ TEST(test_furnace_smelting_requires_frame_shell) {
                                                &smelt_target));
     int pod_units_before =
         test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT);
+    w.time = 10.0;
     int frag = test_spawn_smelt_fragment(
         &w, COMMODITY_FERRITE_ORE, 4.0f, smelt_target);
     ASSERT(frag >= 0);
@@ -8626,9 +8630,53 @@ TEST(test_furnace_smelting_requires_frame_shell) {
     for (int i = 0; i < 600 && w.asteroids[frag].active; i++)
         step_furnace_smelting(&w, SIM_DT);
 
-    ASSERT(w.asteroids[frag].active);
+    ASSERT(!w.asteroids[frag].active);
     ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT),
-                  pod_units_before);
+                  pod_units_before + 4);
+    const cargo_pod_t *pod = test_first_exact_pod_with_units(&w, COMMODITY_FERRITE_INGOT, 4);
+    ASSERT(pod && !pod->has_shell_frame);
+    ASSERT_EQ_INT(cargo_pod_custody_station(pod), 0);
+    for (int i = 0; i < 4; i++)
+        ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+            &w, 0, &pod->manifest_units[i]).accepted);
+    ASSERT(cargo_pod_hot_billet(pod, w.time));
+    ASSERT(!cargo_pod_hot_billet(pod, w.time + BILLET_COOL_SECONDS));
+}
+
+TEST(test_pilot_can_withdraw_hot_fragment_and_resume_heating) {
+    WORLD_DECL;
+    world_reset(&w);
+    for (int n = 0; n < MAX_NPC_SHIPS; n++) w.npc_ships[n].active = false;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    vec2 center;
+    ASSERT(test_station_smelt_endpoint_for_ore(&w.stations[0], COMMODITY_FERRITE_ORE, &center));
+    int frag = test_spawn_smelt_fragment(&w, COMMODITY_FERRITE_ORE, 3.0f, center);
+    ASSERT(frag >= 0);
+    asteroid_t *ore = &w.asteroids[frag];
+    server_player_t *pilot = &w.players[0];
+    player_init_ship(pilot, &w);
+    actor_principal_t actor = actor_principal_none();
+    ASSERT(test_make_verified_player_principal(pilot, 0x5A, &actor));
+    pilot->docked = false;
+    pilot->ship->pos = v2_add(center, v2_scale(v2_norm(v2_sub(center, w.stations[0].pos)), 82.0f));
+    pilot->ship->vel = v2(0, 0);
+    ore->smelt_progress = 0.64f;
+    pilot->input.tractor_hold = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(asteroid_tractor_player(ore), 0);
+    step_furnace_smelting(&w, 0.5f);
+    ASSERT_EQ_INT(asteroid_tractor_player(ore), 0);
+    ASSERT(ore->smelt_progress > 0.5f && ore->smelt_progress < 0.64f);
+    ASSERT_EQ_FLOAT(pilot->ship->stat_ore_mined, 0, 0.0001f);
+    ASSERT_EQ_INT(test_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT), 0);
+    pilot->input.tractor_hold = false;
+    pilot->input.release_tow = true;
+    float heat = ore->smelt_progress;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!asteroid_has_tractor(ore));
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT(ore->smelt_progress > heat);
 }
 
 TEST(test_furnace_smelting_consumes_loose_frame_shell) {
@@ -8726,8 +8774,7 @@ TEST(test_furnace_reuses_only_intact_prospect_reserve_as_packaging) {
     int frag = test_spawn_smelt_fragment(&w, COMMODITY_FERRITE_ORE, 4.0f, target);
     ASSERT(frag >= 0);
     asteroid_t *ore = &w.asteroids[frag];
-    step_furnace_smelting(&w, SIM_DT);
-    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT(world_is_prospect_shell_reserve(&w, reserve));
 
     cargo_unit_t past = {0};
     ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON,
@@ -8747,23 +8794,20 @@ TEST(test_furnace_reuses_only_intact_prospect_reserve_as_packaging) {
     ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
     st->chain_append_blocked = false;
     reserve->manifest_units[3].grade++;
-    step_furnace_smelting(&w, SIM_DT);
-    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT(!world_is_prospect_shell_reserve(&w, reserve));
     reserve->manifest_units[3] = expected;
     reserve->manifest_units[0].pub[0] ^= 1;
-    step_furnace_smelting(&w, SIM_DT);
-    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT(!world_is_prospect_shell_reserve(&w, reserve));
     reserve->manifest_units[0].pub[0] ^= 1;
     cargo_pod_set_station_custody(reserve, 1);
-    step_furnace_smelting(&w, SIM_DT);
-    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT(!world_is_prospect_shell_reserve(&w, reserve));
     cargo_pod_clear_station_custody(reserve);
     int duplicate = test_spawn_frame_pod(&w, v2(8000, 8000), 1);
     ASSERT(duplicate >= 0);
     w.cargo_pods[duplicate].manifest_units[0] = expected;
-    step_furnace_smelting(&w, SIM_DT);
+    ASSERT(!world_is_prospect_shell_reserve(&w, reserve));
     w.cargo_pods[duplicate].active = false;
-    ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
+    ASSERT(world_is_prospect_shell_reserve(&w, reserve));
     ASSERT_EQ_INT(reserve->quantity, 4);
     ASSERT_EQ_INT(station_module_flow_diag(st, furnace), STATION_FLOW_DIAG_NO_INPUT);
     step_furnace_smelting(&w, SIM_DT);
@@ -13770,10 +13814,11 @@ void register_world_sim_basic_tests(void) {
     RUN(test_world_sim_step_refinery_hopper_path_retired);
     RUN(test_mining_class_prefix_round_trip);
     RUN(test_refinery_deposits_named_ingot);
-    RUN(test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames);
+    RUN(test_furnace_stops_at_full_rack_and_asks_for_frames);
     RUN(test_furnace_smelting_accepts_beam_corridor_delivery);
     RUN(test_furnace_takes_player_ore_outside_heat_zone_once);
-    RUN(test_furnace_smelting_requires_frame_shell);
+    RUN(test_furnace_casts_signed_billet_without_frame_shell);
+    RUN(test_pilot_can_withdraw_hot_fragment_and_resume_heating);
     RUN(test_furnace_smelting_consumes_loose_frame_shell);
     RUN(test_furnace_reuses_only_intact_prospect_reserve_as_packaging);
     RUN(test_furnace_physical_smelt_append_failure_is_inert);
@@ -14134,7 +14179,7 @@ void register_world_sim_chunk_tests(void) {
 }
 
 
-TEST(test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames) {
+TEST(test_furnace_stops_at_full_rack_and_asks_for_frames) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     ASSERT(w != NULL);
     world_reset(w);
@@ -14191,8 +14236,7 @@ TEST(test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames) {
     vec2 midpoint = v2_scale(v2_add(furnace_pos, silo_pos), 0.5f);
 
 
-    /* Smelt until the station's own frame shells run out. Each smelt
-     * builds its ingot pod from one frame. */
+    /* Keep casting after shell exhaustion until every rack slot is occupied. */
     int smelted = 0;
     bool refused = false;
     for (int round = 0; round < 40 && !refused; round++) {
@@ -14231,15 +14275,14 @@ TEST(test_furnace_without_frame_shell_refuses_ore_and_asks_for_frames) {
         for (int i = 0; i < 600 && w->asteroids[slot].active; i++)
             world_sim_step(w, 1.0f / 120.0f);
         if (w->asteroids[slot].active) {
-            /* No shell: the furnace must not take the ore, so it is
-             * never heated or held in the beam. */
+            /* No room for another batch. Leave the fragment untouched. */
             ASSERT_EQ_FLOAT(w->asteroids[slot].smelt_progress, 0.0f, 0.0001f);
             refused = true;
         } else {
             smelted++;
         }
     }
-    ASSERT(smelted > 0);
+    ASSERT_EQ_INT(smelted, (int)module_buffer_capacity(MODULE_FURNACE));
     ASSERT(refused);
 
     /* Out of frames, the refinery asks for them. */
