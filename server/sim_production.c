@@ -1108,6 +1108,7 @@ void sim_step_station_production(world_t *w, float dt) {
             if (schema->kind != MODULE_KIND_PRODUCER) continue;
             /* Furnaces handled separately in sim_step_refinery_production */
             if (mt == MODULE_FURNACE) continue;
+            st->modules[m].processing = false;
             if (!producer_recipe_for_module(mt, &recipe)) continue;
             const recipe_def_t *recipe_def = recipe_get(recipe.recipe_id);
             if (!recipe_def) continue;
@@ -1143,6 +1144,7 @@ void sim_step_station_production(world_t *w, float dt) {
                 continue;
             }
 
+            st->modules[m].processing = true;
             st->modules[m].craft_progress += rate * dt;
             if (st->modules[m].craft_progress > 4.0f)
                 st->modules[m].craft_progress = 4.0f;
@@ -1305,6 +1307,10 @@ static bool furnace_has_smelt_shell(const world_t *w, int station_idx,
 }
 
 void step_furnace_smelting(world_t *w, float dt) {
+    for (int s = 0; s < MAX_STATIONS; s++)
+        for (int m = 0; m < w->stations[s].module_count; m++)
+            if (w->stations[s].modules[m].type == MODULE_FURNACE)
+                w->stations[s].modules[m].processing = false;
     step_station_cargo_pod_tractors(w, 0.0f);
     float pull_range = HOPPER_PULL_RANGE;
     float pull_sq = pull_range * pull_range;
@@ -1469,6 +1475,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                  * and NPC tow bands finish deliveries instead of holding ore
                  * just outside the old 80u threshold forever. */
                 if (d_mid < HOPPER_PULL_RANGE * 0.5f) {
+                    st->modules[m].processing = true;
                     smelt_station = s;
                     smelt_module = m;
                     smelt_midpoint = midpoint;

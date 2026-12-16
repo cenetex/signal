@@ -5648,6 +5648,7 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
             bool progress_output = npc->input.thrust > 0.0f &&
                                    (align > 0.10f || speed > 40.0f);
             bool in_transit = station_local && (npc->ship->towed_scaffold >= 0 ||
+                (npc->role == NPC_ROLE_TOW && npc->state == NPC_STATE_TRAVEL_TO_DEST) ||
                 npc->state == NPC_STATE_TRAVEL_TO_ASTEROID ||
                 npc_towed_fragment_index(npc) >= 0);
             bool useful_output = progress_output || (!in_transit && target_dist <= 96.0f);
@@ -5698,6 +5699,11 @@ static void npc_apply_physics(npc_ship_t *npc, float dt, const world_t *w) {
                 nearest = i;
             }
         }
+        /* Across the signal gap a loaded route must keep its heading. */
+        if (npc->role == NPC_ROLE_TOW && npc->state == NPC_STATE_TRAVEL_TO_DEST &&
+            npc->home_station == 1 && npc->dest_station >= 0 && npc->dest_station <= 1 &&
+            npc->ship->towed_scaffold < 0)
+            nearest = npc->dest_station;
         if (nearest >= 0) {
             vec2 inward = v2_sub(w->stations[nearest].pos, npc->ship->pos);
             float distance = v2_len(inward);
@@ -6626,6 +6632,203 @@ static void step_scaffold_tow_contract(world_t *w, npc_ship_t *npc, int n, float
     }
 }
 
+/* Kepler's tug carries one physical load at a time. The saved ship
+ * manifest holds the payload followed by its folded shell on the return leg. */
+static bool shuttle_payload_verified(const world_t *w, int source,
+                                     const cargo_unit_t *units, uint16_t count) {
+    for (uint16_t i = 0; i < count; i++) {
+        const cargo_unit_t *u = &units[i];
+        if (u->origin_station != source || u->quantity != 1 ||
+            u->commodity != (source ? COMMODITY_FRAME : COMMODITY_FERRITE_INGOT) ||
+            u->recipe_id != (source ? RECIPE_FRAME_BASIC : RECIPE_SMELT) ||
+            !cargo_receipt_evaluate_physical_origin_at_station(w, 1 - source, u).accepted)
+            return false;
+        for (uint16_t j = 0; j < i; j++)
+            if (!memcmp(u->pub, units[j].pub, sizeof(u->pub))) return false;
+    }
+    return count != 0;
+}
+
+static int shuttle_pickup(const world_t *w, int station, const ship_t *ship, int pinned) {
+    commodity_t c = station == 0 ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        if (pinned >= 0 && pinned != i) continue;
+        const cargo_pod_t *pod = &w->cargo_pods[i];
+        int owner, module;
+        if (!pod->active || pod->commodity != c ||
+            cargo_pod_custody_station(pod) != station ||
+            !cargo_pod_module_tractor_indices(pod, &owner, &module) ||
+            owner != station || pod->tow_owner_quarantine_record_id ||
+            pod->tow_owner_principal.kind != ACTOR_PRINCIPAL_NONE ||
+            !actor_principal_is_canonical(&pod->tow_owner_principal) ||
+            pod->custody_charge_total || !cargo_pod_custody_charge_anchor_valid(pod) ||
+            !cargo_pod_has_exact_manifest(pod, c) ||
+            !cargo_pod_module_tractor_arrived(w, pod, station, module)) continue;
+        if (!station && (!pod->has_shell_frame ||
+            pod->shell_frame.commodity != COMMODITY_FRAME ||
+            pod->shell_frame.quantity != 1 ||
+            pod->quantity + 1 > ship_cargo_capacity(ship) ||
+            pod->quantity + 1 > SHIP_MANIFEST_DEFAULT_CAP)) continue;
+        if (pinned >= 0) return i;
+        uint16_t first = station ? (uint16_t)(pod->quantity - 1) : 0;
+        if (shuttle_payload_verified(w, station, pod->manifest_units + first,
+                                     (uint16_t)(pod->quantity - first))) return i;
+    }
+    return -1;
+}
+
+static bool shuttle_load(world_t *w, ship_t *ship, int idx, int source) {
+    cargo_pod_t *pod = &w->cargo_pods[idx];
+    cargo_store_t load = {0};
+    if (ship->manifest.count || !cargo_store_bootstrap(&load, SHIP_MANIFEST_DEFAULT_CAP))
+        return false;
+    uint16_t first = source ? (uint16_t)(pod->quantity - 1) : 0;
+    if (!shuttle_payload_verified(w, source, pod->manifest_units + first,
+                                  (uint16_t)(pod->quantity - first))) goto fail;
+    for (uint16_t i = first; i < pod->quantity; i++) {
+        const cargo_unit_t *unit = &pod->manifest_units[i];
+        if (!cargo_store_push_with_chain(&load, unit, NULL)) goto fail;
+    }
+    if (source) {
+        cargo_unit_t frame;
+        if (!cargo_pod_take_manifest_unit(pod, COMMODITY_FRAME, &frame)) goto fail;
+        if (!pod->active) world_cargo_pod_clear_tractor(w, idx);
+    } else {
+        if (!cargo_store_push_with_chain(&load, &pod->shell_frame, NULL)) goto fail;
+        world_cargo_pod_clear_tractor(w, idx);
+        memset(pod, 0, sizeof(*pod));
+        cargo_pod_clear_tractor(pod);
+    }
+    cargo_store_cleanup(&ship->cargo_store);
+    ship->cargo_store = load;
+    return true;
+fail:
+    cargo_store_cleanup(&load);
+    return false;
+}
+
+static int shuttle_intake(const station_t *st, int dest) {
+    for (int i = 0; i < st->module_count; i++) {
+        const station_module_t *m = &st->modules[i];
+        if (m->scaffold) continue;
+        if (dest && m->type == MODULE_FRAME_PRESS) return i;
+        if (!dest && m->type == MODULE_FURNACE &&
+            module_instance_output(m) == COMMODITY_FERRITE_INGOT) return i;
+    }
+    return -1;
+}
+
+static bool shuttle_unload(world_t *w, ship_t *ship, int dest, int module) {
+    const manifest_t *cargo = &ship->manifest;
+    const ship_receipts_t *receipts = ship_get_receipts_const(ship);
+    if (!receipts || !receipts->chains || receipts->count != cargo->count ||
+        !cargo->units || (dest ? cargo->count < 2 : cargo->count != 1) ||
+        cargo->count > ship_cargo_capacity(ship)) return false;
+    for (uint16_t i = 0; i < cargo->count; i++)
+        if (receipts->chains[i].len) return false;
+    const cargo_unit_t *shell = &cargo->units[cargo->count - 1];
+    uint16_t payload = dest ? (uint16_t)(cargo->count - 1) : cargo->count;
+    if (shell->commodity != COMMODITY_FRAME || shell->quantity != 1 ||
+        !shuttle_payload_verified(w, 1 - dest, cargo->units, payload)) return false;
+    commodity_t c = dest ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME;
+    int idx = spawn_cargo_pod_with_manifest_deterministic(
+        w, ship->pos, ship->vel, c, cargo->units,
+        payload, CARGO_POD_CARGO, ship->angle, 0);
+    if (idx < 0) return false;
+    cargo_pod_t *pod = &w->cargo_pods[idx];
+    if (dest) cargo_pod_set_shell_frame(pod, shell);
+    cargo_pod_set_station_custody(pod, dest);
+    if (!world_cargo_pod_set_module_tractor(w, idx, dest, module)) {
+        memset(pod, 0, sizeof(*pod));
+        cargo_pod_clear_tractor(pod);
+        return false;
+    }
+    cargo_store_cleanup(&ship->cargo_store);
+    return true;
+}
+
+static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) {
+    if (npc->role != NPC_ROLE_TOW || npc->home_station != 1 ||
+        npc->ship->towed_scaffold >= 0 || npc_towed_fragment_index(npc) >= 0 ||
+        npc->pickup_action == NPC_PICKUP_ACTION_SCAFFOLD_TOW ||
+        (npc->brain_mode != SERVER_BRAIN_MODE_NEURAL_FLIGHT &&
+         npc->brain_mode != SERVER_BRAIN_MODE_CONNECTOME) ||
+        !station_is_active(&w->stations[0]) || !station_is_active(&w->stations[1])) return false;
+    ship_asset_t *asset = world_ship_asset_by_id(w, npc->ship_asset_id);
+    actor_principal_t owner;
+    if (!asset || asset->provenance != SHIP_ASSET_PROVENANCE_GENESIS ||
+        asset->operator_kind != SHIP_ASSET_OPERATOR_NPC || asset->operator_slot != n ||
+        !actor_principal_from_station(w, 1, &owner) ||
+        !actor_principal_equal(&asset->owner_principal, &owner)) return false;
+    ship_t *ship = npc->ship;
+    bool loaded = ship->manifest.count > 0;
+    if (npc->state != NPC_STATE_TRAVEL_TO_DEST) {
+        if (loaded || (npc->state != NPC_STATE_IDLE && npc->state != NPC_STATE_DOCKED) ||
+            w->tick % 120 != 0) return false;
+        const station_t *prospect = &w->stations[0];
+        float frames = station_inventory_amount(prospect, COMMODITY_FRAME) -
+                       prospect->_physical_frame_shell_cache;
+        bool near_yard = v2_dist_sq(ship->pos, w->stations[1].pos) <
+                         v2_dist_sq(ship->pos, prospect->pos);
+        int idx = -1, source = 0;
+        if (near_yard && frames < HAULER_RESERVE)
+            idx = shuttle_pickup(w, 1, ship, -1);
+        if (idx >= 0) source = 1;
+        else if (station_inventory_amount(&w->stations[1], COMMODITY_FRAME) < MAX_PRODUCT_STOCK)
+            idx = shuttle_pickup(w, 0, ship, -1);
+        if (idx < 0 && !near_yard && frames < HAULER_RESERVE) {
+            idx = shuttle_pickup(w, 1, ship, -1);
+            source = 1;
+        }
+        if (idx < 0) return false;
+        npc->shuttle_pod_tag = (uint8_t)(idx + 1);
+        npc->dest_station = source;
+        npc->state = NPC_STATE_TRAVEL_TO_DEST;
+        npc->target_asteroid = -1;
+        npc->state_timer = HAULER_LOAD_TIME;
+    }
+    int dest = npc->dest_station;
+    if (dest < 0 || dest > 1) return false;
+    int module = shuttle_intake(&w->stations[dest], dest);
+    int idx = loaded ? -1 : shuttle_pickup(w, dest, ship, npc->shuttle_pod_tag - 1);
+    if (module < 0 || (!loaded && idx < 0)) {
+        npc->shuttle_pod_tag = 0;
+        if (!loaded) npc->state = NPC_STATE_IDLE;
+        return true;
+    }
+    if (!loaded) npc->shuttle_pod_tag = (uint8_t)(idx + 1);
+    const station_module_t *m = &w->stations[dest].modules[module];
+    vec2 target = loaded ? module_world_pos_ring(&w->stations[dest], m->ring, m->slot)
+                         : w->cargo_pods[idx].pos;
+    float reach = loaded ? HOPPER_PULL_RANGE : ship_tractor_range(ship);
+    bool docked_pickup = false;
+    if (!loaded && dest == 0) {
+        int owner, holder;
+        const station_t *st = &w->stations[dest];
+        docked_pickup = cargo_pod_module_tractor_indices(&w->cargo_pods[idx], &owner, &holder) &&
+            owner == dest && holder >= 0 && holder < st->module_count &&
+            st->modules[holder].type == MODULE_DOCK &&
+            v2_dist_sq(ship->pos, st->pos) <= st->dock_radius * st->dock_radius;
+    }
+    if (!docked_pickup && v2_dist_sq(ship->pos, target) > reach * reach) {
+        npc_steer_with_path(w, n, npc, target, 1.0f, dt);
+        npc_apply_physics(npc, dt, w);
+        return true;
+    }
+    ship->vel = v2(0, 0);
+    if (npc->state_timer > 0) { npc->state_timer -= dt; return true; }
+    npc->shuttle_pod_tag = 0;
+    if (loaded) {
+        if (shuttle_unload(w, ship, dest, module)) npc->state = NPC_STATE_IDLE;
+    } else if (shuttle_load(w, ship, idx, dest)) {
+        npc->dest_station = 1 - dest;
+    } else {
+        npc->state = NPC_STATE_IDLE;
+    }
+    npc->state_timer = HAULER_LOAD_TIME;
+    return true;
+}
+
 /* Cooldown between auto-respawn attempts. 15 s feels recoverable
  * (full chain-wipe of 7 NPCs comes back over ~100 s) without making
  * the rocks-vs-NPC PvP feature feel toothless. */
@@ -6730,6 +6933,11 @@ void step_npc_ships(world_t *w, float dt) {
         npc_enforce_role_hull(w, n, npc);
         refresh_npc_character_registration(w, n);
         npc_validate_stations(w, npc);
+        if (step_industry_shuttle(w, npc, n, dt)) {
+            npc_resolve_station_collisions(w, npc);
+            npc_resolve_asteroid_collisions(w, npc);
+            continue;
+        }
         npc_choose_assignment(w, n, npc, dt);
 
         /* Holographic pilots own their flight controller outside the

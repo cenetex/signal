@@ -6306,6 +6306,75 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
     ASSERT_EQ_INT(cargo_pod_custody_station(reused), 1);
 }
 
+TEST(test_kepler_tug_carries_verified_pod_across_restart) {
+    WORLD_DECL;
+    world_reset(&w);
+    int tug = -1, dock = -1, press = -1;
+    for (int n = 0; n < MAX_NPC_SHIPS; n++)
+        if (w.npc_ships[n].active && w.npc_ships[n].home_station == 1 &&
+            w.npc_ships[n].role == NPC_ROLE_TOW) tug = n;
+    for (int m = 0; m < w.stations[0].module_count; m++)
+        if (w.stations[0].modules[m].type == MODULE_DOCK) dock = m;
+    for (int m = 0; m < w.stations[1].module_count; m++)
+        if (w.stations[1].modules[m].type == MODULE_FRAME_PRESS) press = m;
+    ASSERT(tug >= 0 && dock >= 0 && press >= 0);
+    npc_ship_t *npc = &w.npc_ships[tug];
+    cargo_unit_t ingots[2] = {0};
+    cargo_unit_t shell = {0};
+    int slots[2];
+    for (int i = 0; i < 2; i++) {
+        uint8_t fragment[32] = {0x64, (uint8_t)i};
+        ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON,
+                          fragment, 0, &ingots[i]));
+        if (i == 1) ASSERT(test_anchor_smelt_unit(&w, 0, &ingots[i]));
+        ASSERT(hash_legacy_migrate_unit((const uint8_t *)"OLDCRATE",
+                                         COMMODITY_FRAME, (uint16_t)i, &shell));
+        int slot = spawn_cargo_pod_with_manifest(
+            &w, w.stations[0].pos, v2(0,0), COMMODITY_FERRITE_INGOT,
+            &ingots[i], 1, CARGO_POD_CARGO);
+        ASSERT(slot >= 0);
+        slots[i] = slot;
+        cargo_pod_t *pod = &w.cargo_pods[slot];
+        cargo_pod_set_shell_frame(pod, &shell);
+        cargo_pod_set_station_custody(pod, 0);
+        ASSERT(world_cargo_pod_set_module_tractor(&w, slot, 0, dock));
+        ASSERT(cargo_pod_module_tractor_anchor(&w, pod, 0, dock, &pod->pos));
+        pod->vel = station_ring_point_velocity(&w.stations[0], 1, pod->pos);
+    }
+    npc->ship->pos = w.cargo_pods[slots[1]].pos;
+    w.tick = 120;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->dest_station, 0);
+    npc->state_timer = 0;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT(w.cargo_pods[slots[0]].active);
+    ASSERT(!w.cargo_pods[slots[1]].active);
+    ASSERT_EQ_INT(npc->ship->manifest.count, 2);
+    ASSERT(world_save(&w, TMP("tug-loaded.sav")));
+    ASSERT(world_load(&w, TMP("tug-loaded.sav")));
+    remove(TMP("tug-loaded.sav"));
+    ASSERT_EQ_INT(npc->ship->manifest.count, 2);
+    ASSERT_EQ_INT(npc->dest_station, 1);
+    station_t *yard = &w.stations[1];
+    station_module_t *m = &yard->modules[press];
+    npc->ship->pos = module_world_pos_ring(yard, m->ring, m->slot);
+    npc->state_timer = 0;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->ship->manifest.count, 0);
+    cargo_pod_t *delivered = &w.cargo_pods[slots[1]];
+    ASSERT_EQ_INT(cargo_pod_custody_station(delivered), 1);
+    ASSERT_EQ_INT(delivered->manifest_count, 1);
+    ASSERT(delivered->has_shell_frame);
+    ASSERT(memcmp(delivered->manifest_units, &ingots[1], sizeof(ingots[1])) == 0);
+    ASSERT(memcmp(&delivered->shell_frame, &shell, sizeof(shell)) == 0);
+    ASSERT(cargo_pod_module_tractor_anchor(&w, delivered, 1, press, &delivered->pos));
+    delivered->vel = station_ring_point_velocity(yard, m->ring, delivered->pos);
+    uint64_t before = yard->chain_event_count;
+    sim_step_station_production(&w, 1.0f);
+    ASSERT_EQ_INT(yard->chain_event_count - before, CELL_STRUTS_PER_INGOT);
+    ASSERT_EQ_INT(w.cargo_pods[slots[0]].quantity, 1);
+}
+
 TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
     WORLD_DECL;
     world_reset(&w);
@@ -6417,6 +6486,7 @@ TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
         ASSERT_EQ_INT(cargo_pod_custody_station(pod), 1);
         ASSERT_EQ_INT(pod->quantity, 2);
         sim_step_station_production(&w, 1.0f);
+        ASSERT_EQ_INT(station_module_flow_diag(st, press), STATION_FLOW_DIAG_RUNNING);
         ASSERT_EQ_INT(pod->quantity, 1);
         ASSERT_EQ_INT(pod->commodity, COMMODITY_FERRITE_INGOT);
         ASSERT(memcmp(pod->manifest_units[0].pub, ingots[0].pub, 32) == 0);
@@ -8574,7 +8644,9 @@ TEST(test_furnace_reuses_only_intact_prospect_reserve_as_packaging) {
     w.cargo_pods[duplicate].active = false;
     ASSERT_EQ_FLOAT(ore->smelt_progress, 0, 0.0001f);
     ASSERT_EQ_INT(reserve->quantity, 4);
-
+    ASSERT_EQ_INT(station_module_flow_diag(st, furnace), STATION_FLOW_DIAG_NO_INPUT);
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_INT(station_module_flow_diag(st, furnace), STATION_FLOW_DIAG_RUNNING);
     for (int i = 0; i < 600 && ore->active; i++)
         step_furnace_smelting(&w, SIM_DT);
     ASSERT(!ore->active);
@@ -13592,6 +13664,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_station_physical_craft_append_failure_is_inert);
     RUN(test_frame_press_accepts_player_towed_ingot_pod_at_press);
     RUN(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake);
+    RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
     RUN(test_station_hopper_accepts_player_towed_ingot_pod);
     RUN(test_frame_press_consumes_dock_held_ingot_pod);

@@ -742,7 +742,8 @@ typedef struct {
     float   active_pulse;
     float   craft_progress;
     uint8_t flow_diag;      /* station_flow_diag_t */
-    uint8_t _runtime_pad[3];
+    bool    processing;
+    uint8_t _runtime_pad[2];
 } station_module_t;
 
 enum {
@@ -1562,6 +1563,7 @@ typedef struct {
     int pickup_station;
     commodity_t pickup_commodity;
     uint8_t pickup_action;
+    uint8_t shuttle_pod_tag; /* Runtime pickup index + 1. Re-select on reload. */
     float state_timer;
     bool thrusting;
     float tint_r, tint_g, tint_b;  /* manifest rarity display tint */

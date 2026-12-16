@@ -50,6 +50,7 @@ void station_module_clear_runtime(station_module_t *module) {
     module->active_pulse = 0.0f;
     module->craft_progress = 0.0f;
     module->flow_diag = STATION_FLOW_DIAG_NONE;
+    module->processing = false;
     memset(module->_runtime_pad, 0, sizeof(module->_runtime_pad));
 }
 
@@ -105,12 +106,14 @@ void station_module_copy_identity(station_module_t *dst,
     float output = dst->output_buffer;
     float pulse = dst->active_pulse;
     float craft = dst->craft_progress;
+    bool processing = dst->processing;
     uint8_t diag = dst->flow_diag;
     *dst = *src;
     dst->input_buffer = input;
     dst->output_buffer = output;
     dst->active_pulse = pulse;
     dst->craft_progress = craft;
+    dst->processing = processing;
     dst->flow_diag = diag;
 }
 
@@ -1197,6 +1200,7 @@ station_flow_diag_t station_module_flow_diag(const station_t *st,
             return STATION_FLOW_DIAG_SLOW_FEED;
     }
 
+    if (m->processing) return STATION_FLOW_DIAG_RUNNING;
     commodity_t input = m->type == MODULE_FURNACE
                       ? module_instance_input_ore(m)
                       : module_schema_input(m->type);

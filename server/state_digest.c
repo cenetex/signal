@@ -665,6 +665,7 @@ static void digest_npc(state_digest_ctx_t *ctx, const npc_ship_t *npc)
     digest_i32(ctx, npc->pickup_station);
     digest_i32(ctx, (int32_t)npc->pickup_commodity);
     digest_u8(ctx, npc->pickup_action);
+    if (npc->shuttle_pod_tag) digest_u8(ctx, npc->shuttle_pod_tag);
     digest_float(ctx, npc->state_timer);
     digest_bool(ctx, npc->thrusting);
     digest_u8(ctx, npc->brain_mode);
