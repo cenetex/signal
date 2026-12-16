@@ -1405,9 +1405,9 @@ static void draw_dock(float alpha, bool detailed) {
     const glyph_ink_t mint = {0.25f, 1, 0.82f, alpha};
     float width = detailed ? 1.4f : 2.2f;
     for (int i = -1; i <= 1; i += 2) {
-        glyph_line(i*9, -5, i*9, 6, width, ice);
-        glyph_line(i*9, -5, i*6, -8, width, ice);
-        glyph_line(i*9, 6, i*6, 9, width, ice);
+        glyph_line(i*9.0f, -5, i*9.0f, 6, width, ice);
+        glyph_line(i*9.0f, -5, i*6.0f, -8, width, ice);
+        glyph_line(i*9.0f, 6, i*6.0f, 9, width, ice);
         glyph_line(i*5.2f, 6, 0, -8, width, mint);
         glyph_line(i*5.2f, 6, 0, 3, width, mint);
     }
@@ -1445,9 +1445,9 @@ static void draw_fabricator(module_type_t type, float alpha, bool detailed) {
     if (type == MODULE_ENGINE_FAB) {
         const glyph_ink_t glow = {1, 0.62f, 0.32f, alpha};
         for (int side = -1; side <= 1; side += 2) {
-            glyph_line(0, -9, side*7, -3, 2.5f, ice);
-            glyph_line(0, -3, side*7, 3, 2.5f, ice);
-            glyph_line(side*4, 4, side*4, 8, 1.7f, glow);
+            glyph_line(0, -9, side*7.0f, -3, 2.5f, ice);
+            glyph_line(0, -3, side*7.0f, 3, 2.5f, ice);
+            glyph_line(side*4.0f, 4, side*4.0f, 8, 1.7f, glow);
         }
         glyph_line(0, 2, 0, 10, 2, glow);
         return;
@@ -1455,10 +1455,10 @@ static void draw_fabricator(module_type_t type, float alpha, bool detailed) {
     if (type == MODULE_TRACTOR_FAB) {
         const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
         for (int side = -1; side <= 1; side += 2) {
-            glyph_line(side*10, -5, side*5, 0, 2, mint);
-            glyph_line(side*10, 5, side*5, 0, 2, mint);
-            glyph_line(side*6, -9, side*3, -5, 1.5f, ice);
-            glyph_line(side*6, 9, side*3, 5, 1.5f, ice);
+            glyph_line(side*10.0f, -5, side*5.0f, 0, 2, mint);
+            glyph_line(side*10.0f, 5, side*5.0f, 0, 2, mint);
+            glyph_line(side*6.0f, -9, side*3.0f, -5, 1.5f, ice);
+            glyph_line(side*6.0f, 9, side*3.0f, 5, 1.5f, ice);
         }
         fill_ngon(4, 3, mint.r, mint.g, mint.b, alpha);
         return;
@@ -1467,8 +1467,8 @@ static void draw_fabricator(module_type_t type, float alpha, bool detailed) {
         const glyph_ink_t beam = {1, 0.62f, 0.51f, alpha};
         glyph_line(-7, 7, 7, -7, 2.5f, beam);
         for (int side = -1; side <= 1; side += 2) {
-            glyph_line(side*7, -11, side*11, -7, 2, ice);
-            glyph_line(side*2, side*7, side*7, side*2, 2, ice);
+            glyph_line(side*7.0f, -11, side*11.0f, -7, 2, ice);
+            glyph_line(side*2.0f, side*7.0f, side*7.0f, side*2.0f, 2, ice);
         }
         return;
     }
