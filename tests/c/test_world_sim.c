@@ -5261,9 +5261,7 @@ TEST(test_refinery_deposits_named_ingot) {
         }
     }
     ASSERT(silo_idx >= 0);
-    vec2 silo_pos = module_world_pos_ring(&w->stations[0],
-        w->stations[0].modules[silo_idx].ring, w->stations[0].modules[silo_idx].slot);
-    vec2 midpoint = v2_scale(v2_add(furnace_pos, silo_pos), 0.5f);
+    vec2 midpoint = station_smelt_cradle(&w->stations[0], furnace_idx, silo_idx);
 
     /* Spawn an S-tier ferrite fragment on the smelt midpoint, with an
      * arbitrary fracture_seed. */
@@ -7541,9 +7539,7 @@ TEST(test_scenario_full_mining_cycle) {
         }
     }
     ASSERT(silo_idx >= 0);
-    vec2 silo_pos = module_world_pos_ring(&w.stations[0],
-        w.stations[0].modules[silo_idx].ring, w.stations[0].modules[silo_idx].slot);
-    vec2 midpoint = v2_scale(v2_add(furnace_pos, silo_pos), 0.5f);
+    vec2 midpoint = station_smelt_cradle(&w.stations[0], furnace_idx, silo_idx);
     ASSERT(station_buy_price(&w.stations[0], COMMODITY_FERRITE_ORE) > 0.0f);
     w.asteroids[frag].pos = midpoint;
     w.asteroids[frag].vel = v2(0.0f, 0.0f);
@@ -7634,9 +7630,7 @@ TEST(test_manifest_conservation_across_transactions) {
         }
     }
     ASSERT(silo_idx >= 0);
-    vec2 spos = module_world_pos_ring(&w.stations[0],
-        w.stations[0].modules[silo_idx].ring, w.stations[0].modules[silo_idx].slot);
-    w.asteroids[frag].pos = v2_scale(v2_add(fpos, spos), 0.5f);
+    w.asteroids[frag].pos = station_smelt_cradle(&w.stations[0], furnace_idx, silo_idx);
     ASSERT(station_finished_mint(&w.stations[0], COMMODITY_FRAME, 1, NULL) == 1);
     ASSERT(test_anchor_station_legacy_cargo(&w, 0));
     for (int i = 0; i < 400; i++) world_sim_step(&w, SIM_DT);
@@ -8484,7 +8478,7 @@ static bool test_station_smelt_endpoint_for_ore(const station_t *st,
                 if (d < best_d) {
                     best_d = d;
                     if (out_target)
-                        *out_target = v2_scale(v2_add(furnace_pos, hopper_pos), 0.5f);
+                        *out_target = station_smelt_cradle(st, fm, hm);
                     found = true;
                 }
             }
@@ -14292,9 +14286,7 @@ TEST(test_furnace_stops_at_full_rack_and_asks_for_frames) {
         }
     }
     ASSERT(silo_idx >= 0);
-    vec2 silo_pos = module_world_pos_ring(&w->stations[0],
-        w->stations[0].modules[silo_idx].ring, w->stations[0].modules[silo_idx].slot);
-    vec2 midpoint = v2_scale(v2_add(furnace_pos, silo_pos), 0.5f);
+    vec2 midpoint = station_smelt_cradle(&w->stations[0], furnace_idx, silo_idx);
 
 
     /* Keep casting after shell exhaustion until every rack slot is occupied. */

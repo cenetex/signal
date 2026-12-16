@@ -1333,7 +1333,6 @@ void step_furnace_smelting(world_t *w, float dt) {
         int smelt_station = -1;
         int smelt_module = -1;
         vec2 smelt_midpoint = a->pos;
-        vec2 smelt_outlet = a->pos;
         bool smelted = false;
 
         for (int s = 0; s < MAX_STATIONS && !smelted; s++) {
@@ -1458,7 +1457,6 @@ void step_furnace_smelting(world_t *w, float dt) {
                 smelt_station = s;
                 smelt_module = m;
                 smelt_midpoint = midpoint;
-                smelt_outlet = silo_pos;
                 smelted = true;
             }
         }
@@ -1670,13 +1668,9 @@ void step_furnace_smelting(world_t *w, float dt) {
                     dir = v2_from_angle((float)smelt_module * 0.731f);
                 const float pod_radius = 18.0f;
                 vec2 pod_pos = smelt_midpoint;
-                /* Pack beyond the compact hopper so the dock tractor can
-                 * collect the sealed pod without pulling it through the hub. */
                 if (furnace->ring == 1 && furnace->slot == 2 &&
                     station_has_refinery_cluster(st)) {
-                    vec2 outward = v2_norm(v2_sub(smelt_outlet, smelt_midpoint));
-                    pod_pos = v2_add(smelt_outlet, v2_scale(outward,
-                        STATION_MODULE_COL_RADIUS + pod_radius + 8.0f));
+                    pod_pos = station_refinery_berth_position(st, REFINERY_OUTPUT_BERTH);
                 }
                 vec2 pod_vel = station_ring_point_velocity(
                     st, furnace->ring, pod_pos);
