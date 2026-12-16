@@ -4,9 +4,9 @@
 /* Saved addresses stay stable when the yard snaps to the station grid. */
 static inline cell_coord_t station_yard_site(int ring, int slot) {
     static const cell_coord_t sites[3][9] = {
-        {{2,-4}, {2,2}, {-4,2}},
-        {{-1,0}, {-2,0}, {-3,1}, {1,0}, {-1,1}, {1,-1}},
-        {{0,-1}, {1,-3}, {2,-3}, {2,1}, {0,1}, {1,2}, {-3,2}, {2,0}, {0,2}},
+        {{2,2}, {-4,2}, {2,-4}},
+        {{-1,0}, {-2,0}, {1,-3}, {1,0}, {-1,1}, {1,-1}},
+        {{0,-1}, {2,1}, {1,2}, {-3,1}, {0,1}, {-3,2}, {2,-3}, {3,1}, {0,2}},
     };
     if (ring < 1 || ring > STATION_NUM_RINGS || slot < 0 ||
         slot >= STATION_RING_SLOTS[ring]) return (cell_coord_t){0,0};
