@@ -3983,6 +3983,7 @@ static bool finalize_verified_pubkey_identity(struct mg_connection *c, int pid,
              !recovery_source_absent)) {
             return false;
         }
+        (void)player_issue_triangle(&world, sp);
         player_seed_credits(sp, &world);
     }
     return true;

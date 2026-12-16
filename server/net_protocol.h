@@ -918,7 +918,9 @@ static inline void serialize_player_state_record(uint8_t *p,
      * space (no rock target). beam_hit is implied by the beam_end
      * coords matching a target. */
     p[21] = flags;
-    p[22] = (uint8_t)sp->ship->tractor_level;
+    /* The high nibble is hull identity in full peer snapshots. */
+    _Static_assert(HULL_CLASS_COUNT <= 16, "peer hull bits");
+    p[22] = (uint8_t)((sp->ship->hull_class << 4) | (sp->ship->tractor_level & 15));
     p[23] = sp->ship->towed_count;
     for (int t = 0; t < 10; t++) {
         int16_t fi = (t < sp->ship->towed_count) ? sp->ship->towed_fragments[t] : -1;
@@ -4653,7 +4655,7 @@ static inline int serialize_station_identity(uint8_t *buf, int index, const stat
      * wire. */
     memcpy(&buf[moff], st->station_pubkey, STATION_IDENTITY_PUBKEY_LEN);
     moff += STATION_IDENTITY_PUBKEY_LEN;
-    for (int h = 0; h < HULL_CLASS_COUNT; h++)
+    for (int h = 0; h < STATION_BASE_HULLS; h++)
         buf[moff++] = st->stored_hull_count[h];
     buf[moff++] = st->faction_id;
     buf[moff++] = st->faction_allegiance;
@@ -4667,8 +4669,9 @@ static inline int serialize_station_identity(uint8_t *buf, int index, const stat
     buf[moff++] = (uint8_t)policy_n;
     for (int i = 0; i < STATION_IDENTITY_POLICY_CARD_COUNT; i++)
         buf[moff++] = (i < policy_n) ? st->policy_card_ids[i] : 0;
-    (void)moff;
-    return STATION_IDENTITY_SIZE;
+    for (int h = STATION_BASE_HULLS; h < HULL_CLASS_COUNT; h++)
+        buf[moff++] = st->stored_hull_count[h];
+    return moff;
 }
 
 static inline bool station_identity_q_copy(uint8_t *buf,
@@ -4849,9 +4852,9 @@ static inline int serialize_station_identity_q_from_full(uint8_t *buf,
         return 0;
     }
     src += STATION_IDENTITY_PUBKEY_LEN;
-    if (!station_identity_q_copy(buf, &off, &full[src], HULL_CLASS_COUNT))
+    if (!station_identity_q_copy(buf, &off, &full[src], STATION_BASE_HULLS))
         return 0;
-    src += HULL_CLASS_COUNT;
+    src += STATION_BASE_HULLS;
     if (!station_identity_q_copy(buf, &off, &full[src],
                                  STATION_IDENTITY_FACTION_SIZE)) {
         return 0;
@@ -4869,6 +4872,8 @@ static inline int serialize_station_identity_q_from_full(uint8_t *buf,
         !station_identity_q_copy(buf, &off, &full[src + 1], policy_count)) {
         return 0;
     }
+    if (!station_identity_q_copy(buf, &off, &full[STATION_IDENTITY_V8_SIZE],
+                                 STATION_EXTRA_HULLS)) return 0;
     return off;
 }
 
@@ -6639,6 +6644,7 @@ static inline int serialize_player_ship_bal(uint8_t *buf, uint8_t id, const serv
             write_f32_le(&buf[off], path->waypoints[i].y); off += 4;
         }
     }
+    buf[off++] = (uint8_t)sp->ship->hull_class;
     return off;
 }
 
@@ -7503,11 +7509,10 @@ static inline void parse_input(const uint8_t *data, int len, input_intent_t *int
                     }
                 }
             }
-            else if (action >= NET_ACTION_COMMISSION_SHIP &&
-                     action < NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT) {
+            else if (net_commission_hull(action) != HULL_CLASS_COUNT) {
                 intent->commission_ship = true;
                 intent->commission_hull_class =
-                    (hull_class_t)(action - NET_ACTION_COMMISSION_SHIP);
+                    net_commission_hull(action);
             }
             break;
         }

@@ -175,6 +175,8 @@ bool local_save_restore_player(local_save_t *save, world_t *world, int slot) {
                                save->pubkey)) return false;
     if (save->selected.generation)
         client_progress_restore_local(player->client_progress_flags);
+    else
+        (void)player_issue_triangle(world, player);
     save->player_slot = slot;
     save->ready = true;
     save->was_docked = player->docked;

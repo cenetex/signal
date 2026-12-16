@@ -243,7 +243,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     await ready(page, viewport.width < 500);
     const cases: [number, string][] = [
       [50, 'Mine rock into small fragments first'],
-      [51, 'Move closer // target center inside 150u'],
+      [51, 'Move closer // target center inside 130u'],
       [52, 'Tow slots full // deliver or release cargo'],
       [53, 'Target held by another tractor // find a loose target'],
       [54, 'Move closer // scaffold pickup 80u'],

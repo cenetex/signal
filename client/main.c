@@ -3037,6 +3037,14 @@ float get_player_angle(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+int get_player_hull_class(void) {
+    if (g.local_player_slot < 0 || !LOCAL_PLAYER.ship) return -1;
+    return (int)LOCAL_PLAYER.ship->hull_class;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 int get_player_docked(void) {
     if (g.local_player_slot < 0) return 0;
     return LOCAL_PLAYER.docked ? 1 : 0;
@@ -3785,6 +3793,13 @@ int signal_smoke_prepare_tow_lifecycle(void) {
         !client_player->connected || !client_player->ship) {
         return 0;
     }
+
+    /* This fixture attaches both a fragment and a pod at the same time. */
+    ship_asset_t *asset = world_ship_asset_by_id(authority, server_player->ship_asset_id);
+    if (!asset) return 0;
+    asset->hull_class = HULL_CLASS_MINER;
+    server_player->ship->hull_class = HULL_CLASS_MINER;
+    client_player->ship->hull_class = HULL_CLASS_MINER;
 
     const int target_idx = MAX_ASTEROIDS - 1;
     const int pod_idx = MAX_CARGO_PODS - 1;
@@ -5282,11 +5297,10 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_anchor_prediction_tick(server_tick, false);
         }
     }
-    if (action >= NET_ACTION_COMMISSION_SHIP &&
-        action < NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT) {
+    if (net_commission_hull(action) != HULL_CLASS_COUNT) {
         if (status == NET_ACTION_RESULT_OK)
             set_notice("Commissioned %s.", ship_loadout_name(
-                (hull_class_t)(action - NET_ACTION_COMMISSION_SHIP)));
+                net_commission_hull(action)));
         else if (status == NET_ACTION_RESULT_NOOP)
             set_notice("%s", order_reject_message(ORDER_REJECT_GENERIC));
     } else if (action >= NET_ACTION_BUY_SCAFFOLD_TYPED &&

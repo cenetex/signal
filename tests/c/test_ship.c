@@ -6,7 +6,7 @@ TEST(test_ship_hull_def_miner) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_MINER;
     const hull_def_t* hull = ship_hull_def(&ship);
-    ASSERT_STR_EQ(hull->name, "Mining Cutter");
+    ASSERT_STR_EQ(hull->name, "Tug");
     ASSERT_EQ_FLOAT(hull->max_hull, 100.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->cargo_capacity, 24.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->mining_rate, 28.0f, 0.01f);
@@ -16,9 +16,105 @@ TEST(test_ship_hull_def_hauler) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_HAULER;
     const hull_def_t* hull = ship_hull_def(&ship);
-    ASSERT_STR_EQ(hull->name, "Frame-2 Cargo Hauler");
+    ASSERT_STR_EQ(hull->name, "Freighter");
     ASSERT_EQ_FLOAT(hull->ingot_capacity, 72.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->mining_rate, 0.0f, 0.01f);
+}
+
+TEST(test_ship_hull_grade_progression_preserves_legacy_classes) {
+    ASSERT_EQ_INT(HULL_CLASS_MINER, 0);
+    ASSERT_EQ_INT(HULL_CLASS_HAULER, 1);
+    ASSERT_EQ_INT(HULL_CLASS_DRONE_CARGO, 5);
+    ASSERT_EQ_INT(HULL_CLASS_TRIANGLE, 6);
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_COUNT, HULL_CLASS_MINER));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_COUNT));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_HAULER_2));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_DRONE_CARGO));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_MINER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_HAULER_2));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_HAULER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_DRONE_CARGO));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_DRONE_CARGO, HULL_CLASS_MINER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_HAULER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_BUILDER));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_BUILDER, HULL_CLASS_TENDER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_TENDER, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HEAVY, HULL_CLASS_MINER));
+    for (int i = 0; i < HULL_CLASS_COUNT; i++)
+        ASSERT(!ship_hull_can_upgrade((hull_class_t)i, HULL_CLASS_TRIANGLE));
+}
+
+TEST(test_ship_pilot_triangle_stands_alone) {
+    ship_t pilot = {.hull_class = HULL_CLASS_TRIANGLE};
+    cell_graph_t graph;
+    ASSERT(ship_cell_graph(&pilot, &graph));
+    ASSERT_EQ_INT(graph.count, 1);
+    ASSERT_EQ_INT(graph.nodes[0].shape, CELL_SHAPE_TRIANGLE);
+    ASSERT_EQ_INT(graph.nodes[0].role, CELL_ROLE_CONTROL);
+    ASSERT_EQ_FLOAT(ship_cell_center_of_mass(&pilot).x, 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship_cell_center_of_mass(&pilot).y, 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship_tow_hardpoint_local(&pilot).x, 1.4f * CELL_EDGE_LENGTH, 0.001f);
+    ASSERT(ship_mining_rate(&pilot) > 0);
+    ASSERT(ship_has_module(&pilot, SHIP_MODULE_TRACTOR));
+    ASSERT(ship_has_module(&pilot, SHIP_MODULE_LASER));
+    ASSERT(!ship_has_module(&pilot, SHIP_MODULE_CARGO));
+    ASSERT(ship_upgrade_maxed(&pilot, SHIP_UPGRADE_HOLD));
+    pilot.hold_level = pilot.tractor_level = SHIP_UPGRADE_MAX_LEVEL;
+    ASSERT_EQ_FLOAT(ship_cargo_capacity(&pilot), 0.0f, 0.001f);
+    ASSERT_EQ_INT(ship_tow_body_capacity(&pilot), 1);
+    graph.nodes[0].payload_units = 1;
+    ASSERT(!cell_graph_validate(&graph));
+    graph.nodes[0].payload_units = 0;
+    graph.kind = CELL_LAYOUT_UTILITY;
+    ASSERT(!cell_graph_validate(&graph));
+}
+
+TEST(test_ship_hull_capacity_matches_authored_equipment) {
+    static const struct {
+        hull_class_t hull;
+        int hexes, cargo, drives;
+    } cases[] = {
+        {HULL_CLASS_TRIANGLE, 0, 0, 1},
+        {HULL_CLASS_MINER, 1, 24, 1},
+        {HULL_CLASS_HAULER_2, 2, 48, 1},
+        {HULL_CLASS_BUILDER, 3, 48, 2},
+        {HULL_CLASS_HAULER, 3, 72, 1},
+        {HULL_CLASS_TENDER, 7, 48, 3},
+        {HULL_CLASS_HEAVY, 7, 156, 3},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ship_t ship = {.hull_class = cases[i].hull};
+        cell_graph_t graph, decoded;
+        ASSERT(ship_cell_graph_for_identity(&ship, 49, &graph));
+        ASSERT_EQ_FLOAT(ship_bulk_capacity(&ship), (float)cases[i].cargo, 0.001f);
+        ASSERT_EQ_FLOAT(ship_cargo_capacity(&ship), ship_hull_def(&ship)->cargo_capacity, 0.001f);
+        ASSERT_EQ_FLOAT(ship_cell_thrust_units(&ship), (float)cases[i].drives, 0.001f);
+        int hexes = 0;
+        for (uint8_t j = 0; j < graph.count; j++) {
+            cell_node_t *node = &graph.nodes[j];
+            if (node->shape == CELL_SHAPE_TRIANGLE) continue;
+            hexes++;
+            if (!cell_node_payload_capacity(&graph, node)) {
+                node->payload_units = 1;
+                ASSERT(!cell_graph_validate(&graph));
+                node->payload_units = 0;
+            }
+        }
+        ASSERT_EQ_INT(hexes, cases[i].hexes);
+        ASSERT_EQ_INT(cell_graph_role_count(&graph, CELL_ROLE_BERTH),
+                      ship.hull_class == HULL_CLASS_TENDER ? 2 : 0);
+        ASSERT_EQ_INT(cell_graph_role_count(&graph, CELL_ROLE_FAB),
+                      ship.hull_class == HULL_CLASS_BUILDER ? 1 : 0);
+        uint8_t bytes[512];
+        size_t len;
+        ASSERT(cell_graph_encode(&graph, bytes, sizeof(bytes), &len));
+        ASSERT(cell_graph_decode(bytes, len, &decoded, NULL));
+        ASSERT_EQ_INT(decoded.count, graph.count);
+        for (uint8_t j = 0; j < decoded.count; j++)
+            ASSERT(decoded.nodes[j].identity == (((uint64_t)49 << 32) | (j + 1u)));
+    }
 }
 
 TEST(test_ship_loadout_metadata_tracks_module_sockets) {
@@ -272,6 +368,21 @@ TEST(test_ship_fragment_tow_applies_ship_reaction) {
     ASSERT(ship.vel.x > 0.0f);
 }
 
+TEST(test_tender_supports_two_extra_tows_within_wire_limit) {
+    ship_t ship = {.hull_class = HULL_CLASS_TENDER};
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 4);
+    ship.towed_count = 1;
+    ship.towed_pod_count = 2;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 1);
+    ship.tractor_level = 1;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 3);
+    ship.tractor_level = 4;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 10);
+    ship.hull_class = HULL_CLASS_HEAVY;
+    ship.tractor_level = 0;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 2);
+}
+
 TEST(test_ship_tow_applies_to_ship_like_body) {
     ship_t tractor = {0};
     tractor.hull_class = HULL_CLASS_MINER;
@@ -502,6 +613,9 @@ TEST(test_product_name) {
 void register_ship_tests(void) {
     TEST_SECTION("\nShip tests:\n");
     RUN(test_ship_hull_def_miner);
+    RUN(test_ship_hull_grade_progression_preserves_legacy_classes);
+    RUN(test_ship_pilot_triangle_stands_alone);
+    RUN(test_ship_hull_capacity_matches_authored_equipment);
     RUN(test_ship_hull_def_hauler);
     RUN(test_ship_loadout_metadata_tracks_module_sockets);
     RUN(test_ship_max_hull);
@@ -520,6 +634,7 @@ void register_ship_tests(void) {
     RUN(test_ship_asteroid_pushback_deterministic_reference);
     RUN(test_ship_annular_pushback_uses_deterministic_angle_margin);
     RUN(test_ship_fragment_tow_applies_ship_reaction);
+    RUN(test_tender_supports_two_extra_tows_within_wire_limit);
     RUN(test_ship_tow_applies_to_ship_like_body);
     RUN(test_ship_tow_release_is_body_agnostic);
     RUN(test_hex_pod_mass_hardpoints_and_polygon_are_shape_aware);

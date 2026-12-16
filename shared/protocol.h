@@ -890,7 +890,8 @@ enum {
  * records for the first Engine Fab.
  * Version 8 adds the full station crate quote and its source station to
  * both cargo-pod record encodings. */
-#define SIGNAL_PROTOCOL_VERSION 8u
+/* Version 9 carries player hull identities and extended yard inventory. */
+#define SIGNAL_PROTOCOL_VERSION 9u
 #define SIGNAL_PROTOCOL_CHALLENGE_PUBKEY_PROOF_VERSION 3u
 
 enum {
@@ -1392,9 +1393,21 @@ enum {
     NET_ACTION_BUY_SCAFFOLD_TYPED = 50, /* +module_type offset, range [50..50+MODULE_COUNT) */
     NET_ACTION_DELIVER_COMMODITY  = 70, /* +commodity offset, range [70..70+COMMODITY_COUNT) */
     NET_ACTION_AUTOPILOT_TOGGLE   = 90, /* toggle player mining autopilot on/off */
-    NET_ACTION_COMMISSION_SHIP     = 91, /* +hull_class offset, range [91..91+HULL_CLASS_COUNT) */
+    NET_ACTION_COMMISSION_SHIP     = 91, /* net_commission_action skips the signed pod action */
     NET_ACTION_PRESENT_POD        = 100, /* source-local receipt-backed POD unpack */
 };
+
+static inline uint8_t net_commission_action(hull_class_t hull) {
+    unsigned id = NET_ACTION_COMMISSION_SHIP + (unsigned)hull;
+    return (uint8_t)(id + (id >= NET_ACTION_PRESENT_POD));
+}
+
+static inline hull_class_t net_commission_hull(uint8_t action) {
+    if (action < NET_ACTION_COMMISSION_SHIP || action == NET_ACTION_PRESENT_POD)
+        return HULL_CLASS_COUNT;
+    unsigned hull = action - NET_ACTION_COMMISSION_SHIP - (action > NET_ACTION_PRESENT_POD);
+    return hull < HULL_CLASS_COUNT ? (hull_class_t)hull : HULL_CLASS_COUNT;
+}
 
 enum {
     NET_ACTION_ACK_RECEIVED  = 1,
@@ -1584,7 +1597,7 @@ _Static_assert(NET_ACTION_BUY_SCAFFOLD_TYPED + MODULE_COUNT <= NET_ACTION_DELIVE
                "BUY_SCAFFOLD_TYPED overlaps DELIVER_COMMODITY range");
 _Static_assert(NET_ACTION_DELIVER_COMMODITY + COMMODITY_COUNT <= 256,
                "DELIVER_COMMODITY range overflows uint8_t");
-_Static_assert(NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT <= 256,
+_Static_assert(NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT < 256,
                "COMMISSION_SHIP range overflows uint8_t");
 
 /* ------------------------------------------------------------------ */
@@ -1782,9 +1795,12 @@ _Static_assert(NPC_RECORD_HOME_STATION_OFFSET + 1 == NPC_RECORD_SIZE,
     + STATION_IDENTITY_RATI_HAIL_LEN \
     + STATION_IDENTITY_CURRENCY_NAME_LEN \
     + STATION_IDENTITY_PUBKEY_LEN)
-#define STATION_IDENTITY_HULL_SIZE (STATION_IDENTITY_V1_SIZE + HULL_CLASS_COUNT)
+#define STATION_BASE_HULLS 6
+#define STATION_EXTRA_HULLS (HULL_CLASS_COUNT - STATION_BASE_HULLS)
+#define STATION_IDENTITY_HULL_SIZE (STATION_IDENTITY_V1_SIZE + STATION_BASE_HULLS)
 #define STATION_IDENTITY_FACTION_TRAILER_SIZE (STATION_IDENTITY_HULL_SIZE + STATION_IDENTITY_FACTION_SIZE)
-#define STATION_IDENTITY_SIZE (STATION_IDENTITY_FACTION_TRAILER_SIZE + STATION_IDENTITY_POLICY_SIZE)
+#define STATION_IDENTITY_V8_SIZE (STATION_IDENTITY_FACTION_TRAILER_SIZE + STATION_IDENTITY_POLICY_SIZE)
+#define STATION_IDENTITY_SIZE (STATION_IDENTITY_V8_SIZE + STATION_EXTRA_HULLS)
 #define STATION_IDENTITY_Q_HEADER_SIZE 3
 #define STATION_IDENTITY_Q_MAX_SIZE STATION_IDENTITY_SIZE
 #define STATION_DIAG_SIZE (3 + MAX_MODULES_PER_STATION)
@@ -1810,6 +1826,6 @@ _Static_assert(NPC_RECORD_HOME_STATION_OFFSET + 1 == NPC_RECORD_SIZE,
  * [nearby_frags:1][tractor_frags:1][towed_count:1][towed_frags:20]
  * [autopilot_target:1][path_count:1][path_current:1][waypoints: count×(x:f32,y:f32)]
  * towed_frags: 10 × uint16_t asteroid index, 0xFFFF = unused. */
-#define PLAYER_SHIP_SIZE (42 + COMMODITY_COUNT * 4 + 12 * 8)  /* 174 bytes max */
+#define PLAYER_SHIP_SIZE (43 + COMMODITY_COUNT * 4 + 12 * 8) /* includes hull class */
 
 #endif /* SHARED_PROTOCOL_H */

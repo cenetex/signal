@@ -2319,6 +2319,22 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('the personal starter survives launch, docking and reload', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'fresh isolated player');
+    const logs = installFatalCollectors(page);
+    const canvas = await loadGame(page, false, { singleplayer: true });
+    await canvas.click();
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await page.reload();
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    expectNoFatalErrors(logs);
+  });
+
   for (const allLoanersUsed of [false, true]) {
     test(`crash recovery handles ${allLoanersUsed ? 'all loaners in use' : 'an empty nearby dock'}`, async ({ page }) => {
       test.skip(usesLiveSmokeUrl(), 'crash recovery uses the local test world');
@@ -2337,14 +2353,10 @@ test.describe('Browser smoke tests', () => {
         timeout: 15_000,
       }).toBe(1);
       await tap(page, 'E');
-      if (allLoanersUsed) {
-        await expect.poll(() => hudHintText(page)).toContain('Waiting for a station loaner');
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(1);
-      } else {
-        await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
-        await page.waitForTimeout(1_000);
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
-      }
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await page.waitForTimeout(1_000);
+      expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+      expect(await wasmNumber(page, 'get_player_hull_class')).toBe(6);
       expect(await wasmNumber(page, 'get_net_reconcile_death_respawn_events')).toBe(1);
       expectNoFatalErrors(logs);
     });
@@ -3087,7 +3099,7 @@ test.describe('Browser smoke tests', () => {
     expect(await hudActionText(page)).toContain('Hold [Space] tractor // 3 nearby');
 
     await setSmokeLoopState(page, smokeLoopState.tractorReaching);
-    expect(await hudActionText(page)).toContain('Move closer // target center inside 150u');
+    expect(await hudActionText(page)).toContain('Move closer // target center inside 130u');
 
     await setSmokeLoopState(page, smokeLoopState.tractorLock);
     expect(await hudActionText(page)).toContain('Target in range // tractor active');
@@ -3440,7 +3452,10 @@ test.describe('Browser smoke tests', () => {
     await expect.poll(progress).toBe(3);
   });
 
-  for (const [control, expected] of [['auto', 90], ['hull2', 96]] as const) {
+  for (const [control, expected, fixture] of [
+    ['auto', 90, 62], ['hull2', 96, 62], ['hull5', 91, 64],
+    ['hull6', 98, 63], ['hull7', 99, 63], ['hull8', 101, 63], ['hull9', 102, 63],
+  ] as const) {
     test(`stocked YARD sends only the selected touch action for ${control}`, async ({ page }) => {
       test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
       await page.setViewportSize({ width: 390, height: 760 });
@@ -3459,9 +3474,14 @@ test.describe('Browser smoke tests', () => {
       });
       await page.goto(`/play.html?touch=1&smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
       await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
-      await setSmokeLoopState(page, 62);
+      await setSmokeLoopState(page, fixture);
       await setSmokeLoopState(page, -1);
-      await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      if (fixture === 64) {
+        await expect(page.locator('[data-control="hull6"]')).toBeHidden();
+        await expect(page.locator('[data-control="hull2"]')).toBeHidden();
+      } else {
+        await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      }
       await expect(page.locator('[data-control="auto"]')).toBeVisible();
       await expectTouchControlsFit(page);
       await page.locator(`[data-control="${control}"]`).click();

@@ -210,12 +210,31 @@
     return mask === null ? 31 : (mask | 0);
   }
 
+  var controlGlyphs = {
+    boost: "M3 16l7-5 7 5M3 10l7-5 7 5",
+    thrust: "M10 2l7 15-7-3-7 3z",
+    brake: "M3 5l7 6 7-6M3 16h14",
+    fire: "M3 17l8-8M7 3l9 2 2 9-6 3M4 11l4 4",
+    tractor: "M3 6h5v8H3zM12 4l5 6-5 6M8 10h9",
+    scan: "M6 3H3v4m11-4h3v4M3 13v4h3m11-4v4h-3M7 10h6M10 7v6",
+    auto: "M10 2l8 8-8 8-8-8zM10 8v4",
+    use: "M5 14l5-9 5 9M2 7V3h16v4M2 13v4h16v-4",
+    tab: "M2 4h16v12H2zM7 4v12M7 9h11",
+    guide: "M2 10h16M10 2v16M6 6l8 8M14 6l-8 8"
+  };
+
   function button(label, action, mode, className, controlName) {
     var el = document.createElement("button");
     el.type = "button";
     el.className = "signal-touch-button" + (className ? " " + className : "");
     el.textContent = label;
     el.setAttribute("aria-label", label);
+    if (controlGlyphs[controlName]) {
+      var glyph = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">' +
+        '<path d="' + controlGlyphs[controlName] + '" fill="none" stroke="white" stroke-width="1.5"/></svg>';
+      el.style.setProperty("--glyph", "url(data:image/svg+xml," + encodeURIComponent(glyph) + ")");
+      el.classList.add("has-glyph");
+    }
     el.dataset.action = String(action);
     el.dataset.mode = mode || "tap";
     el.dataset.control = controlName;
@@ -231,45 +250,81 @@
 
   function installStyles() {
     var style = document.createElement("style");
-    style.textContent = [
-      ".signal-touch-controls{position:fixed;inset:0;z-index:12;pointer-events:none;font-family:\"IBM Plex Mono\",\"SFMono-Regular\",ui-monospace,monospace;-webkit-user-select:none;user-select:none;--edge:max(12px,env(safe-area-inset-bottom));--side:max(12px,env(safe-area-inset-right));--left-side:max(12px,env(safe-area-inset-left));--top-edge:max(12px,env(safe-area-inset-top))}",
-      ".signal-touch-controls *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}",
-      ".signal-touch-button{pointer-events:auto;min-width:48px;min-height:44px;padding:0 7px;border:1px solid rgba(245,239,223,.22);border-radius:7px;background:rgba(8,7,6,.50);color:#f5efdf;font:700 10px/1.05 \"IBM Plex Mono\",\"SFMono-Regular\",ui-monospace,monospace;letter-spacing:0;text-transform:uppercase;box-shadow:0 6px 16px rgba(0,0,0,.24);backdrop-filter:blur(8px);touch-action:none;white-space:normal;overflow:hidden;word-break:break-word;transition:opacity .12s,border-color .12s,background .12s,color .12s}",
-      ".signal-touch-stack[hidden]{display:none!important}",
-      ".signal-touch-button:disabled{display:none}",
-      ".signal-touch-button:active,.signal-touch-button.is-held{background:rgba(128,255,213,.18);border-color:rgba(128,255,213,.72);color:#dffff4}",
-      ".signal-touch-button:disabled:active,.signal-touch-button.is-disabled:active{background:rgba(8,7,6,.28);border-color:rgba(245,239,223,.12);color:rgba(245,239,223,.52)}",
-      ".signal-touch-stack{position:absolute;display:grid;gap:7px;pointer-events:none}",
-      ".signal-touch-left{left:var(--left-side);bottom:var(--edge);grid-template-columns:repeat(2,58px);grid-template-rows:46px 58px}",
-      ".signal-touch-left .boost{grid-column:1/span 2;grid-row:1;color:#91bcff}",
-      ".signal-touch-left .left{grid-column:1;grid-row:2}.signal-touch-left .right{grid-column:2;grid-row:2}",
-      ".signal-touch-left .left,.signal-touch-left .right{min-height:58px;color:#80ffd5;font-size:18px}",
-      ".signal-touch-right{right:var(--side);bottom:var(--edge);grid-template-columns:60px 72px;grid-template-rows:52px 58px 58px 40px}",
-      ".signal-touch-right .use{grid-column:1/span 2;grid-row:1;min-height:52px;color:#f7d389;border-color:rgba(247,211,137,.44);font-size:11px}",
-      ".signal-touch-right .fire{grid-column:1;grid-row:2}.signal-touch-right .thrust{grid-column:2;grid-row:2}.signal-touch-right .tractor{grid-column:1;grid-row:3}.signal-touch-right .brake{grid-column:2;grid-row:3}.signal-touch-right .scan{grid-column:1;grid-row:4}.signal-touch-right .auto{grid-column:2;grid-row:4}",
-      ".signal-touch-right .thrust,.signal-touch-right .brake{min-height:58px;color:#f5efdf}",
-      ".signal-touch-right .fire,.signal-touch-right .tractor{min-height:58px}",
-      ".signal-touch-right .fire{color:#f1b566}.signal-touch-right .tractor{color:#80ffd5}",
-      ".signal-touch-right .scan,.signal-touch-right .auto{min-height:40px;font-size:9px;background:rgba(8,7,6,.36)}",
-      ".signal-touch-secondary{right:var(--side);bottom:calc(var(--edge) + 232px);grid-template-columns:repeat(2,62px);grid-template-rows:38px}",
-      ".signal-touch-secondary .plan{grid-column:1;grid-row:1}.signal-touch-secondary .cycle{grid-column:2;grid-row:1}",
-      ".signal-touch-secondary .signal-touch-button{min-height:38px;font-size:9px;background:rgba(8,7,6,.36)}",
-      ".signal-touch-station{left:50%;top:var(--top-edge);transform:translateX(-50%);width:min(540px,calc(100vw - 20px));display:flex;flex-wrap:wrap;gap:5px}",
-      ".signal-touch-station .signal-touch-button{flex:1 0 44px;height:44px;min-width:0;padding:0 3px;font-size:11px;background:rgba(8,16,21,.9)}",
-      ".signal-touch-station .wide{flex-basis:74px}.signal-touch-station .yard{flex-basis:84px;font-size:10px}",
-      ".signal-touch-station [data-control=tab]{flex:0 0 92px;color:#80ffd5}",
-      ".is-docked .signal-touch-right{grid-template-rows:48px 42px}.is-docked .signal-touch-right .scan,.is-docked .signal-touch-right .auto{grid-row:2}",
-      ".is-docked .signal-touch-guide{bottom:var(--edge)}.is-recovery .signal-touch-guide{display:none}",
-      "@media (max-height:519px) and (min-width:640px){.is-docked .signal-touch-station{left:var(--left-side);transform:none;width:138px}.is-docked .signal-touch-station .signal-touch-button{flex-basis:64px;min-height:32px;height:34px;font-size:9px}.is-docked .signal-touch-guide{left:auto;right:var(--side);bottom:calc(var(--edge) + 104px)}}",
-      ".signal-touch-guide{left:var(--left-side);bottom:calc(var(--edge) + 130px);width:110px}.signal-touch-guide .guide{min-height:38px}",
-      ".signal-touch-recovery{left:50%;bottom:var(--edge);transform:translateX(-50%);width:min(360px,calc(100vw - 24px));grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}",
-      ".signal-touch-recovery .signal-touch-button{min-width:0;min-height:52px;font-size:11px;background:rgba(8,7,6,.78)}",
-      ".signal-touch-recovery .recovery-confirm{color:#dffff4;border-color:rgba(128,255,213,.72)}",
-      ".signal-touch-recovery .recovery-cancel{color:#f7d389;border-color:rgba(247,211,137,.52)}",
-      "@media (min-width:860px) and (pointer:fine){.signal-touch-controls{display:none}}",
-      "@media (max-width:560px){.signal-touch-controls{--edge:max(12px,env(safe-area-inset-bottom));--side:max(10px,env(safe-area-inset-right));--left-side:max(10px,env(safe-area-inset-left));--top-edge:max(10px,env(safe-area-inset-top))}.signal-touch-button{min-width:44px;min-height:42px;font-size:9px}.signal-touch-left{grid-template-columns:repeat(2,54px);grid-template-rows:42px 54px;gap:6px}.signal-touch-left .left,.signal-touch-left .right{min-height:54px;font-size:17px}.signal-touch-right{grid-template-columns:56px 66px;grid-template-rows:48px 54px 54px 38px;gap:6px}.signal-touch-right .use{min-height:48px}.signal-touch-right .thrust,.signal-touch-right .brake,.signal-touch-right .fire,.signal-touch-right .tractor{min-height:54px}.signal-touch-secondary{bottom:calc(var(--edge) + 218px);grid-template-columns:repeat(2,58px);gap:6px}.signal-touch-station{width:calc(100vw - 20px);grid-auto-rows:34px}}",
-      "@media (max-height:520px){.signal-touch-controls{--edge:max(8px,env(safe-area-inset-bottom));--side:max(8px,env(safe-area-inset-right));--left-side:max(8px,env(safe-area-inset-left));--top-edge:max(8px,env(safe-area-inset-top))}.signal-touch-left{grid-template-columns:repeat(2,52px);grid-template-rows:40px 50px}.signal-touch-right{grid-template-columns:52px 62px;grid-template-rows:44px 50px 50px 36px}.signal-touch-left .left,.signal-touch-left .right,.signal-touch-right .thrust,.signal-touch-right .brake,.signal-touch-right .fire,.signal-touch-right .tractor{min-height:50px}.signal-touch-secondary{bottom:calc(var(--edge) + 224px);grid-template-columns:repeat(2,54px)}.signal-touch-station{grid-auto-rows:32px}.signal-touch-station .signal-touch-button{min-height:32px}}"
-    ].join("");
+    style.textContent = `
+      .signal-touch-controls {
+        position:fixed; inset:0; z-index:12; pointer-events:none;
+        -webkit-user-select:none; user-select:none;
+        --edge:max(12px,env(safe-area-inset-bottom)); --side:max(12px,env(safe-area-inset-right));
+        --left-side:max(12px,env(safe-area-inset-left)); --top-edge:max(12px,env(safe-area-inset-top));
+      }
+      .signal-touch-controls * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+      .signal-touch-button {
+        display:flex; align-items:center; justify-content:center; gap:6px;
+        min-width:48px; min-height:44px; padding:0 5px;
+        border:1px solid var(--edge-line); border-radius:2px;
+        background:var(--plate); color:var(--ink);
+        font:700 11px/1.1 var(--display); text-transform:uppercase;
+        pointer-events:auto; touch-action:none; overflow-wrap:anywhere;
+        box-shadow:inset 0 1px #6ffff212; cursor:pointer;
+      }
+      .signal-touch-stack[hidden], .signal-touch-button:disabled { display:none!important }
+      .signal-touch-button.has-glyph::before {
+        content:""; display:block; width:16px; height:16px; flex:none;
+        background:currentColor; mask:var(--glyph) center/contain no-repeat;
+      }
+      .signal-touch-right .has-glyph:not(.use) { flex-direction:column; gap:3px }
+      .signal-touch-station .has-glyph { gap:3px }
+      .signal-touch-station .has-glyph::before { width:13px; height:13px }
+      .signal-touch-button:focus-visible { outline:2px solid var(--ink); outline-offset:1px }
+      .signal-touch-controls .signal-touch-stack .signal-touch-button:is(:active,.is-held) {
+        background:var(--signal); border-color:#dbfffb; color:var(--bg); box-shadow:0 0 10px #5bffdb45;
+      }
+      .signal-touch-controls .signal-touch-right :is(.use,.fire):is(:active,.is-held) {
+        --signal:var(--ore);
+      }
+      .signal-touch-stack{position:absolute;display:grid;gap:7px;pointer-events:none}
+      .signal-touch-left{left:var(--left-side);bottom:var(--edge);grid-template-columns:repeat(2,58px);grid-template-rows:46px 58px}
+      .signal-touch-left .boost{grid-column:1/span 2;grid-row:1;color:var(--signal)}
+      .signal-touch-left .left{grid-column:1;grid-row:2}.signal-touch-left .right{grid-column:2;grid-row:2}
+      .signal-touch-left .left,.signal-touch-left .right{min-height:58px;color:var(--signal);font-size:18px}
+      .signal-touch-right{right:var(--side);bottom:var(--edge);grid-template-columns:60px 72px;grid-template-rows:52px 58px 58px 40px}
+      .signal-touch-right .use{grid-column:1/span 2;grid-row:1;min-height:52px;color:var(--ore);border-color:rgba(247,211,137,.44);font-size:11px}
+      .signal-touch-right .fire{grid-column:1;grid-row:2}.signal-touch-right .thrust{grid-column:2;grid-row:2}.signal-touch-right .tractor{grid-column:1;grid-row:3}.signal-touch-right .brake{grid-column:2;grid-row:3}.signal-touch-right .scan{grid-column:1;grid-row:4}.signal-touch-right .auto{grid-column:2;grid-row:4}
+      .signal-touch-right .thrust,.signal-touch-right .brake{min-height:58px;color:var(--ink)}
+      .signal-touch-right .fire,.signal-touch-right .tractor{min-height:58px}
+      .signal-touch-right .fire{color:var(--ore)}.signal-touch-right .tractor{color:var(--signal)}
+      .signal-touch-right .scan,.signal-touch-right .auto{min-height:40px;font-size:10px}
+      .signal-touch-secondary{right:var(--side);bottom:calc(var(--edge) + 232px);grid-template-columns:repeat(2,62px);grid-template-rows:38px}
+      .signal-touch-secondary .plan{grid-column:1;grid-row:1}.signal-touch-secondary .cycle{grid-column:2;grid-row:1}
+      .signal-touch-secondary .signal-touch-button{min-height:38px;font-size:9px}
+      .signal-touch-station{left:50%;top:var(--top-edge);transform:translateX(-50%);width:min(540px,calc(100vw - 20px));display:flex;flex-wrap:wrap;gap:5px}
+      .signal-touch-station .signal-touch-button{flex:1 0 44px;height:44px;min-width:0;padding:0 3px;font-size:11px}
+      .signal-touch-station .wide{flex-basis:67px}
+      .signal-touch-station .yard{flex-basis:81px;color:#b7e1df;font-size:10px}
+      .signal-touch-station .yard[data-control^=hull] { flex-basis:57px; padding:0; font-size:10px }
+      .is-yard .signal-touch-station [data-control=tab] { flex:0 0 57px; flex-direction:column; font-size:10px }
+      .signal-touch-station :is([data-control=hull8],[data-control=hull9]) {
+        color:var(--signal); border-color:#388c85;
+      }
+      .signal-touch-station [data-control=tab]{flex:0 0 92px;color:var(--signal)}
+      .is-docked .signal-touch-right{grid-template-rows:48px 42px}.is-docked .signal-touch-right .scan,.is-docked .signal-touch-right .auto{grid-row:2}
+      .is-docked .signal-touch-guide{bottom:var(--edge)}.is-recovery .signal-touch-guide{display:none}
+      @media (max-height:519px) and (min-width:640px){.is-docked .signal-touch-station{left:var(--left-side);transform:none;width:138px}.is-docked .signal-touch-station .signal-touch-button{flex-basis:64px;min-height:32px;height:34px;font-size:9px}.is-docked .signal-touch-guide{left:auto;right:var(--side);bottom:calc(var(--edge) + 104px)}}
+      .signal-touch-guide{left:var(--left-side);bottom:calc(var(--edge) + 130px);width:110px}.signal-touch-guide .guide{min-height:38px}
+      .signal-touch-recovery{left:50%;bottom:var(--edge);transform:translateX(-50%);width:min(360px,calc(100vw - 24px));grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .signal-touch-recovery .signal-touch-button{min-width:0;min-height:52px;font-size:11px}
+      .signal-touch-recovery .recovery-confirm{color:#dffff4;border-color:rgba(128,255,213,.72)}
+      .signal-touch-recovery .recovery-cancel{color:var(--ore);border-color:rgba(247,211,137,.52)}
+      @media (min-width:860px) and (pointer:fine){.signal-touch-controls{display:none}}
+      @media (max-width:560px){.signal-touch-controls{--edge:max(12px,env(safe-area-inset-bottom));--side:max(10px,env(safe-area-inset-right));--left-side:max(10px,env(safe-area-inset-left));--top-edge:max(10px,env(safe-area-inset-top))}.signal-touch-button{min-width:44px;min-height:42px;font-size:10px}.signal-touch-left{grid-template-columns:repeat(2,54px);grid-template-rows:42px 54px;gap:6px}.signal-touch-left .left,.signal-touch-left .right{min-height:54px;font-size:17px}.signal-touch-right{grid-template-columns:56px 66px;grid-template-rows:48px 54px 54px 38px;gap:6px}.signal-touch-right .use{min-height:48px}.signal-touch-right .thrust,.signal-touch-right .brake,.signal-touch-right .fire,.signal-touch-right .tractor{min-height:54px}.signal-touch-secondary{bottom:calc(var(--edge) + 218px);grid-template-columns:repeat(2,58px);gap:6px}.signal-touch-station{width:calc(100vw - 20px);grid-auto-rows:34px}}
+      @media (max-height:520px){.signal-touch-controls{--edge:max(8px,env(safe-area-inset-bottom));--side:max(8px,env(safe-area-inset-right));--left-side:max(8px,env(safe-area-inset-left));--top-edge:max(8px,env(safe-area-inset-top))}.signal-touch-left{grid-template-columns:repeat(2,52px);grid-template-rows:40px 50px}.signal-touch-right{grid-template-columns:52px 62px;grid-template-rows:44px 50px 50px 36px}.signal-touch-left .left,.signal-touch-left .right,.signal-touch-right .thrust,.signal-touch-right .brake,.signal-touch-right .fire,.signal-touch-right .tractor{min-height:50px}.signal-touch-secondary{bottom:calc(var(--edge) + 224px);grid-template-columns:repeat(2,54px)}.signal-touch-station{grid-auto-rows:32px}.signal-touch-station .signal-touch-button{min-height:32px}}
+      @media (max-width:359px) {
+        .signal-touch-left { grid-template-columns:repeat(2,48px) }
+        .signal-touch-right { grid-template-columns:48px 54px }
+        .signal-touch-guide { width:102px }
+        .signal-touch-button { padding-inline:2px }
+      }
+    `;
     document.head.appendChild(style);
   }
 
@@ -370,6 +425,7 @@
     group.hidden = !visible;
   }
 
+  var yardHullCount = 10;
   var digits = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
   function yardLabel(action) {
@@ -377,6 +433,14 @@
     if (!mod || typeof mod.ccall !== "function") return "";
     return mod.ccall("signal_mobile_yard_label", "string", ["number"], [action]);
   }
+
+  var shortHullLabels = {
+    "Frame-1 Tractor Drone": "Tow drone",
+    "Frame-1 Laser Drone": "Laser drone",
+    "Frame-1 Cargo Drone": "Cargo drone",
+    "Frame-2 Mining Workboat": "Workboat",
+    "Heavy Freighter": "Heavy"
+  };
 
   function setDigits(enabled, digitMask, yard) {
     digits.forEach(function (name, index) {
@@ -386,9 +450,11 @@
       if (yard && available) label += " " + yardLabel(20 + index);
       setButton(name, available, label);
     });
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < yardHullCount; i++) {
       var hull = yard ? yardLabel(40 + i) : "";
-      setButton("hull" + i, !!hull, hull);
+      var name = "hull" + i;
+      setButton(name, !!hull, shortHullLabels[hull] || hull);
+      if (shortHullLabels[hull]) controls[name].setAttribute("aria-label", hull);
     }
   }
 
@@ -456,6 +522,7 @@
       controlsRoot.classList.toggle("is-docked", docked);
       controlsRoot.classList.toggle("is-flight", flight && !docked);
       controlsRoot.classList.toggle("is-plan", planActive);
+      controlsRoot.classList.toggle("is-yard", yardView);
       controlsRoot.classList.toggle("is-station", docked || tradeView || workView || yardView);
     }
 
@@ -591,7 +658,7 @@
     digits.forEach(function (name, index) {
       addButton(station, name, String(index + 1), 20 + index, "tap", "");
     });
-    for (var i = 0; i < 6; i++)
+    for (var i = 0; i < yardHullCount; i++)
       addButton(station, "hull" + i, "", 40 + i, "tap", "yard");
     addButton(station, "lineage", "Lineage", ACTION.lineage, "tap", "lineage");
     addButton(station, "lineageProof", "Story / Proof", ACTION.lineageProof, "tap", "lineageProof");

@@ -3849,6 +3849,7 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
 
     server_player_t* sp = &g.world.players[state->player_id];
     g.station_balance = state->station_balance;
+    sp->ship->hull_class = state->hull_class;
     /* While the action predict timer is active, the client has made an
      * optimistic change (buy/sell/upgrade/launch) that the server hasn't
      * confirmed yet.  Skip overwriting mutable ship state to prevent

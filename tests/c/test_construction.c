@@ -2760,7 +2760,15 @@ TEST(test_shipyard_bill_is_derived_from_hull_cell_graph) {
         ASSERT_EQ_INT(
             bill.units[COMMODITY_LASER_MODULE],
             cell_graph_role_count(&graph, CELL_ROLE_WEAPON));
-        ASSERT(bill.units[COMMODITY_ENGINE_MODULE] > 0);
+        if (hull == HULL_CLASS_TRIANGLE) {
+            ASSERT_EQ_INT(bill.units[COMMODITY_FRAME], CELL_TRIANGLE_STRUT_COST);
+            ASSERT_EQ_INT(bill.units[COMMODITY_ENGINE_MODULE], 0);
+        } else {
+            ASSERT(bill.units[COMMODITY_ENGINE_MODULE] > 0);
+        }
+        int total = 0;
+        for (int c = 0; c < COMMODITY_COUNT; c++) total += bill.units[c];
+        ASSERT(total <= CHAIN_LOG_BATCH_MAX_EVENTS);
 
         for (int commodity = 0; commodity < COMMODITY_COUNT; commodity++) {
             if (commodity == COMMODITY_FRAME ||
@@ -2772,6 +2780,71 @@ TEST(test_shipyard_bill_is_derived_from_hull_cell_graph) {
             ASSERT_EQ_INT(bill.units[commodity], 0);
         }
     }
+}
+
+TEST(test_shipyard_triangle_kepler_refit) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *st = &w.stations[1];
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->id = 0;
+    memset(sp->session_token, 0xA3, sizeof(sp->session_token));
+    ASSERT(construction_make_verified_player(sp, 0xA3));
+    sp->current_station = 1;
+    ASSERT(player_issue_triangle(&w, sp));
+    actor_principal_t owner = actor_principal_none();
+    ASSERT(actor_principal_from_verified_player(sp, &owner));
+    const ship_asset_t *asset = world_ship_asset_by_id_const(&w, sp->ship_asset_id);
+    ASSERT(asset && !asset->loaner);
+    ASSERT(actor_principal_equal(&asset->owner_principal, &owner));
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_TRIANGLE);
+    shipyard_bill_t bill = {0};
+    ASSERT(shipyard_bill_for_ship(sp->ship, HULL_CLASS_MINER, &bill));
+    ASSERT_EQ_INT(bill.units[COMMODITY_FERRITE_INGOT], 4);
+    uint32_t pilot_id = sp->ship_asset_id;
+    ASSERT(test_set_station_finished_units(st, COMMODITY_FERRITE_INGOT, 3));
+    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
+    float balance = ledger_balance_by_pubkey(st, sp->pubkey);
+
+    ASSERT(!shipyard_queue_ship_commission(&w, 1, 0, HULL_CLASS_MINER));
+    ASSERT_EQ_INT(st->pending_ship_build_count, 0);
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_TRIANGLE);
+    ASSERT_EQ_INT(asset->hull_class, HULL_CLASS_TRIANGLE);
+    ASSERT(sp->ship_asset_id == pilot_id && asset->asset_id == pilot_id);
+    ASSERT_EQ_INT(station_finished_count(st, COMMODITY_FERRITE_INGOT), 3);
+    ASSERT_EQ_FLOAT(ledger_balance_by_pubkey(st, sp->pubkey), balance, 0.01f);
+
+    shipyard_bill_t hauler = {0};
+    ASSERT(shipyard_hull_bill(HULL_CLASS_HAULER_2, &hauler));
+    for (int c = 0; c < COMMODITY_COUNT; c++) {
+        if (hauler.units[c] > 0)
+            ASSERT(test_set_station_finished_units(st, (commodity_t)c, hauler.units[c]));
+    }
+    ASSERT(station_finished_mint(st, COMMODITY_FERRITE_INGOT, 1, NULL) == 1);
+    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
+    float cost = 4.0f * station_sell_price(st, COMMODITY_FERRITE_INGOT);
+    ASSERT(cost > 0.0f);
+    ASSERT(shipyard_can_commission_hull(st, HULL_CLASS_HAULER_2));
+    ASSERT(!shipyard_queue_ship_commission(&w, 1, 0, HULL_CLASS_HAULER_2));
+    ASSERT(shipyard_queue_ship_commission(&w, 1, 0, HULL_CLASS_MINER));
+    ASSERT_EQ_INT(station_finished_count(st, COMMODITY_FERRITE_INGOT), 0);
+    ASSERT_EQ_FLOAT(ledger_balance_by_pubkey(st, sp->pubkey), balance - cost, 0.01f);
+    ASSERT_EQ_INT(st->pending_ship_build_count, 0);
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_MINER);
+    ASSERT_EQ_INT(asset->hull_class, HULL_CLASS_MINER);
+    ASSERT(sp->ship_asset_id == pilot_id && asset->asset_id == pilot_id);
+    ASSERT(asset->ship == sp->ship);
+    ASSERT(actor_principal_equal(&asset->owner_principal, &owner));
+
+    ASSERT(shipyard_queue_ship_commission(&w, 1, 0, HULL_CLASS_HAULER_2));
+    ASSERT_EQ_INT(st->pending_ship_build_count, 1);
+    ASSERT_EQ_INT(st->pending_ship_builds[0].mode, PENDING_SHIP_BUILD_MODE_MATERIAL);
+    for (int i = 0; i < 4000 && st->pending_ship_build_count; i++)
+        world_sim_step(&w, 1.0f / 120.0f);
+    ASSERT_EQ_INT(st->pending_ship_build_count, 0);
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_HAULER_2);
+    ASSERT(sp->ship_asset_id != pilot_id);
 }
 
 TEST(test_shipyard_commission_completes_onto_docked_player) {
@@ -4164,6 +4237,60 @@ TEST(test_kepler_starts_with_frame_pod_not_frame_inventory) {
 
     ASSERT(frame_pod >= 0);
     ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[frame_pod]), -1);
+}
+
+TEST(test_builder_assists_only_supplied_nearby_modules) {
+    WORLD_DECL;
+    world_reset(&w);
+    station_t *st = &w.stations[1];
+    add_hopper_for(st, 3, 1, COMMODITY_FERRITE_ORE);
+    int slot = station_ring_free_slot(st, 2, STATION_RING_SLOTS[2]);
+    ASSERT(slot >= 0);
+    begin_module_construction_at(&w, st, 1, MODULE_FURNACE, 2, slot);
+    station_module_t *m = &st->modules[st->module_count - 1];
+    ASSERT_EQ_INT(m->type, MODULE_FURNACE);
+    vec2 target = module_world_pos_ring(st, m->ring, m->slot);
+    commodity_t material = module_build_material(MODULE_FURNACE);
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    ASSERT(test_set_station_finished_units(st, material, 0));
+    for (int i = 0; i < 2; i++) {
+        server_player_t *player = &w.players[i];
+        player_init_ship(player, &w);
+        player->connected = true;
+        player->session_ready = true;
+        player->docked = false;
+        player->ship->hull_class = HULL_CLASS_BUILDER;
+        player->ship->hull = ship_max_hull(player->ship);
+        player->ship->pos = v2_add(target, v2(150, 0));
+    }
+    step_module_activation(&w, MODULE_BUILD_TIME_SEC);
+    ASSERT_EQ_INT(module_build_state(m), MODULE_BUILD_AWAITING_SUPPLY);
+    ASSERT_EQ_FLOAT(m->build_progress, 0, 0.001f);
+    ASSERT(test_set_station_finished_amount(st, material, module_build_cost(MODULE_FURNACE)));
+    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
+    float slice = MODULE_BUILD_TIME_SEC * 0.125f;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.25f, 0.001f);
+    server_player_t *pilot = &w.players[0];
+    w.players[1].connected = false;
+    pilot->docked = true;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.375f, 0.001f);
+    pilot->docked = false;
+    pilot->ship->hull = 0;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.5f, 0.001f);
+    pilot->ship->hull = 100;
+    pilot->ship->pos = v2_add(target, v2(220, 0));
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.625f, 0.001f);
+    pilot->ship->pos = target;
+    pilot->ship->hull_class = HULL_CLASS_HAULER;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_FLOAT(m->build_progress, 1.75f, 0.001f);
+    pilot->ship->hull_class = HULL_CLASS_BUILDER;
+    step_module_activation(&w, slice);
+    ASSERT_EQ_INT(module_build_state(m), MODULE_BUILD_COMPLETE);
 }
 
 TEST(test_module_activation_does_not_spawn_free_worker_hull) {
@@ -7836,6 +7963,7 @@ void register_construction_modules_tests(void) {
     RUN(test_docked_buy_one_unit_per_intent);
     RUN(test_one_shipyard_builds_ships_two_shipyards_build_station_modules);
     RUN(test_shipyard_bill_is_derived_from_hull_cell_graph);
+    RUN(test_shipyard_triangle_kepler_refit);
     RUN(test_shipyard_commission_completes_onto_docked_player);
     RUN(test_shipyard_birth_assembly_consumes_three_fragments);
     RUN(test_shipyard_birth_assembly_roundtrips_and_completes_offline);
@@ -7859,6 +7987,7 @@ void register_construction_modules_tests(void) {
     RUN(test_shipyard_commission_rejects_session_only_owner_without_draining);
     RUN(test_world_seed_station_manifests_matches_float);
     RUN(test_kepler_starts_with_frame_pod_not_frame_inventory);
+    RUN(test_builder_assists_only_supplied_nearby_modules);
     RUN(test_module_activation_does_not_spawn_free_worker_hull);
 }
 

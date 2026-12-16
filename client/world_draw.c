@@ -1477,21 +1477,17 @@ static void draw_module_shape(module_type_t type, float mr, float mg, float mb, 
         break;
     }
 
-    /* ---- FURNACE: Circle ---- */
     case MODULE_FURNACE: {
-        /* Filled circle hull */
-        fill_circle_local(0, 0, 28, 20, mr*0.42f, mg*0.42f, mb*0.42f, alpha);
-        /* Ore-type accent glow. Keep this commodity colored, not generic
-         * orange, so furnace role matches the hopper resource at a glance. */
-        fill_circle_local(0, 0, 24, 16, mr*0.20f, mg*0.20f, mb*0.20f, alpha*0.45f);
-        fill_circle_local(0, 0, 18, 14, mr*0.36f, mg*0.30f, mb*0.26f, alpha*0.55f);
-        fill_circle_local(0, 0, 12, 12, mr*0.62f, mg*0.48f, mb*0.34f, alpha*0.65f);
-        fill_circle_local(0, 0, 7,  10, mr*0.90f, mg*0.66f, mb*0.42f, alpha*0.80f);
-        fill_circle_local(0, 0, 3,  8,  mr*1.0f,  mg*0.82f, mb*0.56f, alpha*0.95f);
-        /* Bright hot core dot */
-        fill_circle_local(0, 0, 1.5f, 6, 1.0f, 0.95f, 0.7f, alpha*0.8f);
-        /* Bold outline */
-        outline_ngon(20, 29, mr*0.95f, mg*0.95f, mb*0.95f, alpha);
+        fill_ngon(6, 32, 0.05f, 0.10f, 0.14f, alpha);
+        outline_ngon(6, 32, 1, 0.55f, 0.36f, alpha);
+        outline_ngon(6, 26, mr, mg, mb, alpha);
+        for (int i = -1; i <= 1; ++i) {
+            float x = i*9.0f;
+            sgl_c4f(1, 0.56f, 0.36f, alpha);
+            fill_quad(x-2,-16, x+4,-3, x-1,16, x-4,2);
+            sgl_c4f(mr*0.72f, mg*0.60f, mb*0.58f, alpha);
+            fill_quad(x-1,-9, x+2,-3, x-1,9, x-2,2);
+        }
         break;
     }
 
@@ -3043,142 +3039,252 @@ static void draw_throw_preview(void) {
     }
 }
 
-static vec2 ship_cell_local_point(cell_point_t point, vec2 center) {
-    return v2(point.x - center.x, point.y - center.y);
+typedef struct { float r, g, b; } hull_ink_t;
+
+static const hull_ink_t hull_mint = {0.40f, 0.96f, 0.85f};
+static const hull_ink_t hull_amber = {1.0f, 0.79f, 0.36f};
+static const hull_ink_t hull_blue = {0.44f, 0.73f, 1.0f};
+static const hull_ink_t hull_white = {0.86f, 0.96f, 0.99f};
+static const hull_ink_t hull_dark = {0.025f, 0.08f, 0.12f};
+
+static void hull_stroke(vec2 from, vec2 to, float width, hull_ink_t ink) {
+    draw_filled_strut(from, to, width * 0.5f, ink.r, ink.g, ink.b, 1.0f);
 }
 
-static void ship_cell_hex_vertices(vec2 center, float edge, vec2 out[6]) {
-    for (int i = 0; i < 6; i++) {
-        float angle = -PI_F * 0.5f + (float)i * PI_F / 3.0f;
-        out[i] = v2_add(center, v2(cosf(angle) * edge,
-                                   sinf(angle) * edge));
-    }
-}
-
-static void ship_cell_draw_hex(vec2 center, bool reinforced,
-                               float r, float g0, float b, float alpha) {
-    vec2 vertices[6];
-    ship_cell_hex_vertices(center, CELL_EDGE_LENGTH, vertices);
-    draw_cell_face(center, vertices, 6, r, g0, b, alpha);
-    for (int i = 0; i < 6; i++) {
-        draw_finished_strut(vertices[i], vertices[(i + 1) % 6], 1.20f,
-                            r, g0, b, alpha, i);
-        draw_finished_joint(vertices[i], 1.55f, r, g0, b, alpha);
-        if (reinforced) {
-            draw_finished_strut(center, vertices[i], 1.05f,
-                                r, g0, b, alpha, 6 + i);
-        }
-    }
-    if (reinforced)
-        draw_finished_joint(center, 2.05f, r, g0, b, alpha);
-}
-
-static void ship_cell_draw_payload(vec2 center, float load,
-                                   float r, float g0, float b) {
-    if (load <= 0.0f) return;
-    int blocks = (int)ceilf(clampf(load, 0.0f, 1.0f) * 4.0f - 0.0001f);
-    float half = CELL_EDGE_LENGTH * 0.105f;
-    float offset = CELL_EDGE_LENGTH * 0.22f;
-    sgl_begin_quads();
-    sgl_c4f(r * 0.82f, g0 * 0.82f, b * 0.82f, 0.92f);
-    for (int i = 0; i < blocks; i++) {
-        float x = center.x + ((i & 1) ? offset : -offset);
-        float y = center.y + ((i & 2) ? offset : -offset);
-        sgl_v2f(x - half, y - half);
-        sgl_v2f(x + half, y - half);
-        sgl_v2f(x + half, y + half);
-        sgl_v2f(x - half, y + half);
-    }
+static void hull_facet(vec2 a, vec2 b, vec2 c, hull_ink_t ink) {
+    sgl_begin_triangles();
+    sgl_c4f(ink.r, ink.g, ink.b, 1.0f);
+    sgl_v2f(a.x, a.y); sgl_v2f(b.x, b.y); sgl_v2f(c.x, c.y);
     sgl_end();
 }
 
-static void ship_cell_draw_triangle(const cell_node_t *node, vec2 graph_center,
-                                    bool thrusting,
-                                    float hull_r, float hull_g, float hull_b,
-                                    float flame_r, float flame_g,
-                                    float flame_b) {
-    cell_point_t host_point = cell_coord_world(node->coord, CELL_EDGE_LENGTH);
-    vec2 host = ship_cell_local_point(host_point, graph_center);
-    float angle = (float)node->orientation * PI_F / 3.0f;
-    vec2 normal = v2(cosf(angle), sinf(angle));
-    vec2 tangent = v2(-normal.y, normal.x);
-    float apothem = CELL_EDGE_LENGTH * 0.8660254038f;
-    vec2 edge_center = v2_add(host, v2_scale(normal, apothem));
-    vec2 a = v2_add(edge_center, v2_scale(tangent, CELL_EDGE_LENGTH * 0.5f));
-    vec2 b = v2_sub(edge_center, v2_scale(tangent, CELL_EDGE_LENGTH * 0.5f));
-    vec2 tip = v2_add(host, v2_scale(normal, CELL_EDGE_LENGTH * 1.7320508f));
+static void hull_beacon(vec2 pos, float radius, hull_ink_t ink) {
+    draw_circle_filled(pos, radius, 8, ink.r, ink.g, ink.b, 1.0f);
+}
 
-    float r = hull_r, g0 = hull_g, bl = hull_b;
-    switch ((cell_role_t)node->role) {
-    case CELL_ROLE_ENGINE:
-        r = flame_r; g0 = flame_g; bl = flame_b;
+static void hull_jet(float base, hull_ink_t color, bool active) {
+    float length = active ? 22 + 3 * sinf((float)g.world.time * 42) : 10;
+    hull_facet(v2(base, -3), v2(base, 3), v2(base - length, 0),
+               (hull_ink_t){0.08f, 0.32f, 0.53f});
+    hull_facet(v2(base, -1.65f), v2(base, 1.65f),
+               v2(base - length * 0.72f, 0), color);
+}
+
+static void hull_pilot(hull_ink_t rim, float stroke, bool solo,
+                       bool thrusting, hull_ink_t flame) {
+    if (solo) hull_jet(0, thrusting ? flame : hull_mint, thrusting);
+    vec2 tip = v2(CELL_PILOT_LENGTH * 20, 0);
+    hull_facet(tip, v2(0, -10), v2(0, 10), hull_dark);
+    hull_facet(v2(37, 0), v2(3, 0), v2(3, 7),
+               (hull_ink_t){0.10f, 0.33f, 0.35f});
+    for (int d = -1; d <= 1; d += 2) {
+        hull_facet(v2(1, d*9.5f), v2(10, d*7.0f), v2(1, d*6.4f), hull_amber);
+        hull_stroke(v2(0, d*10.0f), tip, stroke, rim);
+        hull_stroke(v2(30, 0), v2(12, d*3.2f), stroke*0.68f, hull_white);
+        hull_stroke(v2(12, d*3.2f), v2(8, 0), stroke*0.68f, hull_white);
+    }
+    hull_stroke(v2(0, -10), v2(0, 10), stroke, rim);
+    hull_stroke(v2(6, -6), v2(6, 6), stroke*0.52f, rim);
+    hull_stroke(v2(3, -6), v2(3, 6), stroke*0.52f, rim);
+    hull_stroke(v2(1, -4), v2(1, 4), stroke, hull_amber);
+    hull_stroke(v2(13, 0), v2(25, 0), stroke, rim);
+    hull_beacon(v2(36, 0), 1, hull_white);
+}
+
+static void hull_badge(cell_role_t role, hull_ink_t ink, float pen) {
+    switch (role) {
+    case CELL_ROLE_CARGO:
+        for (int i = -1; i <= 1; ++i) {
+            float x = i*6.0f;
+            hull_stroke(v2(x, -9), v2(x, 9), 4, ink);
+            hull_stroke(v2(x, -8), v2(x, 8), 2.4f, (hull_ink_t){0.29f,0.20f,0.10f});
+            for (int d = -1; d <= 1; d += 2)
+                hull_stroke(v2(x-1, d*6.0f), v2(x+1, d*6.0f), pen, ink);
+        }
         break;
-    case CELL_ROLE_TOW:
-        r = 0.30f; g0 = 0.82f; bl = 0.76f;
+    case CELL_ROLE_FAB:
+        for (int i = 0; i < 3; ++i) {
+            sgl_push_matrix();
+            sgl_rotate(i * TWO_PI_F / 3, 0, 0, 1);
+            hull_stroke(v2(3, 3), v2(7, 7), pen*2, ink);
+            hull_stroke(v2(7, 7), v2(11, 0), pen*2, ink);
+            hull_stroke(v2(11, 0), v2(8, -6), pen*2, ink);
+            sgl_pop_matrix();
+        }
+        hull_beacon(v2(0, 0), 2.5f, ink);
         break;
-    case CELL_ROLE_WEAPON:
-        r = 0.88f; g0 = 0.46f; bl = 0.22f;
+    case CELL_ROLE_RELAY:
+    case CELL_ROLE_HUB:
+        outline_ngon(12, 8, ink.r, ink.g, ink.b, 1);
+        outline_ngon(12, 5, ink.r, ink.g, ink.b, 1);
+        hull_beacon(v2(0, 0), 2, hull_white);
         break;
-    case CELL_ROLE_SENSOR:
-        r = 0.36f; g0 = 0.66f; bl = 0.92f;
+    case CELL_ROLE_BERTH:
+        for (int d = -1; d <= 1; d += 2) {
+            hull_stroke(v2(8, d*8.0f), v2(-8, d*8.0f), pen*1.5f, ink);
+            hull_stroke(v2(1, d*3.0f), v2(-3, 0), pen, hull_mint);
+        }
+        hull_stroke(v2(-8, 8), v2(-8, -8), pen*1.5f, ink);
+        hull_stroke(v2(10, 0), v2(-3, 0), pen, hull_mint);
         break;
     default:
+        for (int d = -1; d <= 1; d += 2) {
+            hull_stroke(v2(9, 0), v2(-6, d*7.0f), pen*1.35f, ink);
+            hull_stroke(v2(-6, d*7.0f), v2(-2, 0), pen*1.35f, ink);
+        }
+        hull_beacon(v2(1, 0), 1.35f, hull_white);
         break;
-    }
-
-    vec2 triangle[3] = {a, b, tip};
-    vec2 triangle_center = v2_scale(v2_add(v2_add(a, b), tip), 1.0f / 3.0f);
-    draw_cell_face(triangle_center, triangle, 3, r, g0, bl, 0.96f);
-    for (int i = 0; i < 3; i++) {
-        draw_finished_strut(triangle[i], triangle[(i + 1) % 3], 1.10f,
-                            r, g0, bl, 0.98f, i);
-        draw_finished_joint(triangle[i], 1.40f, r, g0, bl, 0.96f);
-    }
-
-    if (thrusting && node->role == CELL_ROLE_ENGINE) {
-        float flicker = 7.0f + sinf((float)g.world.time * 42.0f + host.x) * 2.0f;
-        vec2 exhaust = v2_add(tip, v2_scale(normal, flicker));
-        vec2 e0 = v2_add(tip, v2_scale(tangent, 3.0f));
-        vec2 e1 = v2_sub(tip, v2_scale(tangent, 3.0f));
-        float cue_prev = world_signal_visual_enter_cue();
-        sgl_begin_triangles();
-        sgl_c4f(flame_r, flame_g, flame_b, 0.86f);
-        sgl_v2f(e0.x, e0.y); sgl_v2f(e1.x, e1.y);
-        sgl_v2f(exhaust.x, exhaust.y);
-        sgl_end();
-        world_signal_visual_leave_cue(cue_prev);
     }
 }
 
-static void draw_ship_cell_graph(const ship_t *ship, bool thrusting,
-                                 float hull_r, float hull_g, float hull_b,
-                                 float flame_r, float flame_g, float flame_b) {
-    cell_graph_t graph;
-    if (!ship_cell_graph(ship, &graph)) return;
-    vec2 center = ship_cell_center_of_mass(ship);
-    float cargo_remaining = ship_total_cargo(ship);
+static void hull_volume(const cell_node_t *node, hull_ink_t rim,
+                        float pen, float load, bool fine) {
+    cell_role_t role = (cell_role_t)node->role;
+    hull_ink_t ink = rim;
+    if (role == CELL_ROLE_CARGO) ink = hull_amber;
+    if (role == CELL_ROLE_FAB) ink = hull_blue;
+    if (role == CELL_ROLE_BERTH) ink = hull_white;
+    if (role == CELL_ROLE_RELAY) ink = (hull_ink_t){0.78f,0.61f,1};
+    fill_ngon(6, 20, 0.045f, 0.11f, 0.16f, 1);
+    fill_ngon(6, 13, hull_dark.r, hull_dark.g, hull_dark.b, 1);
+    int loaded = (int)ceilf(load * 6 - 0.0001f);
+    for (int i = 0; i < 6; ++i) {
+        sgl_push_matrix();
+        sgl_rotate(i * PI_F / 3, 0, 0, 1);
+        hull_stroke(v2(17.32f,-10), v2(17.32f,10), pen, ink);
+        if (fine) {
+            sgl_c4f(0.13f,0.23f,0.29f,1);
+            fill_quad(16,-8,16,8,12,5,12,-5);
+            hull_stroke(v2(11.25f,-6.5f), v2(11.25f,6.5f), pen*0.5f, ink);
+            hull_beacon(v2(15,-7), 0.53f, hull_white);
+        }
+        if (i < loaded || fine)
+            hull_stroke(v2(14.5f,-4.5f), v2(14.5f,4.5f),
+                        i < loaded ? 2.7f : 0.75f, i < loaded ? rim : ink);
+        sgl_pop_matrix();
+    }
+    hull_badge(role, ink, pen);
+}
 
-    for (uint8_t i = 0; i < graph.count; i++) {
-        const cell_node_t *node = &graph.nodes[i];
-        if (node->shape == CELL_SHAPE_TRIANGLE) continue;
-        cell_point_t point = cell_coord_world(node->coord, CELL_EDGE_LENGTH);
-        vec2 local = ship_cell_local_point(point, center);
-        ship_cell_draw_hex(local, node->shape == CELL_SHAPE_REINFORCED_HEX,
-                           hull_r, hull_g, hull_b, 0.96f);
-        int capacity = cell_shape_payload_capacity((cell_shape_t)node->shape);
-        float held = fminf(cargo_remaining, (float)capacity);
-        cargo_remaining -= held;
-        ship_cell_draw_payload(local,
-                               capacity > 0 ? held / (float)capacity : 0.0f,
-                               hull_r, hull_g, hull_b);
+static void hull_fitting(cell_role_t role, float pen, bool thrusting,
+                         hull_ink_t flame) {
+    bool drive = role == CELL_ROLE_ENGINE;
+    hull_ink_t ink = drive ? hull_blue : role == CELL_ROLE_BRACE ? hull_mint : hull_amber;
+    hull_facet(v2(0,-10), v2(0,10), v2(17.32f,0), hull_dark);
+    hull_stroke(v2(0,-10), v2(0,10), pen, ink);
+    for (int d = -1; d <= 1; d += 2) {
+        hull_stroke(v2(0,d*10.0f), v2(17.32f,0), pen, ink);
+        if (!drive) hull_stroke(v2(3,d*5.0f), v2(12,0), pen, ink);
     }
-    for (uint8_t i = 0; i < graph.count; i++) {
-        const cell_node_t *node = &graph.nodes[i];
-        if (node->shape != CELL_SHAPE_TRIANGLE) continue;
-        ship_cell_draw_triangle(node, center, thrusting,
-                                hull_r, hull_g, hull_b,
-                                flame_r, flame_g, flame_b);
+    if (drive) {
+        hull_stroke(v2(3,-6), v2(3,6), pen, hull_white);
+        hull_stroke(v2(6,-4), v2(6,4), pen, hull_white);
+        sgl_push_matrix();
+        sgl_rotate(PI_F, 0, 0, 1);
+        hull_jet(-10, thrusting ? flame : hull_blue, thrusting);
+        sgl_pop_matrix();
+    } else if (role != CELL_ROLE_BRACE) {
+        hull_beacon(v2(12,0), 1.65f, hull_white);
     }
+}
+
+static bool hull_is_pilot(const cell_node_t *node) {
+    return node->role == CELL_ROLE_CONTROL ||
+           (node->role == CELL_ROLE_TOW && node->orientation == 0);
+}
+
+static vec2 hull_part_origin(const cell_graph_t *graph, const cell_node_t *node,
+                             float *angle) {
+    cell_point_t p = cell_coord_world(node->coord, 20);
+    vec2 pos = v2(p.x, p.y);
+    *angle = 0;
+    if (node->shape != CELL_SHAPE_TRIANGLE) return pos;
+    if (node->role == CELL_ROLE_CONTROL) return v2(-14, 0);
+    if (graph->kind == CELL_LAYOUT_LIGHT_FREIGHTER && hull_is_pilot(node))
+        pos.x = cell_coord_world(graph->nodes[2].coord, 20).x;
+    *angle = node->orientation * PI_F / 3;
+    return v2_add(pos, v2_scale(v2_from_angle(*angle), 17.320508f));
+}
+
+static void hull_draw(const cell_graph_t *graph, hull_class_t hull, float cargo, bool thrusting,
+                      hull_ink_t rim, hull_ink_t flame, float pixels_per_edge) {
+    float pen = clampf(22 / fmaxf(1, pixels_per_edge), 1.04f, 2.35f);
+    for (int i = 0; i < graph->count; ++i) {
+        const cell_node_t *node = &graph->nodes[i];
+        float angle;
+        vec2 pos = hull_part_origin(graph, node, &angle);
+        sgl_push_matrix();
+        sgl_translate(pos.x, pos.y, 0);
+        sgl_rotate(angle, 0, 0, 1);
+        if (node->shape != CELL_SHAPE_TRIANGLE) {
+            float cap = (float)cell_node_payload_capacity(graph, node);
+            float units = fminf(cargo, cap);
+            cargo -= units;
+            hull_volume(node, rim, pen, cap > 0 ? units / cap : 0,
+                        pixels_per_edge > 16);
+        } else if (ship_hull_grade(hull) >= 0 && hull_is_pilot(node)) {
+            hull_pilot(rim, pen*1.15f, graph->count == 1, thrusting, flame);
+        } else {
+            cell_role_t role = (cell_role_t)node->role;
+            bool forward_trim = role == CELL_ROLE_BRACE &&
+                ((graph->kind == CELL_LAYOUT_HAULER_2 && node->coord.q == 0) ||
+                 node->orientation == 1 || node->orientation == 5);
+            hull_fitting(forward_trim ? CELL_ROLE_TOW : role, pen, thrusting, flame);
+        }
+        sgl_pop_matrix();
+    }
+}
+
+void draw_hull_preview(hull_class_t hull, float cx, float cy,
+                       float width, float height) {
+    cell_graph_t graph;
+    if (width <= 0 || height <= 0 ||
+        !cell_graph_authored(ship_cell_layout_kind(hull), &graph)) return;
+    vec2 low = v2(1e4f, 1e4f), high = v2(-1e4f, -1e4f);
+    for (int i = 0; i < graph.count; ++i) {
+        const cell_node_t *node = &graph.nodes[i];
+        float angle;
+        vec2 base = hull_part_origin(&graph, node, &angle);
+        vec2 lo = v2_sub(base, v2(17.32f,20));
+        vec2 hi = v2_add(base, v2(17.32f,20));
+        if (node->shape == CELL_SHAPE_TRIANGLE) {
+            vec2 n = v2_from_angle(angle);
+            vec2 extent = v2(fabsf(n.y)*10, fabsf(n.x)*10);
+            bool pilot = ship_hull_grade(hull) >= 0 && hull_is_pilot(node);
+            vec2 tip = v2_add(base, v2_scale(n, pilot ? CELL_PILOT_LENGTH*20 : 20));
+            lo = v2(fminf(base.x-extent.x,tip.x), fminf(base.y-extent.y,tip.y));
+            hi = v2(fmaxf(base.x+extent.x,tip.x), fmaxf(base.y+extent.y,tip.y));
+            if (graph.count == 1) lo.x -= 10;
+        }
+        low = v2(fminf(low.x,lo.x), fminf(low.y,lo.y));
+        high = v2(fmaxf(high.x,hi.x), fmaxf(high.y,hi.y));
+    }
+    vec2 middle = v2_scale(v2_add(low, high), 0.5f);
+    float scale = fminf(width / (high.y-low.y+4), height / (high.x-low.x+4));
+    sgl_push_matrix();
+    sgl_translate(cx, cy, 0);
+    sgl_rotate(-PI_F*0.5f, 0, 0, 1);
+    sgl_scale(scale, -scale, 1);
+    sgl_translate(-middle.x, -middle.y, 0);
+    hull_draw(&graph, hull, 0, false, hull_mint, hull_blue, 20*scale);
+    sgl_pop_matrix();
+}
+
+static void draw_ship_cell_graph(const ship_t *ship, hull_class_t hull,
+                                 bool thrusting, hull_ink_t rim, hull_ink_t flame) {
+    cell_graph_t graph;
+    if (!cell_graph_authored(ship_cell_layout_kind(hull), &graph)) return;
+    vec2 center;
+    if (ship) {
+        center = ship_cell_center_of_mass(ship);
+    } else {
+        cell_point_t point = cell_graph_center_of_mass(&graph);
+        center = v2(point.x, point.y);
+    }
+    sgl_translate(-center.x, -center.y, 0);
+    sgl_scale(CELL_EDGE_LENGTH / 20, CELL_EDGE_LENGTH / 20, 1);
+    float pixels = CELL_EDGE_LENGTH * ui_window_width() / fmaxf(1, 2*g_cam_half_w);
+    hull_draw(&graph, hull, ship ? ship_total_cargo(ship) : 0, thrusting, rim, flame, pixels);
 }
 
 void draw_ship(void) {
@@ -3191,10 +3297,7 @@ void draw_ship(void) {
     sgl_translate(LOCAL_PLAYER.ship->pos.x, LOCAL_PLAYER.ship->pos.y, 0.0f);
     sgl_rotate(LOCAL_PLAYER.ship->angle, 0.0f, 0.0f, 1.0f);
 
-    /* Ship body tint: signal-blue player livery when empty, blending toward
-     * the manifest's grade-weighted color as cargo fills. Same helper drives
-     * NPC hulls and future inspect chips so rarity reads consistently. */
-    const float hull_base_r = 0.30f, hull_base_g = 0.56f, hull_base_b = 0.64f;
+    const float hull_base_r = hull_mint.r, hull_base_g = hull_mint.g, hull_base_b = hull_mint.b;
     float tr = hull_base_r, tg = hull_base_g, tb = hull_base_b;
     {
         const ship_t *s = LOCAL_PLAYER.ship;
@@ -3220,8 +3323,8 @@ void draw_ship(void) {
     } else {
         fr = 1.00f; fg = 0.74f; fb = 0.24f;
     }
-    draw_ship_cell_graph(LOCAL_PLAYER.ship, g.thrusting,
-                         tr, tg, tb, fr, fg, fb);
+    draw_ship_cell_graph(LOCAL_PLAYER.ship, LOCAL_PLAYER.ship->hull_class,
+                         g.thrusting, (hull_ink_t){tr,tg,tb}, (hull_ink_t){fr,fg,fb});
 
     sgl_pop_matrix();
     world_signal_visual_leave_cue(ship_sat_prev);
@@ -3363,9 +3466,8 @@ void draw_npc_ship(const npc_ship_t* npc) {
     sgl_push_matrix();
     sgl_translate(npc->ship->pos.x, npc->ship->pos.y, 0.0f);
     sgl_rotate(npc->ship->angle, 0.0f, 0.0f, 1.0f);
-    draw_ship_cell_graph(npc->ship, npc->thrusting,
-                         hull_r, hull_g, hull_b,
-                         1.0f, 0.60f, 0.15f);
+    draw_ship_cell_graph(npc->ship, npc->ship->hull_class, npc->thrusting,
+                         (hull_ink_t){hull_r,hull_g,hull_b}, hull_amber);
 
     sgl_pop_matrix();
 }
@@ -4141,7 +4243,6 @@ void draw_compass_ring(void) {
     world_signal_visual_leave_cue(cue_prev);
 }
 
-/* --- Multiplayer: draw remote players as colored triangles --- */
 void draw_remote_players(void) {
     if (!g.net_authority_enabled) return;
     const NetPlayerState* players = net_get_interpolated_players();
@@ -4179,12 +4280,10 @@ void draw_remote_players(void) {
         bool thrusting = (players[i].flags & 1) != 0;
         bool mining = (players[i].flags & 2) != 0;
         bool tractor_on = (players[i].flags & 16) != 0;
-        /* Compute tractor range from level (mirrors ship_tractor_range).
-         * Remote snapshots don't carry hull class yet; networked player
-         * ships are currently the default miner hull. */
-        float base_range = 150.0f;
+        hull_class_t hull = players[i].hull_class;
+        float base_range = hull_def_for_class(hull)->tractor_range;
         float tr = base_range + (float)players[i].tractor_level * SHIP_TRACTOR_UPGRADE_STEP;
-        float render_radius = tractor_on ? tr : 50.0f;
+        float render_radius = tractor_on ? tr : 105.0f;
         if (players[i].towed_count > 0 && render_radius < tr * 1.5f)
             render_radius = tr * 1.5f;
         if (!on_screen(players[i].x, players[i].y, render_radius)) continue;
@@ -4193,37 +4292,7 @@ void draw_remote_players(void) {
         sgl_translate(players[i].x, players[i].y, 0.0f);
         sgl_rotate(players[i].angle, 0.0f, 0.0f, 1.0f);
 
-        /* Thrust flame */
-        if (thrusting) {
-            float flicker = 10.0f + sinf((float)g.world.time * 42.0f + (float)i * 7.0f) * 3.0f;
-            sgl_c4f(1.0f, 0.74f, 0.24f, 0.9f);
-            sgl_begin_triangles();
-            sgl_v2f(-12.0f, 0.0f);
-            sgl_v2f(-26.0f - flicker, 6.0f);
-            sgl_v2f(-26.0f - flicker, -6.0f);
-            sgl_end();
-        }
-
-        /* Hull */
-        sgl_c4f(cr, cg, cb, 0.9f);
-        sgl_begin_triangles();
-        sgl_v2f(22.0f, 0.0f);
-        sgl_v2f(-14.0f, 12.0f);
-        sgl_v2f(-14.0f, -12.0f);
-        sgl_end();
-
-        /* Cockpit */
-        sgl_c4f(cr * 0.3f, cg * 0.3f, cb * 0.3f, 1.0f);
-        sgl_begin_triangles();
-        sgl_v2f(8.0f, 0.0f);
-        sgl_v2f(-5.0f, 5.5f);
-        sgl_v2f(-5.0f, -5.5f);
-        sgl_end();
-
-        /* Wing struts */
-        draw_segment(v2(-9.0f, 8.0f), v2(-15.0f, 17.0f), cr * 0.7f, cg * 0.7f, cb * 0.7f, 0.85f);
-        draw_segment(v2(-9.0f, -8.0f), v2(-15.0f, -17.0f), cr * 0.7f, cg * 0.7f, cb * 0.7f, 0.85f);
-
+        draw_ship_cell_graph(NULL, hull, thrusting, (hull_ink_t){cr,cg,cb}, hull_amber);
         sgl_pop_matrix();
 
         /* Callsign label above ship */
@@ -5267,6 +5336,18 @@ void draw_cargo_pods(void) {
 
         sgl_pop_matrix();
 
+        int station, module;
+        if (pod->commodity == COMMODITY_FRAME && pod->quantity &&
+            !pod->custody_station &&
+            cargo_pod_module_tractor_indices(pod, &station, &module) &&
+            station >= 0 && station < MAX_STATIONS && module >= 0 &&
+            module < g.world.stations[station].module_count &&
+            g.world.stations[station].modules[module].type == MODULE_FURNACE) {
+            vec2 lock = v2_add(pod->pos, v2(visual_radius + 6, 0));
+            draw_circle_outline(v2_add(lock, v2(0, 3)), 3, 12, 1, 0.79f, 0.36f, 1);
+            draw_rect_centered(lock, 4, 3, 1, 0.79f, 0.36f, 1);
+            draw_rect_centered(lock, 0.85f, 1.6f, 0.04f, 0.09f, 0.12f, 1);
+        }
         bool scan_reveal =
             LOCAL_PLAYER.scan_active &&
             LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD &&

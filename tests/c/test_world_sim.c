@@ -771,7 +771,7 @@ TEST(test_player_init_ignores_foreign_bound_asset) {
     ASSERT_EQ_INT(claimed->operator_slot, 0);
 }
 
-TEST(test_player_init_clears_stale_binding_when_waiting_for_hull) {
+TEST(test_player_init_issues_personal_triangle_without_claiming_foreign_hull) {
     WORLD_DECL;
     world_reset(&w);
     server_player_t *sp = &w.players[0];
@@ -791,28 +791,27 @@ TEST(test_player_init_clears_stale_binding_when_waiting_for_hull) {
         ASSERT(test_destroy_stored_station_loaners(&w, s) > 0);
     ASSERT_EQ_INT(world_station_stored_hull_count(&w, 0, HULL_CLASS_MINER), 0);
 
-    int frames = 0, lasers = 0, tractors = 0;
-    ASSERT(shipyard_hull_cost(HULL_CLASS_MINER, &frames, &lasers, &tractors));
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_FRAME, frames, NULL) == frames);
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_LASER_MODULE, lasers, NULL) == lasers);
-    ASSERT(station_finished_mint(&w.stations[1], COMMODITY_TRACTOR_MODULE, tractors, NULL) == tractors);
-    ASSERT(test_anchor_station_legacy_cargo(&w, 1));
     int asset_count_before = test_active_ship_asset_count(&w);
 
     player_init_ship(sp, &w);
 
-    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before);
-    ASSERT_EQ_INT(sp->ship_asset_id, SHIP_ASSET_ID_NONE);
+    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before + 1);
+    ship_asset_t *pilot = world_ship_asset_by_id(&w, sp->ship_asset_id);
+    ASSERT(pilot && !pilot->loaner && pilot->ship == sp->ship);
+    ASSERT(actor_principal_equal(&pilot->owner_principal, &player_owner));
+    ASSERT(player_issue_triangle(&w, sp));
+    ASSERT_EQ_INT(sp->ship_asset_id, pilot->asset_id);
+    ASSERT_EQ_INT(test_active_ship_asset_count(&w), asset_count_before + 1);
     ASSERT(sp->docked);
     ASSERT_EQ_INT(sp->current_station, 0);
     ASSERT_EQ_INT(sp->nearby_station, 0);
-    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_MINER);
-    ASSERT_EQ_FLOAT(sp->ship->hull, 0.0f, 0.001f);
+    ASSERT_EQ_INT(sp->ship->hull_class, HULL_CLASS_TRIANGLE);
+    ASSERT_EQ_FLOAT(sp->ship->hull, ship_max_hull(sp->ship), 0.001f);
     ASSERT_EQ_INT(foreign->status, SHIP_ASSET_STATUS_STORED);
     ASSERT_EQ_INT(foreign->operator_kind, SHIP_ASSET_OPERATOR_NONE);
     ASSERT(actor_principal_equal(
         &foreign->owner_principal, &foreign_owner));
-    ASSERT(test_has_station_hull_request(&w, 0, HULL_CLASS_MINER));
+    ASSERT(!test_has_station_hull_request(&w, 0, HULL_CLASS_MINER));
 }
 
 TEST(test_player_reconnect_transfer_moves_ship_asset_binding) {
@@ -3738,6 +3737,30 @@ TEST(test_tractor_feedback_scaffold_uses_smaller_pickup_range) {
     ASSERT_EQ_INT(player_tractor_feedback(&w, sp).kind, TRACTOR_FEEDBACK_READY);
     world_sim_step(&w, SIM_DT);
     ASSERT_EQ_INT(sp->ship->towed_scaffold, 0);
+}
+
+TEST(test_tender_picks_up_four_pods_and_leaves_the_fifth) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    vec2 pos = v2_add(w.stations[0].pos, v2(1100.0f, 0.0f));
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, pos);
+    ASSERT(sp != NULL);
+    sp->ship->hull_class = HULL_CLASS_TENDER;
+    int pods[5];
+    const commodity_t cargo[] = {COMMODITY_FRAME, COMMODITY_FERRITE_INGOT,
+        COMMODITY_CUPRITE_INGOT, COMMODITY_CRYSTAL_INGOT, COMMODITY_REPAIR_KIT};
+    for (int i = 0; i < 5; ++i) {
+        vec2 offset = v2_scale(v2_from_angle(i * TWO_PI_F / 5), 100.0f);
+        pods[i] = test_spawn_exact_pod(&w, v2_add(pos, offset), cargo[i], 1);
+        ASSERT(pods[i] >= 0);
+    }
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(sp->ship->towed_pod_count, 4);
+    ASSERT_EQ_INT(ship_tow_body_space(sp->ship), 0);
+    for (int i = 0; i < 5; ++i)
+        ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pods[i]]), i < 4 ? 0 : -1);
 }
 
 TEST(test_tow_capacity_counts_pods_against_fragment_pickup) {
@@ -13149,7 +13172,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_token_only_session_claims_loaner_without_durable_ownership);
     RUN(test_player_init_bound_asset_preserves_custody_station);
     RUN(test_player_init_ignores_foreign_bound_asset);
-    RUN(test_player_init_clears_stale_binding_when_waiting_for_hull);
+    RUN(test_player_init_issues_personal_triangle_without_claiming_foreign_hull);
     RUN(test_player_reconnect_transfer_moves_ship_asset_binding);
     RUN(test_ship_asset_sync_rejects_non_world_player_pointer);
     RUN(test_server_player_clear_transient_input_resets_spawn_motion);
@@ -13206,6 +13229,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_claimed_raw_contract_rejects_other_player_fragment_delivery);
     RUN(test_claimed_manifest_contract_rejects_other_player_before_receipt_append);
     RUN(test_hauler_tractor_collects_loose_cargo_and_fragment);
+    RUN(test_tender_picks_up_four_pods_and_leaves_the_fifth);
     RUN(test_tow_capacity_counts_pods_against_fragment_pickup);
     RUN(test_tow_capacity_counts_fragments_against_pod_pickup);
     RUN(test_gas_rich_asteroid_emits_gas_pod);

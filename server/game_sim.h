@@ -1286,6 +1286,7 @@ bool server_dispatch_handoff_present(
     server_handoff_result_sink_fn result_sink,
     void *result_user);
 void player_init_ship(server_player_t *sp, world_t *w);
+bool player_issue_triangle(world_t *w, server_player_t *sp);
 void world_player_runtime_slot_reset(world_t *w, int player_slot);
 /*
  * Discard a proof-complete recovery claimant before it is published. The
@@ -1529,6 +1530,7 @@ typedef struct {
 } shipyard_bill_t;
 
 bool shipyard_hull_bill(hull_class_t hull_class, shipyard_bill_t *out_bill);
+bool shipyard_bill_for_ship(const ship_t *ship, hull_class_t target, shipyard_bill_t *out);
 /* Compatibility projection for callers that only display the legacy three
  * materials. New commission code must use shipyard_hull_bill(). */
 bool shipyard_hull_cost(hull_class_t hull_class, int *out_frames,

@@ -53,6 +53,11 @@ TEST(test_authored_cell_layouts_use_one_connected_grammar) {
         [CELL_LAYOUT_STATION_HUB_7] = 7,
         [CELL_LAYOUT_CARGO_DRONE] = 4,
         [CELL_LAYOUT_LASER_DRONE] = 3,
+        [CELL_LAYOUT_TRIANGLE] = 1,
+        [CELL_LAYOUT_HAULER_2] = 8,
+        [CELL_LAYOUT_BUILDER] = 9,
+        [CELL_LAYOUT_TENDER] = 15,
+        [CELL_LAYOUT_HEAVY] = 15,
     };
     for (int kind = CELL_LAYOUT_TUG; kind < CELL_LAYOUT_COUNT; kind++) {
         cell_graph_t graph;

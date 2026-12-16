@@ -144,7 +144,7 @@ bool station_production_summary(char *out, size_t out_size);
 bool station_credit_perception_summary(char *out, size_t out_size);
 bool station_remembered_work_summary(char *out, size_t out_size);
 void station_panel_sample_current(input_intent_t *intent);
-enum { YARD_HULL_COUNT = 6, YARD_KIT_COUNT = 9 };
+enum { YARD_HULL_COUNT = 10, YARD_KIT_COUNT = 9 };
 typedef struct {
     sapp_keycode key;
     hull_class_t hull;
