@@ -1386,19 +1386,32 @@ static void draw_storage_stack(float alpha, bool detailed) {
     }
 }
 
-static void draw_intake(float alpha, bool detailed, bool dock) {
+static void draw_intake(float alpha, bool detailed) {
     const glyph_ink_t pale = {0.86f, 0.96f, 0.99f, alpha};
     const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
     float width = detailed ? 1.35f : 2.25f;
     for (int i = -1; i <= 1; i += 2) {
         glyph_line(i*8.0f, -6.8f, i*8.0f, 8.2f, width, pale);
         if (detailed) glyph_line(i*5.0f, -5, i*5.0f, 5, 1.1f, pale);
-        if (dock) glyph_line(i*8.0f, -6.8f, i*4.0f, -6.8f, width, pale);
         glyph_line(i*2.9f, -2.4f, 0, 1.3f, width, mint);
     }
     glyph_line(-8.5f, 7.5f, 8.5f, 7.5f, width, pale);
     if (detailed) glyph_line(-5.5f, 4.7f, 5.5f, 4.7f, 1.1f, pale);
     glyph_line(0, -10.5f, 0, 1.2f, width, mint);
+}
+
+static void draw_dock(float alpha, bool detailed) {
+    const glyph_ink_t ice = {0.84f, 0.96f, 1, alpha};
+    const glyph_ink_t mint = {0.25f, 1, 0.82f, alpha};
+    float width = detailed ? 1.4f : 2.2f;
+    for (int i = -1; i <= 1; i += 2) {
+        glyph_line(i*9, -5, i*9, 6, width, ice);
+        glyph_line(i*9, -5, i*6, -8, width, ice);
+        glyph_line(i*9, 6, i*6, 9, width, ice);
+        glyph_line(i*5.2f, 6, 0, -8, width, mint);
+        glyph_line(i*5.2f, 6, 0, 3, width, mint);
+    }
+    if (detailed) glyph_line(0, -1, 0, 1, 1.5f, ice);
 }
 
 static void draw_relay(float alpha, bool detailed) {
@@ -1417,7 +1430,7 @@ static void draw_relay(float alpha, bool detailed) {
     fill_ngon(8, 2.6f, violet.r, violet.g, violet.b, alpha);
 }
 
-static void draw_fabricator(module_type_t type, float alpha, bool detailed, glyph_ink_t accent) {
+static void draw_fabricator(module_type_t type, float alpha, bool detailed) {
     const glyph_ink_t ice = {0.44f, 0.75f, 1, alpha};
     const glyph_ink_t steel = {0.12f, 0.26f, 0.38f, alpha};
     if (type == MODULE_FRAME_PRESS) {
@@ -1427,6 +1440,36 @@ static void draw_fabricator(module_type_t type, float alpha, bool detailed, glyp
             if (detailed) glyph_line(i*7.0f, -6, i*7.0f, 6, 2, steel);
         }
         glyph_line(-2, 0, 2, 0, 5, (glyph_ink_t){1,0.78f,0.35f,alpha});
+        return;
+    }
+    if (type == MODULE_ENGINE_FAB) {
+        const glyph_ink_t glow = {1, 0.62f, 0.32f, alpha};
+        for (int side = -1; side <= 1; side += 2) {
+            glyph_line(0, -9, side*7, -3, 2.5f, ice);
+            glyph_line(0, -3, side*7, 3, 2.5f, ice);
+            glyph_line(side*4, 4, side*4, 8, 1.7f, glow);
+        }
+        glyph_line(0, 2, 0, 10, 2, glow);
+        return;
+    }
+    if (type == MODULE_TRACTOR_FAB) {
+        const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
+        for (int side = -1; side <= 1; side += 2) {
+            glyph_line(side*10, -5, side*5, 0, 2, mint);
+            glyph_line(side*10, 5, side*5, 0, 2, mint);
+            glyph_line(side*6, -9, side*3, -5, 1.5f, ice);
+            glyph_line(side*6, 9, side*3, 5, 1.5f, ice);
+        }
+        fill_ngon(4, 3, mint.r, mint.g, mint.b, alpha);
+        return;
+    }
+    if (type == MODULE_LASER_FAB) {
+        const glyph_ink_t beam = {1, 0.62f, 0.51f, alpha};
+        glyph_line(-7, 7, 7, -7, 2.5f, beam);
+        for (int side = -1; side <= 1; side += 2) {
+            glyph_line(side*7, -11, side*11, -7, 2, ice);
+            glyph_line(side*2, side*7, side*7, side*2, 2, ice);
+        }
         return;
     }
     sgl_push_matrix();
@@ -1443,24 +1486,20 @@ static void draw_fabricator(module_type_t type, float alpha, bool detailed, glyp
     }
     sgl_pop_matrix();
     fill_ngon(8, 3.1f, ice.r, ice.g, ice.b, alpha);
-    if (type == MODULE_SHIPYARD)
-        fill_ngon(3, 2.6f, 0.86f, 1, 1, alpha);
-    else
-        fill_ngon(6, 2, accent.r, accent.g, accent.b, alpha);
+    fill_ngon(3, 2.6f, 0.86f, 1, 1, alpha);
 }
 
-static void draw_module_glyph(module_type_t type, bool storage, bool detailed,
-                              float alpha, glyph_ink_t accent) {
+static void draw_module_glyph(module_type_t type, bool storage, bool detailed, float alpha) {
     switch (type) {
     case MODULE_FURNACE:
         draw_furnace_vanes(alpha, detailed);
         break;
     case MODULE_HOPPER:
         if (storage) draw_storage_stack(alpha, detailed);
-        else draw_intake(alpha, detailed, false);
+        else draw_intake(alpha, detailed);
         break;
     case MODULE_DOCK:
-        draw_intake(alpha, detailed, true);
+        draw_dock(alpha, detailed);
         break;
     case MODULE_SIGNAL_RELAY:
         draw_relay(alpha, detailed);
@@ -1472,7 +1511,7 @@ static void draw_module_glyph(module_type_t type, bool storage, bool detailed,
         break;
     }
     default:
-        draw_fabricator(type, alpha, detailed, accent);
+        draw_fabricator(type, alpha, detailed);
         break;
     }
 }
@@ -1630,6 +1669,15 @@ static void draw_station_arm(const geom_corridor_t *arm, bool far, float alpha) 
     draw_filled_strut(left, v2_add(arm->b, side), 0.82f, 0.24f, 0.47f, 0.59f, alpha);
     draw_filled_strut(right, v2_sub(arm->b, side), 0.82f, 0.24f, 0.47f, 0.59f, alpha);
     if (far) return;
+    if (length < 3.0f * STATION_MODULE_COL_RADIUS) {
+        vec2 cross = v2_scale(side, 0.74f);
+        vec2 mid = v2_scale(v2_add(arm->a, arm->b), 0.5f);
+        draw_filled_strut(v2_sub(mid, cross), v2_add(mid, cross),
+                          2.3f, 0.19f, 0.38f, 0.44f, alpha);
+        draw_filled_strut(v2_sub(mid, cross), v2_add(mid, cross),
+                          0.65f, 0.41f, 0.84f, 0.81f, alpha);
+        return;
+    }
     int bays = (int)ceilf(length / (CELL_EDGE_LENGTH * 1.42f));
     for (int i = 1; i <= bays; i++) {
         vec2 p = v2_add(arm->a, v2_scale(axis, (float)i / (float)bays));
@@ -1742,7 +1790,7 @@ static void draw_station_cell_icon(const station_t *station,
     sgl_push_matrix();
     sgl_translate(center.x, center.y, 0.0f);
     sgl_scale(visual_scale, -visual_scale, 1.0f);
-    draw_module_glyph(module->type, storage, detailed, accent.a, accent);
+    draw_module_glyph(module->type, storage, detailed, accent.a);
     if (detailed && (module->type == MODULE_HOPPER || module->type == MODULE_FURNACE))
         glyph_line(-2.5f, 10, 2.5f, 10, 1.35f, accent);
     sgl_pop_matrix();
@@ -1767,9 +1815,13 @@ static void draw_industry_plate(vec2 center, float radius, const station_module_
                 r = 1.0f; g0 = 0.77f; b = 0.30f;
                 break;
             }
-            /* fall through */
-        case MODULE_DOCK:
             r = 0.85f; g0 = 0.95f; b = 1.0f;
+            break;
+        case MODULE_DOCK:
+            r = 0.46f; g0 = 0.98f; b = 0.82f;
+            break;
+        case MODULE_REPAIR_BAY:
+            r = 0.48f; g0 = 0.95f; b = 0.57f;
             break;
         case MODULE_SIGNAL_RELAY:
             r = 0.76f; g0 = 0.53f; b = 1.0f;
@@ -1814,40 +1866,8 @@ static void draw_industry_plate(vec2 center, float radius, const station_module_
     draw_circle_filled(center, radius * 0.105f, 8, 0.91f, 0.99f, 1.0f, alpha);
 }
 
-static void draw_industry_hub(const station_t *station, bool far, float alpha) {
-    float size = fmaxf(11.0f, (station->radius + 4.0f) * 0.39f);
-    bool yard = station_has_module(station, MODULE_SHIPYARD);
-    bool furnace = station_has_module(station, MODULE_FURNACE);
-    for (int i = 0; i < 6; i++) {
-        float a = (float)i * PI_F / 3.0f + PI_F / 6.0f;
-        vec2 radial = v2_from_angle(a);
-        vec2 c = v2_add(station->pos, v2_scale(radial, size * 1.78f));
-        glyph_ink_t ink = {0.35f, 0.68f, 0.84f, alpha};
-        if (i == 4) ink = (glyph_ink_t){0.74f, 0.52f, 1, alpha};
-        else if (i == 3 || i == 5)
-            ink = (glyph_ink_t){1, furnace && !yard ? 0.52f : 0.75f, 0.27f, alpha};
-        else if (i != 1 || !yard)
-            ink = (glyph_ink_t){0.59f, 0.86f, 0.91f, alpha};
-        draw_circle_filled(c, size, 6, 0.026f, 0.077f, 0.121f, alpha);
-        draw_circle_outline(c, size, 6, ink.r, ink.g, ink.b, alpha * 0.84f);
-        if (far) continue;
-        draw_circle_outline(c, size * 0.78f, 6, ink.r, ink.g, ink.b, alpha * 0.46f);
-        if (i == 1 || i == 4) {
-            draw_circle_outline(c, size * 0.47f, 12, ink.r, ink.g, ink.b, alpha);
-            draw_circle_filled(c, size * 0.18f, 6, ink.r, ink.g, ink.b, alpha);
-        } else {
-            for (int j = -1; j <= 1; j++) {
-                float y = c.y + j * size * 0.29f;
-                float w = size * (j == 0 ? 0.54f : 0.41f);
-                glyph_line(c.x - w, y, c.x + w, y, 1.45f, ink);
-            }
-        }
-    }
-    draw_industry_plate(station->pos, size, NULL, far, alpha);
-}
-
-static void draw_station_perimeter(vec2 center, float radius, float alpha) {
-    const int n = 96;
+static void draw_station_perimeter(vec2 center, float radius, float alpha, bool compact) {
+    int n = compact ? 64 : 96;
     sgl_begin_lines();
     for (int i = 0; i < n; i++) {
         float a = TWO_PI_F * (float)i / n;
@@ -1859,7 +1879,8 @@ static void draw_station_perimeter(vec2 center, float radius, float alpha) {
         sgl_v2f(end.x, end.y);
         if (i % 4 != 0) continue;
         bool cardinal = i % (n / 4) == 0;
-        vec2 tip = v2_add(start, v2_scale(dir, cardinal ? 23.0f : 9.0f));
+        float tick_length = cardinal ? 23.0f : 9.0f;
+        vec2 tip = v2_add(start, v2_scale(dir, tick_length * (compact ? 0.54f : 1.0f)));
         if (cardinal) {
             vec2 mark = v2_sub(tip, v2_scale(dir, 6.0f));
             sgl_c4f(1.0f, 0.75f, 0.26f, alpha);
@@ -1902,9 +1923,18 @@ static void draw_station_cell_graph(const station_t *station,
     bool detailed = lod == STATION_STRUCTURE_LOD_CLOSE;
     bool far = lod == STATION_STRUCTURE_LOD_FAR;
 
-    if (!far && geom.corridor_count > 0)
-        draw_station_perimeter(station->pos, station_collision_envelope_radius(station),
-                               base_alpha);
+    if (!far && geom.corridor_count > 0) {
+        bool compact = station_has_refinery_cluster(station);
+        float radius = station_collision_envelope_radius(station);
+        if (compact) {
+            radius = station->radius;
+            for (int i = 0; i < geom.cell_count; i++) {
+                float dist = v2_len(v2_sub(geom.cells[i].center, station->pos));
+                radius = fmaxf(radius, dist + STATION_MODULE_COL_RADIUS + 10.0f);
+            }
+        }
+        draw_station_perimeter(station->pos, radius, base_alpha, compact);
+    }
     for (int i = 0; i < geom.corridor_count; i++)
         draw_station_arm(&geom.corridors[i], far, base_alpha);
 
@@ -1938,8 +1968,9 @@ static void draw_station_cell_graph(const station_t *station,
             const station_module_t *module = module_index >= 0 && module_index < station->module_count
                 ? &station->modules[module_index] : NULL;
             if (!module) {
-                if (on_screen(center.x, center.y, station->radius + 12.0f))
-                    draw_industry_hub(station, far, base_alpha);
+                if (node->role == CELL_ROLE_HUB && geom.has_core &&
+                    on_screen(center.x, center.y, geom.core.radius))
+                    draw_industry_plate(center, geom.core.radius * 0.91f, NULL, far, base_alpha);
                 continue;
             }
             float radius = station_module_icon_scale(lod) * 20.0f;
