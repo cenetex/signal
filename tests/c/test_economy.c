@@ -4725,6 +4725,25 @@ TEST(test_refinery_smelts_fragment_into_ingot_pod) {
     ASSERT(economy_count_exact_pod_units(&w, COMMODITY_FERRITE_INGOT) >=
            pod_units_before + 10);
     ASSERT_EQ_INT((int)w.hopper_smelt_events, 0);
+
+    server_player_t *pilot = &w.players[0];
+    pilot->docked = false;
+    vec2 clear_side = v2_norm(v2_sub(pod->pos, w.stations[0].pos));
+    pilot->ship->pos = v2_add(pod->pos, v2_scale(clear_side, 70.0f));
+    pilot->ship->vel = pod->vel;
+    for (int m = 0; m < w.stations[0].module_count; m++) {
+        const station_module_t *cell = &w.stations[0].modules[m];
+        vec2 center = module_world_pos_ring(&w.stations[0], cell->ring, cell->slot);
+        ASSERT(v2_len(v2_sub(pod->pos, center)) > STATION_MODULE_COL_RADIUS + pod->radius);
+        ASSERT(v2_len(v2_sub(pilot->ship->pos, center)) > STATION_MODULE_COL_RADIUS);
+    }
+    pilot->input.tractor_hold = true;
+    for (int t = 0; t < 15; t++) world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(pod), 0);
+    ASSERT(!cargo_pod_has_module_tractor(pod));
+    ASSERT_EQ_INT(pilot->ship->towed_pod_count, 1);
+    ASSERT_EQ_INT(cargo_pod_custody_station(pod), 0);
+    ASSERT(cargo_pod_hot_billet(pod, w.time));
 }
 
 TEST(test_kit_fab_requires_shipyard) {
