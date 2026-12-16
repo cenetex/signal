@@ -4787,6 +4787,7 @@ static int smoke_apply_loop_state(int state) {
         }
         return 0;
     case SMOKE_LOOP_STATE_FRAGMENTS_NEARBY:
+        mining_client_tick(mining_client_get()->fracture_search_timer);
         sp->nearby_fragments = 3;
         return 1;
     case SMOKE_LOOP_STATE_TRACTOR_REACHING:

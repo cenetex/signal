@@ -3964,7 +3964,7 @@ int signal_smoke_smelter_ingots(void) {
     int count = 0;
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         const cargo_pod_t *pod = &world->cargo_pods[i];
-        if (!pod->active || !pod->has_shell_frame || pod->commodity != COMMODITY_FERRITE_INGOT ||
+        if (!pod->active || pod->commodity != COMMODITY_FERRITE_INGOT ||
             pod->manifest_count != pod->quantity) continue;
         for (uint16_t j = 0; j < pod->manifest_count; j++) {
             const cargo_unit_t *unit = &pod->manifest_units[j];
