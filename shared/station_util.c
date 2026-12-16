@@ -254,9 +254,27 @@ vec2 station_hex_offset(int ring, int slot) {
     return hex_offset(station_hex_site(ring, slot));
 }
 
+static bool fabrication_cluster(const station_t *st) {
+    return st->module_count >= 9 &&
+           station_module_at(st, 2, 0) == MODULE_LASER_FAB &&
+           station_module_at(st, 2, 5) == MODULE_TRACTOR_FAB &&
+           station_module_at(st, 3, 0) == MODULE_ENGINE_FAB;
+}
+
 static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) {
     if (station_uses_hex_grid(st)) {
         *offset = station_hex_offset(ring, slot);
+        return true;
+    }
+    if (fabrication_cluster(st) && ring >= 1 && ring <= STATION_NUM_RINGS &&
+        slot >= 0 && slot < STATION_RING_SLOTS[ring]) {
+        /* Fabricators wrap the frame rack. Two outer lanes keep ore clear. */
+        static const cell_coord_t works[3][9] = {
+            {{2,0}, {0,1}, {-2,-3}},
+            {{-1,1}, {-2,1}, {-3,2}, {0,-3}, {-3,3}, {0,-1}},
+            {{-2,0}, {-1,-2}, {-2,2}, {-1,0}, {2,-3}, {-1,-1}, {-1,3}, {0,-2}, {-3,0}},
+        };
+        *offset = hex_offset(works[ring-1][slot]);
         return true;
     }
     if (!station_has_refinery_cluster(st)) return false;
@@ -580,7 +598,7 @@ vec2 station_ring_point_velocity(const station_t *st, int ring, vec2 point) {
         return st->jostle_vel;
     vec2 offset = v2_sub(point, st->pos);
     float omega = 0.0f;
-    int idx = station_uses_hex_grid(st) || station_has_yard_berths(st) ||
+    int idx = station_uses_hex_grid(st) || fabrication_cluster(st) || station_has_yard_berths(st) ||
               (ring == 2 && station_has_refinery_cluster(st))
             ? 0 : ring - 1;
     if (idx >= 0 && idx < MAX_ARMS)
