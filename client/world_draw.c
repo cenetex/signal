@@ -3873,7 +3873,7 @@ void draw_towed_cargo_hopper_guides(void) {
             float side = target.x < st->pos.x ? -1.0f : 1.0f;
             x = target.x + side * (radius + 20.0f) - (side < 0 ? width : 0.0f);
             x = clampf(x, cam_left() + cell, cam_right() - width - cell);
-            if (target.y < st->pos.y) y = target.y - radius - 25.0f;
+            if (pod->pos.y > target.y) y = target.y - radius - 25.0f;
         }
         sdtx_world_pos(x, y, cell);
         sdtx_puts(label);
