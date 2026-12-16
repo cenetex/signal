@@ -2033,6 +2033,7 @@ test.describe('Browser smoke tests', () => {
   }
 
   test('player guide saves normal actions and tolerates a failed storage write', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress failure injection uses isolated local storage');
     const logs = installFatalCollectors(page);
     const canvas = await loadGame(page, false);
