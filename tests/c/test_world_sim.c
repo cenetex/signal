@@ -8341,13 +8341,22 @@ TEST(test_miner_enters_station_before_smelt_delivery) {
 
     const nav_path_t *path = nav_npc_path(miner);
     ASSERT(v2_dist_sq(path->goal, expected_entry) < 5.0f * 5.0f);
-    for (int i = 0; i < 5400 && npc_towed_fragment_index(npc) >= 0; i++) {
-        world_sim_step(&w, SIM_DT);
-    }
     vec2 endpoint;
-    ASSERT(test_station_smelt_endpoint_for_ore(&w.stations[0], COMMODITY_FERRITE_ORE, &endpoint));
-    ASSERT_EQ_INT(npc_towed_fragment_index(npc), -1);
+    for (int i = 0; i < 5400; i++) {
+        world_sim_step(&w, SIM_DT);
+        ASSERT(test_station_smelt_endpoint_for_ore(
+            &w.stations[0], COMMODITY_FERRITE_ORE, &endpoint));
+        if (v2_dist_sq(tow->pos, endpoint) < 150.0f * 150.0f) break;
+    }
     ASSERT(v2_dist_sq(tow->pos, endpoint) < 150.0f * 150.0f);
+    ASSERT_EQ_INT(npc_towed_fragment_index(npc), frag);
+    ASSERT_EQ_FLOAT(tow->smelt_progress, 0.0f, 0.0001f);
+    ASSERT(test_set_station_finished_units(
+        &w.stations[0], COMMODITY_FRAME, 1));
+    ASSERT(test_anchor_station_legacy_cargo(&w, 0));
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT_EQ_INT(npc_towed_fragment_index(npc), -1);
+    ASSERT(tow->smelt_progress > 0.0f);
 }
 
 static bool test_station_smelt_endpoint_for_ore(const station_t *st,
