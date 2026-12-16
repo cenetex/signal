@@ -3056,7 +3056,7 @@ static void draw_smelt_beam(vec2 source, const asteroid_t *a, float strength,
     for (int j = 0; j < steps; j++) {
         float start = j + phase;
         draw_segment_batched(v2_add(source, v2_scale(step, start)),
-                             v2_add(source, v2_scale(step, fminf(start + 0.56f, steps))),
+                             v2_add(source, v2_scale(step, fminf(start + 0.56f, (float)steps))),
                              1.0f, 0.89f, 0.55f, light);
     }
     end_line_batch();
