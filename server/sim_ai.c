@@ -5516,6 +5516,35 @@ static void npc_apply_flight_cmd(npc_ship_t *npc, flight_cmd_t cmd, float dt) {
     npc_apply_current_intent(npc, dt);
 }
 
+/* NPCs brake instead of reversing. When boxed against a rock or strut,
+ * turn to a clear bearing before trying to accelerate again. */
+static bool npc_clear_departure(const world_t *w, npc_ship_t *npc, vec2 target,
+                                float thrust_scale, float dt) {
+    ship_t *ship = npc->ship;
+    if (v2_len_sq(ship->vel) >= 35.0f * 35.0f) return false;
+    vec2 offset = v2_sub(target, ship->pos);
+    if (v2_len_sq(offset) < 1.0f) return false;
+    float angle = fixp_atan2f(offset.y, offset.x);
+    float r = ship_hull_def(ship)->ship_radius;
+    for (int i = 0; i <= 16; i++) {
+        int sector = i % 2 ? (i + 1) / 2 : -i / 2;
+        float heading = angle + (float)sector * PI_F / 8.0f;
+        vec2 dir = v2_from_angle(heading);
+        if (nav_forward_clearance(w, ship->pos, ship->vel, r, heading) < 0.50f)
+            continue;
+        if (!nav_station_segment_clear(w, ship->pos,
+                v2_add(ship->pos, v2_scale(dir, 75.0f)), r + 2.0f)) continue;
+        if (!i) return false;
+        flight_cmd_t escape = {
+            .turn = flight_face_heading(ship, heading),
+            .thrust = v2_dot(dir, ship_forward(ship->angle)) > 0.95f ? thrust_scale : 0.0f,
+        };
+        npc_apply_flight_cmd(npc, escape, dt);
+        return true;
+    }
+    return false;
+}
+
 /* A*-guided NPC steering via the shared flight controller. Creates a
  * temporary ship_t so flight_steer_to can read pos/vel/angle/hull_class
  * — slice 4 will fold ship_t into npc_ship_t and drop the view.
@@ -5526,6 +5555,12 @@ static void npc_apply_flight_cmd(npc_ship_t *npc, flight_cmd_t cmd, float dt) {
 static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
                                 vec2 final_target, float thrust_scale, float dt) {
     nav_path_t *path = nav_npc_path(npc_idx);
+    if (v2_dist_sq(path->goal, final_target) <= 100.0f * 100.0f &&
+        ((npc->state == NPC_STATE_TRAVEL_TO_ASTEROID &&
+          npc->pickup_action != NPC_PICKUP_ACTION_SCAFFOLD_TOW) ||
+         npc_towed_fragment_index(npc) >= 0 ||
+         (npc->role == NPC_ROLE_TOW && npc->state == NPC_STATE_TRAVEL_TO_DEST)) &&
+        npc_clear_departure(w, npc, final_target, thrust_scale, dt)) return;
     bool station_local = false;
     for (int s = 0; s < MAX_STATIONS; s++) {
         const station_t *st = &w->stations[s];
@@ -6572,6 +6607,12 @@ static bool shuttle_payload_verified(const world_t *w, int source,
     return count != 0;
 }
 
+static uint16_t shuttle_first_unit(const cargo_pod_t *pod, int source) {
+    if (source == 0) return 0;
+    int reserve = hauler_reserve_units();
+    return pod->quantity > reserve ? (uint16_t)(pod->quantity - reserve) : 0;
+}
+
 static int shuttle_pickup(const world_t *w, int station, const ship_t *ship, int pinned) {
     commodity_t c = station == 0 ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME;
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
@@ -6587,13 +6628,13 @@ static int shuttle_pickup(const world_t *w, int station, const ship_t *ship, int
             pod->custody_charge_total || !cargo_pod_custody_charge_anchor_valid(pod) ||
             !cargo_pod_has_exact_manifest(pod, c) ||
             !cargo_pod_module_tractor_arrived(w, pod, station, module)) continue;
-        if (!station && (!pod->has_shell_frame ||
-            pod->shell_frame.commodity != COMMODITY_FRAME ||
-            pod->shell_frame.quantity != 1 ||
-            pod->quantity + 1 > ship_cargo_capacity(ship) ||
-            pod->quantity + 1 > SHIP_MANIFEST_DEFAULT_CAP)) continue;
+        int load = pod->quantity - shuttle_first_unit(pod, station) + (!station && pod->has_shell_frame ? 1 : 0);
+        if ((!station && pod->has_shell_frame &&
+             (pod->shell_frame.commodity != COMMODITY_FRAME ||
+              pod->shell_frame.quantity != 1)) ||
+            (float)load > ship_cargo_capacity(ship) || load > SHIP_MANIFEST_DEFAULT_CAP) continue;
         if (pinned >= 0) return i;
-        uint16_t first = station ? (uint16_t)(pod->quantity - 1) : 0;
+        uint16_t first = shuttle_first_unit(pod, station);
         if (shuttle_payload_verified(w, station, pod->manifest_units + first,
                                      (uint16_t)(pod->quantity - first))) return i;
     }
@@ -6605,7 +6646,7 @@ static bool shuttle_load(world_t *w, ship_t *ship, int idx, int source) {
     cargo_store_t load = {0};
     if (ship->manifest.count || !cargo_store_bootstrap(&load, SHIP_MANIFEST_DEFAULT_CAP))
         return false;
-    uint16_t first = source ? (uint16_t)(pod->quantity - 1) : 0;
+    uint16_t first = shuttle_first_unit(pod, source);
     if (!shuttle_payload_verified(w, source, pod->manifest_units + first,
                                   (uint16_t)(pod->quantity - first))) goto fail;
     for (uint16_t i = first; i < pod->quantity; i++) {
@@ -6613,11 +6654,15 @@ static bool shuttle_load(world_t *w, ship_t *ship, int idx, int source) {
         if (!cargo_store_push_with_chain(&load, unit, NULL)) goto fail;
     }
     if (source) {
-        cargo_unit_t frame;
-        if (!cargo_pod_take_manifest_unit(pod, COMMODITY_FRAME, &frame)) goto fail;
+        cargo_pod_t staged = *pod;
+        for (uint16_t i = first; i < pod->quantity; i++) {
+            cargo_unit_t frame;
+            if (!cargo_pod_take_manifest_unit(&staged, COMMODITY_FRAME, &frame)) goto fail;
+        }
+        *pod = staged;
         if (!pod->active) world_cargo_pod_clear_tractor(w, idx);
     } else {
-        if (!cargo_store_push_with_chain(&load, &pod->shell_frame, NULL)) goto fail;
+        if (pod->has_shell_frame && !cargo_store_push_with_chain(&load, &pod->shell_frame, NULL)) goto fail;
         world_cargo_pod_clear_tractor(w, idx);
         memset(pod, 0, sizeof(*pod));
         cargo_pod_clear_tractor(pod);
@@ -6645,13 +6690,14 @@ static bool shuttle_unload(world_t *w, ship_t *ship, int dest, int module) {
     const manifest_t *cargo = &ship->manifest;
     const ship_receipts_t *receipts = ship_get_receipts_const(ship);
     if (!receipts || !receipts->chains || receipts->count != cargo->count ||
-        !cargo->units || (dest ? cargo->count < 2 : cargo->count != 1) ||
+        !cargo->units || !cargo->count || (!dest && cargo->count > hauler_reserve_units()) ||
         cargo->count > ship_cargo_capacity(ship)) return false;
     for (uint16_t i = 0; i < cargo->count; i++)
         if (receipts->chains[i].len) return false;
     const cargo_unit_t *shell = &cargo->units[cargo->count - 1];
-    uint16_t payload = dest ? (uint16_t)(cargo->count - 1) : cargo->count;
-    if (shell->commodity != COMMODITY_FRAME || shell->quantity != 1 ||
+    bool packed = dest && shell->commodity == COMMODITY_FRAME;
+    uint16_t payload = packed ? (uint16_t)(cargo->count - 1) : cargo->count;
+    if ((packed && shell->quantity != 1) ||
         !shuttle_payload_verified(w, 1 - dest, cargo->units, payload)) return false;
     commodity_t c = dest ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME;
     int idx = spawn_cargo_pod_with_manifest_deterministic(
@@ -6659,7 +6705,7 @@ static bool shuttle_unload(world_t *w, ship_t *ship, int dest, int module) {
         payload, CARGO_POD_CARGO, ship->angle, 0);
     if (idx < 0) return false;
     cargo_pod_t *pod = &w->cargo_pods[idx];
-    if (dest) cargo_pod_set_shell_frame(pod, shell);
+    if (packed) cargo_pod_set_shell_frame(pod, shell);
     cargo_pod_set_station_custody(pod, dest);
     if (!world_cargo_pod_set_module_tractor(w, idx, dest, module)) {
         memset(pod, 0, sizeof(*pod));
@@ -6734,6 +6780,11 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
             v2_dist_sq(ship->pos, st->pos) <= st->dock_radius * st->dock_radius;
     }
     if (!docked_pickup && v2_dist_sq(ship->pos, target) > reach * reach) {
+        const station_t *yard = &w->stations[1];
+        float radius = station_collision_envelope_radius(yard);
+        if (dest == 0 && station_has_yard_berths(yard) &&
+            v2_dist_sq(ship->pos, yard->pos) < radius * radius)
+            target = station_exit_target(yard, ship->pos);
         npc_steer_with_path(w, n, npc, target, 1.0f, dt);
         npc_apply_physics(npc, dt, w);
         return true;

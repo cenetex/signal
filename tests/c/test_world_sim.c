@@ -6306,7 +6306,7 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
     ASSERT_EQ_INT(cargo_pod_custody_station(reused), 1);
 }
 
-TEST(test_kepler_tug_carries_verified_pod_across_restart) {
+static void verify_tug_delivery(bool packed) {
     WORLD_DECL;
     world_reset(&w);
     int tug = -1, dock = -1, press = -1;
@@ -6335,7 +6335,7 @@ TEST(test_kepler_tug_carries_verified_pod_across_restart) {
         ASSERT(slot >= 0);
         slots[i] = slot;
         cargo_pod_t *pod = &w.cargo_pods[slot];
-        cargo_pod_set_shell_frame(pod, &shell);
+        if (packed) cargo_pod_set_shell_frame(pod, &shell);
         cargo_pod_set_station_custody(pod, 0);
         ASSERT(world_cargo_pod_set_module_tractor(&w, slot, 0, dock));
         ASSERT(cargo_pod_module_tractor_anchor(&w, pod, 0, dock, &pod->pos));
@@ -6349,11 +6349,11 @@ TEST(test_kepler_tug_carries_verified_pod_across_restart) {
     step_npc_ships(&w, SIM_DT);
     ASSERT(w.cargo_pods[slots[0]].active);
     ASSERT(!w.cargo_pods[slots[1]].active);
-    ASSERT_EQ_INT(npc->ship->manifest.count, 2);
+    ASSERT_EQ_INT(npc->ship->manifest.count, packed ? 2 : 1);
     ASSERT(world_save(&w, TMP("tug-loaded.sav")));
     ASSERT(world_load(&w, TMP("tug-loaded.sav")));
     remove(TMP("tug-loaded.sav"));
-    ASSERT_EQ_INT(npc->ship->manifest.count, 2);
+    ASSERT_EQ_INT(npc->ship->manifest.count, packed ? 2 : 1);
     ASSERT_EQ_INT(npc->dest_station, 1);
     station_t *yard = &w.stations[1];
     station_module_t *m = &yard->modules[press];
@@ -6364,15 +6364,23 @@ TEST(test_kepler_tug_carries_verified_pod_across_restart) {
     cargo_pod_t *delivered = &w.cargo_pods[slots[1]];
     ASSERT_EQ_INT(cargo_pod_custody_station(delivered), 1);
     ASSERT_EQ_INT(delivered->manifest_count, 1);
-    ASSERT(delivered->has_shell_frame);
+    ASSERT_EQ_INT(delivered->has_shell_frame, packed);
     ASSERT(memcmp(delivered->manifest_units, &ingots[1], sizeof(ingots[1])) == 0);
-    ASSERT(memcmp(&delivered->shell_frame, &shell, sizeof(shell)) == 0);
+    if (packed) ASSERT(memcmp(&delivered->shell_frame, &shell, sizeof(shell)) == 0);
     ASSERT(cargo_pod_module_tractor_anchor(&w, delivered, 1, press, &delivered->pos));
     delivered->vel = station_ring_point_velocity(yard, m->ring, delivered->pos);
     uint64_t before = yard->chain_event_count;
     sim_step_station_production(&w, 1.0f);
     ASSERT_EQ_INT(yard->chain_event_count - before, CELL_STRUTS_PER_INGOT);
     ASSERT_EQ_INT(w.cargo_pods[slots[0]].quantity, 1);
+}
+
+TEST(test_kepler_tug_carries_verified_pod_across_restart) {
+    verify_tug_delivery(true);
+}
+
+TEST(test_kepler_tug_carries_bare_billet_across_restart) {
+    verify_tug_delivery(false);
 }
 
 TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
@@ -8288,6 +8296,37 @@ TEST(test_miner_clears_prospect_exit_to_reach_asteroid) {
 }
 
 static bool test_station_smelt_endpoint_for_ore(const station_t *st, commodity_t ore, vec2 *out_target);
+
+TEST(test_miner_turns_clear_when_blocked_outside_mining_range) {
+    WORLD_DECL;
+    world_reset(&w);
+    int miner = -1;
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) {
+        npc_ship_t *npc = &w.npc_ships[i];
+        if (npc->active && npc->home_station == 0 && npc->role == NPC_ROLE_MINER)
+            miner = i;
+    }
+    ASSERT(miner >= 0);
+    npc_ship_t *npc = &w.npc_ships[miner];
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    asteroid_t *target = &w.asteroids[140];
+    *target = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_M, .commodity = COMMODITY_FERRITE_ORE,
+        .pos = {-1195, 33}, .hp = 43, .max_hp = 43, .ore = 20, .max_ore = 20, .radius = 22,
+    };
+    w.asteroids[141] = *target;
+    w.asteroids[141].pos = v2(-1024, 53);
+    npc->state = NPC_STATE_TRAVEL_TO_ASTEROID;
+    npc->target_asteroid = 140;
+    npc->ship->pos = v2(-982, 28);
+    npc->ship->vel = v2(0, 0);
+    npc->ship->angle = PI_F;
+    npc_clear_towed_fragment(npc);
+    for (int i = 0; i < 1200 && npc->state == NPC_STATE_TRAVEL_TO_ASTEROID; i++)
+        world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->target_asteroid, 140);
+    ASSERT_EQ_INT(npc->state, NPC_STATE_MINING);
+}
 
 TEST(test_miner_enters_station_before_smelt_delivery) {
     WORLD_DECL;
@@ -13754,6 +13793,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_frame_press_accepts_player_towed_ingot_pod_at_press);
     RUN(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake);
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
+    RUN(test_kepler_tug_carries_bare_billet_across_restart);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
     RUN(test_station_hopper_accepts_player_towed_ingot_pod);
     RUN(test_frame_press_consumes_dock_held_ingot_pod);
@@ -13793,6 +13833,7 @@ void register_world_sim_scenarios_tests(void) {
     RUN(test_hauler_near_station_does_not_post_distress_contract);
     RUN(test_hauler_distress_requires_sustained_stall);
     RUN(test_miner_clears_prospect_exit_to_reach_asteroid);
+    RUN(test_miner_turns_clear_when_blocked_outside_mining_range);
     RUN(test_miner_enters_station_before_smelt_delivery);
     RUN(test_kepler_frame_hauler_reaches_helios_dock);
     RUN(test_autopilot_routes_towed_fragment_to_smelt_even_near_station);
