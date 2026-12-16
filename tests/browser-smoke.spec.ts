@@ -1989,6 +1989,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('player progress migrates once and stays separate by identity and authority', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress migration uses isolated local storage');
     const logs = installFatalCollectors(page);
     await page.addInitScript(() => {

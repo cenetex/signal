@@ -2015,24 +2015,21 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         if (!miner_target_taken(w, idx, self_npc_slot)) return idx;
     }
 
-    /* Most-needed useful rock THE MINER CAN SEE. This used to sweep every
-     * asteroid in the world and rank them by home-station demand, which
-     * meant a rock on the far side of the map advertised itself exactly as
-     * loudly as one off the bow. Nothing was ever discovered because
-     * nothing was ever hidden, and every miner in a station converged on
-     * the same globally-optimal answer.
-     *
-     * Sight is bounded by scent_sight_radius(), which collapses out past
-     * the relay chain. A miner that sees nothing is not stuck: the caller
-     * falls back to smell, and the ore-scent field will walk it toward a
-     * patch until something comes into view. Returning -1 here is an
-     * ordinary answer, not a failure. */
+    /* Local sightings win. An idle worker can also take a contact
+     * reported by its home relay when the nearby belt is depleted. */
     const station_t *home = (npc->home_station >= 0 && npc->home_station < MAX_STATIONS)
                           ? &w->stations[npc->home_station]
                           : NULL;
     if (!home) return -1;
     float sight = scent_sight_radius(w, npc->ship);
     float sight_sq = sight * sight;
+    float range_sq = home->signal_range * home->signal_range;
+    bool linked = npc->state == NPC_STATE_IDLE && npc->role == NPC_ROLE_MINER &&
+        station_provides_signal(home) && station_has_module(home, MODULE_SIGNAL_RELAY) &&
+        v2_dist_sq(npc->ship->pos, home->pos) <= range_sq &&
+        signal_npc_confidence(signal_strength_at(w, npc->ship->pos)) >= 0.1f;
+    int contact = -1;
+    float contact_d = 1e18f;
     int best = -1;
     float best_need = 0.0f;
     float best_d = 1e18f;
@@ -2040,12 +2037,18 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         const asteroid_t *a = &w->asteroids[i];
         if (!mining_level_can_fracture_asteroid(npc->ship->mining_level, a)) continue;
         float d = v2_dist_sq(npc->ship->pos, a->pos);
-        if (d > sight_sq) continue;                 /* out of view */
+        if (d > sight_sq && (!linked || best >= 0 || d >= contact_d ||
+                             v2_dist_sq(home->pos, a->pos) > range_sq)) continue;
         if (signal_npc_confidence(signal_strength_at(w, a->pos)) < 0.1f) continue;
         if (miner_target_taken(w, i, self_npc_slot)) continue;
         if (!sim_smelt_drop_point(home, npc->home_station, a->commodity, NULL, NULL)) continue;
         float need = station_raw_ore_need_score(home, a->commodity);
         if (need <= 0.0f) continue;
+        if (d > sight_sq) {
+            contact = i;
+            contact_d = d;
+            continue;
+        }
         if (need > best_need + 0.05f ||
             (fabsf(need - best_need) <= 0.05f && d < best_d)) {
             best_need = need;
@@ -2053,7 +2056,7 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
             best = i;
         }
     }
-    return best;
+    return best >= 0 ? best : contact;
 }
 
 /* Where should a miner with nothing in sight go? Up the ore-scent

@@ -13410,6 +13410,46 @@ TEST(test_npc_miner_prefers_starved_ore_over_nearest_compatible_rock) {
     ASSERT_EQ_INT(w.npc_ships[0].target_asteroid, 1);
 }
 
+TEST(test_idle_miner_follows_prospect_relay_after_local_depletion) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    memset(w.contracts, 0, sizeof(w.contracts));
+    for (int i = 1; i < MAX_NPC_SHIPS; i++) w.npc_ships[i].active = false;
+    station_t *home = &w.stations[0];
+    ASSERT(test_set_station_finished_units(home, COMMODITY_FERRITE_INGOT, 13));
+    npc_ship_t *npc = &w.npc_ships[0];
+    npc->ship->mining_level = 0;
+    npc->ship->pos = v2_add(home->pos, v2(0, -220));
+    npc->ship->vel = v2(0, 0);
+    npc->state = NPC_STATE_IDLE;
+    npc->state_timer = 0;
+    npc->target_asteroid = -1;
+    npc_clear_towed_fragment(npc);
+
+    w.asteroids[0] = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_L, .commodity = COMMODITY_FERRITE_ORE,
+        .pos = v2_add(home->pos, v2(1803, 0)), .hp = 90, .max_hp = 90, .radius = 50,
+    };
+    w.asteroids[1] = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_M, .commodity = COMMODITY_FERRITE_ORE,
+        .pos = v2_add(home->pos, v2(-2672, 0)), .hp = 33, .max_hp = 33, .radius = 22,
+    };
+    float range = home->signal_range;
+    home->signal_range = 2600;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->target_asteroid, -1);
+    home->signal_range = range;
+    npc->state_timer = 0;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->target_asteroid, 1);
+    ASSERT_EQ_INT(npc->state, NPC_STATE_TRAVEL_TO_ASTEROID);
+    ASSERT(npc_towed_fragment_index(npc) < 0);
+    for (int i = 0; i < 6000 && npc_towed_fragment_index(npc) < 0; i++)
+        world_sim_step(&w, SIM_DT);
+    ASSERT(npc_towed_fragment_index(npc) >= 0);
+}
+
 TEST(test_npc_miner_idles_when_refined_output_is_full) {
     WORLD_DECL;
     world_reset(&w);
@@ -14098,6 +14138,7 @@ void register_world_sim_signal_tests(void) {
     RUN(test_asteroid_outside_signal_despawns);
     RUN(test_npc_miners_avoid_zero_signal_asteroids);
     RUN(test_npc_miner_prefers_starved_ore_over_nearest_compatible_rock);
+    RUN(test_idle_miner_follows_prospect_relay_after_local_depletion);
     RUN(test_npc_miner_idles_when_refined_output_is_full);
     RUN(test_field_respawn_starts_beyond_signal_edge);
     RUN(test_asteroids_drift_toward_lower_signal_band);
