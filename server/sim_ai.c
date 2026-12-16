@@ -1831,19 +1831,24 @@ int ship_asset_claim_for_npc(world_t *w, int station_idx, npc_role_t role) {
     return npc_claim_selected_asset(w, station_idx, role, asset, NULL);
 }
 
+static bool npc_has_paid_assignment(const world_t *w, const ship_asset_t *asset, int station) {
+    if (asset->provenance != SHIP_ASSET_PROVENANCE_FLY_PURCHASE ||
+        asset->owner_principal.kind != ACTOR_PRINCIPAL_PLAYER ||
+        w->fly_purchase_count > MAX_FLY_PURCHASES) return false;
+    for (uint32_t i = 0; i < w->fly_purchase_count; i++) {
+        const fly_purchase_t *p = &w->fly_purchases[i];
+        if (p->asset_id != asset->asset_id || p->station != station ||
+            memcmp(p->wallet, asset->owner_principal.id, sizeof(p->wallet))) continue;
+        for (size_t k = 0; k < sizeof(p->burn_signature); k++)
+            if (p->burn_signature[k]) return true;
+    }
+    return false;
+}
+
 int ship_asset_launch_fly_worker(world_t *w, ship_asset_t *asset, int station) {
     if (!w || !asset || !asset->active || asset->destroyed ||
-        asset->provenance != SHIP_ASSET_PROVENANCE_FLY_PURCHASE ||
-        asset->owner_principal.kind != ACTOR_PRINCIPAL_PLAYER ||
-        asset->status != SHIP_ASSET_STATUS_STORED || station < 0 || station > 2)
-        return -1;
-    bool paid = false;
-    for (uint32_t i = 0; i < w->fly_purchase_count; i++) {
-        if (w->fly_purchases[i].asset_id != asset->asset_id) continue;
-        for (size_t k = 0; k < 64; k++)
-            if (w->fly_purchases[i].burn_signature[k]) paid = true;
-    }
-    if (!paid) return -1;
+        asset->status != SHIP_ASSET_STATUS_STORED || station < 0 || station > 2 ||
+        !npc_has_paid_assignment(w, asset, station)) return -1;
     npc_role_t role = station == 1 ? NPC_ROLE_TOW : NPC_ROLE_MINER;
     /* A rebuild keeps the worker's persisted ledger token so the rebuild debt
      * is repaid by the same account its work credits. */
@@ -6747,11 +6752,14 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
          npc->brain_mode != SERVER_BRAIN_MODE_CONNECTOME) ||
         !station_is_active(&w->stations[0]) || !station_is_active(&w->stations[1])) return false;
     ship_asset_t *asset = world_ship_asset_by_id(w, npc->ship_asset_id);
-    actor_principal_t owner;
-    if (!asset || asset->provenance != SHIP_ASSET_PROVENANCE_GENESIS ||
+    if (!asset || asset->destroyed || asset->status != SHIP_ASSET_STATUS_ASSIGNED ||
+        asset->hull_class != HULL_CLASS_DRONE_TRACTOR || asset->loaner ||
         asset->operator_kind != SHIP_ASSET_OPERATOR_NPC || asset->operator_slot != n ||
-        !actor_principal_from_station(w, 1, &owner) ||
-        !actor_principal_equal(&asset->owner_principal, &owner)) return false;
+        asset->owner_quarantine_record_id) return false;
+    actor_principal_t yard;
+    if (!actor_principal_from_station(w, 1, &yard)) return false;
+    if (!actor_principal_equal(&asset->owner_principal, &yard) &&
+        !npc_has_paid_assignment(w, asset, 1)) return false;
     ship_t *ship = npc->ship;
     bool loaded = ship->manifest.count > 0;
     if (npc->state != NPC_STATE_TRAVEL_TO_DEST) {

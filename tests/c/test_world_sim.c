@@ -6419,7 +6419,7 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
     ASSERT_EQ_INT(cargo_pod_custody_station(reused), 1);
 }
 
-static void verify_tug_delivery(bool packed) {
+static void verify_tug_delivery(bool packed, bool sponsored) {
     WORLD_DECL;
     world_reset(&w);
     int tug = -1, dock = -1, press = -1;
@@ -6431,6 +6431,18 @@ static void verify_tug_delivery(bool packed) {
     for (int m = 0; m < w.stations[1].module_count; m++)
         if (w.stations[1].modules[m].type == MODULE_FRAME_PRESS) press = m;
     ASSERT(tug >= 0 && dock >= 0 && press >= 0);
+    uint8_t wallet[32] = {41}, id[32] = {42}, signature[64] = {43};
+    uint32_t lost_id = w.npc_ships[tug].ship_asset_id;
+    if (sponsored) {
+        w.npc_ships[tug].ship->hull = 0;
+        step_npc_ships(&w, SIM_DT);
+        const fly_purchase_t *purchase = world_fly_purchase_grant(&w, id, wallet, signature, 1);
+        ASSERT(purchase != NULL);
+        ship_asset_t *asset = world_ship_asset_by_id(&w, purchase->asset_id);
+        ASSERT(asset && asset->operator_kind == SHIP_ASSET_OPERATOR_NPC);
+        tug = asset->operator_slot;
+        ASSERT(tug >= 0 && tug < MAX_NPC_SHIPS);
+    }
     npc_ship_t *npc = &w.npc_ships[tug];
     cargo_unit_t ingots[2] = {0};
     cargo_unit_t shell = {0};
@@ -6455,6 +6467,14 @@ static void verify_tug_delivery(bool packed) {
         pod->vel = station_ring_point_velocity(&w.stations[0], 1, pod->pos);
     }
     npc->ship->pos = w.cargo_pods[slots[1]].pos;
+    if (sponsored) {
+        w.fly_purchases[0].station = 0;
+        w.tick = 0;
+        step_npc_ships(&w, SIM_DT);
+        ASSERT_EQ_INT(npc->dest_station, 1);
+        ASSERT_EQ_INT(npc->ship->manifest.count, 0);
+        w.fly_purchases[0].station = 1;
+    }
     w.tick = 120;
     step_npc_ships(&w, SIM_DT);
     ASSERT_EQ_INT(npc->dest_station, 0);
@@ -6463,12 +6483,18 @@ static void verify_tug_delivery(bool packed) {
     ASSERT(w.cargo_pods[slots[0]].active);
     ASSERT(!w.cargo_pods[slots[1]].active);
     ASSERT_EQ_INT(npc->ship->manifest.count, packed ? 2 : 1);
-    const char *save = packed ? "tug-loaded.sav" : "tug-billet.sav";
+    const char *save = sponsored ? "tug-sponsored.sav" : packed ? "tug-loaded.sav" : "tug-billet.sav";
     ASSERT(world_save(&w, TMP(save)));
     ASSERT(world_load(&w, TMP(save)));
     remove(TMP(save));
     ASSERT_EQ_INT(npc->ship->manifest.count, packed ? 2 : 1);
     ASSERT_EQ_INT(npc->dest_station, 1);
+    if (sponsored) {
+        ASSERT(world_fly_purchases_valid(&w));
+        ASSERT(world_ship_asset_by_id(&w, lost_id)->destroyed);
+        ship_asset_t *worker = world_ship_asset_by_id(&w, npc->ship_asset_id);
+        ASSERT(worker && !memcmp(worker->owner_principal.id, wallet, sizeof(wallet)));
+    }
     station_t *yard = &w.stations[1];
     station_module_t *m = &yard->modules[press];
     npc->ship->pos = module_world_pos_ring(yard, m->ring, m->slot);
@@ -6498,12 +6524,16 @@ static void verify_tug_delivery(bool packed) {
     ASSERT_EQ_INT(w.cargo_pods[slots[0]].quantity, 1);
 }
 
+TEST(test_sponsored_kepler_tug_replaces_lost_carrier_across_restart) {
+    verify_tug_delivery(true, true);
+}
+
 TEST(test_kepler_tug_carries_verified_pod_across_restart) {
-    verify_tug_delivery(true);
+    verify_tug_delivery(true, false);
 }
 
 TEST(test_kepler_tug_carries_bare_billet_across_restart) {
-    verify_tug_delivery(false);
+    verify_tug_delivery(false, false);
 }
 
 TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
@@ -14034,6 +14064,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_kepler_snap_arms_and_ingot_approach);
     RUN(test_frame_press_accepts_player_towed_ingot_pod_at_press);
     RUN(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake);
+    RUN(test_sponsored_kepler_tug_replaces_lost_carrier_across_restart);
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_kepler_tug_carries_bare_billet_across_restart);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
