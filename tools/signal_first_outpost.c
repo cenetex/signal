@@ -183,7 +183,32 @@ static vec2 dock_route_target(const station_t *st, const ship_t *ship) {
                                   station_approach_target(st, ship->pos));
 }
 
+static vec2 frame_intake_target(const world_t *w, const station_t *st,
+                                const ship_t *ship, int hopper, vec2 goal) {
+    if (station_has_yard_berths(st)) {
+        vec2 local = v2_sub(ship->pos, st->pos);
+        float angle = fixp_atan2f(local.y, local.x);
+        const station_module_t *intake = &st->modules[hopper];
+        float delta = wrap_angle(module_angle_ring(st, intake->ring, intake->slot) - angle);
+        if (fabsf(delta) <= 0.1f) return goal;
+        float radius = station_collision_envelope_radius(st) + 160.0f;
+        vec2 lane = v2_from_angle(angle + clampf(delta, -0.4f, 0.4f));
+        return v2_add(st->pos, v2_scale(lane, radius));
+    }
+    float side = v2_dist_sq(ship->pos, st->pos) < v2_dist_sq(goal, st->pos) ? -1 : 1;
+    vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), side * 75));
+    float clearance = ship_hull_def(ship)->ship_radius + 30.0f;
+    return nav_station_segment_clear(w, ship->pos, approach, clearance)
+        ? approach : dock_route_target(st, ship);
+}
+
 static vec2 exit_route_target(const station_t *st, const ship_t *ship) {
+    if (station_has_yard_berths(st)) {
+        vec2 exit = station_exit_target(st, ship->pos);
+        vec2 lane = v2_sub(exit, st->pos);
+        if (v2_len(lane) < STATION_RING_RADIUS[1]) return exit;
+        return v2_add(st->pos, v2_scale(v2_norm(lane), 1700));
+    }
     vec2 relative = v2_sub(ship->pos, st->pos);
     float radius = v2_len(relative);
     float angle = fixp_atan2f(relative.y, relative.x);
@@ -688,11 +713,7 @@ int main(int argc, char **argv) {
             if (hopper < 0) break;
             vec2 goal = module_world_pos_ring(st, st->modules[hopper].ring,
                                               st->modules[hopper].slot);
-            float side = v2_dist_sq(sp->ship->pos, st->pos) < v2_dist_sq(goal, st->pos) ? -1 : 1;
-            vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), side * 75));
-            float clearance = ship_hull_def(sp->ship)->ship_radius + 30.0f;
-            if (!nav_station_segment_clear(w, sp->ship->pos, approach, clearance))
-                approach = dock_route_target(st, sp->ship);
+            vec2 approach = frame_intake_target(w, st, sp->ship, hopper, goal);
             apply_flight(&sp->input, steer_through_lane(sp->ship, approach));
             sp->input.thrust = fminf(sp->input.thrust, 0.3f);
             if (pod < 0 || v2_dist_sq(w->cargo_pods[pod].pos, goal) <
@@ -711,7 +732,10 @@ int main(int argc, char **argv) {
         } else if (stage == PHASE_COLLECT_FRAMES) {
             if (sp->docked) sp->input.launch = true;
             if (local_frame_pod(w, sp->ship, true) >= 0) {
-                stage = PHASE_DOCK; path = (nav_path_t){0};
+                int relay = owned_relay_scaffold(w);
+                bool building = relay >= 0 && w->scaffolds[relay].state == SCAFFOLD_NASCENT;
+                stage = building && sp->ship->hold_level ? PHASE_EXIT_FRAMES : PHASE_DOCK;
+                path = (nav_path_t){0};
             } else if (sp->ship->towed_pod_count) {
                 sp->input.release_tow = true;
                 frame_pickup_after = tick + 60;

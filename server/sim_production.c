@@ -566,7 +566,8 @@ static bool production_select_loose_shell(
             if (reserved_for_recipe) continue;
             if (!production_physical_unit_trusted(
                     w, station_idx, pod, candidate)) {
-                continue;
+                /* The pod pops from the top. A buried shell cannot be taken. */
+                break;
             }
             unit = candidate;
             break;
@@ -1107,6 +1108,7 @@ void sim_step_station_production(world_t *w, float dt) {
             if (schema->kind != MODULE_KIND_PRODUCER) continue;
             /* Furnaces handled separately in sim_step_refinery_production */
             if (mt == MODULE_FURNACE) continue;
+            st->modules[m].processing = false;
             if (!producer_recipe_for_module(mt, &recipe)) continue;
             const recipe_def_t *recipe_def = recipe_get(recipe.recipe_id);
             if (!recipe_def) continue;
@@ -1142,6 +1144,7 @@ void sim_step_station_production(world_t *w, float dt) {
                 continue;
             }
 
+            st->modules[m].processing = true;
             st->modules[m].craft_progress += rate * dt;
             if (st->modules[m].craft_progress > 4.0f)
                 st->modules[m].craft_progress = 4.0f;
@@ -1254,6 +1257,36 @@ static void crystal_fragment_make_intermediate(asteroid_t *a,
     a->vel = v2_add(a->vel, v2_scale(away, 90.0f));
 }
 
+static bool furnace_select_loose_shell(
+    const world_t *w, int station_idx, int module_idx,
+    production_loose_shell_t *out) {
+    if (production_select_loose_shell(w, station_idx, module_idx, NULL, 0, out))
+        return true;
+
+    /* Pre-anchor Prospect reserves can unfold as packaging only. The shell
+     * retains its original identity and remains ineligible for trade and craft. */
+    const station_t *st = &w->stations[station_idx];
+    if (station_idx != 0 || st->chain_health_status != CHAIN_HEALTH_OK ||
+        !st->chain_verified_event_count || st->chain_append_blocked ||
+        module_instance_input_ore(&st->modules[module_idx]) != COMMODITY_FERRITE_ORE)
+        return false;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &w->cargo_pods[i];
+        if (!pod->active || pod->commodity != COMMODITY_FRAME ||
+            !cargo_pod_module_tractor_arrived(w, pod, station_idx, module_idx) ||
+            !world_is_prospect_shell_reserve(w, pod))
+            continue;
+        const cargo_unit_t *unit = &pod->manifest_units[pod->manifest_count - 1];
+        cargo_receipt_station_evaluation_t evaluated =
+            cargo_receipt_evaluate_physical_origin_at_station(w, station_idx, unit);
+        if (evaluated.origin_status != CARGO_RECEIPT_ORIGIN_RESOLVE_TRANSFORM_NOT_FOUND)
+            continue;
+        *out = (production_loose_shell_t){.pod_idx = i, .unit = *unit};
+        return true;
+    }
+    return false;
+}
+
 /* A smelt builds its ingot pod from one frame shell, either a loose frame
  * pod the furnace can reach or a trusted frame in station stock. Mirrors
  * the shell lookup in step_furnace_smelting so the furnace only takes ore
@@ -1262,8 +1295,7 @@ static void crystal_fragment_make_intermediate(asteroid_t *a,
 static bool furnace_has_smelt_shell(const world_t *w, int station_idx,
                                     int module_idx) {
     production_loose_shell_t loose = {0};
-    if (production_select_loose_shell(w, station_idx, module_idx,
-                                      NULL, 0, &loose))
+    if (furnace_select_loose_shell(w, station_idx, module_idx, &loose))
         return true;
     const station_t *st = &w->stations[station_idx];
     for (uint16_t i = 0; i < st->manifest.count; i++) {
@@ -1275,6 +1307,10 @@ static bool furnace_has_smelt_shell(const world_t *w, int station_idx,
 }
 
 void step_furnace_smelting(world_t *w, float dt) {
+    for (int s = 0; s < MAX_STATIONS; s++)
+        for (int m = 0; m < w->stations[s].module_count; m++)
+            if (w->stations[s].modules[m].type == MODULE_FURNACE)
+                w->stations[s].modules[m].processing = false;
     step_station_cargo_pod_tractors(w, 0.0f);
     float pull_range = HOPPER_PULL_RANGE;
     float pull_sq = pull_range * pull_range;
@@ -1311,8 +1347,6 @@ void step_furnace_smelting(world_t *w, float dt) {
                 bool crystal_stage_one =
                     a->commodity == COMMODITY_CRYSTAL_ORE &&
                     a->crystal_stage != CRYSTAL_STAGE_INTERMEDIATE;
-                if (!crystal_stage_one && !furnace_has_smelt_shell(w, s, m))
-                    continue;
 
                 int ring = st->modules[m].ring;
                 vec2 furnace_pos = module_world_pos_ring(st, ring, st->modules[m].slot);
@@ -1358,6 +1392,8 @@ void step_furnace_smelting(world_t *w, float dt) {
                 bool furnace_reach = (d_furnace_sq <= pull_sq);
                 bool silo_reach = (d_silo_sq <= pull_sq);
                 if (!furnace_reach || !silo_reach) continue;  /* both must reach */
+                if (!crystal_stage_one && !furnace_has_smelt_shell(w, s, m))
+                    continue;
 
                 /* The furnace and its ore hopper are two real tractor
                  * sources. Apply exactly the two links that are published to
@@ -1439,6 +1475,7 @@ void step_furnace_smelting(world_t *w, float dt) {
                  * and NPC tow bands finish deliveries instead of holding ore
                  * just outside the old 80u threshold forever. */
                 if (d_mid < HOPPER_PULL_RANGE * 0.5f) {
+                    st->modules[m].processing = true;
                     smelt_station = s;
                     smelt_module = m;
                     smelt_midpoint = midpoint;
@@ -1632,10 +1669,8 @@ void step_furnace_smelting(world_t *w, float dt) {
                 bool staged_station_live = false;
                 production_pod_plan_t shell_plan = {0};
                 production_loose_shell_t loose_shell = {0};
-                if (production_select_loose_shell(
-                        w, smelt_station, smelt_module,
-                        NULL, 0,
-                        &loose_shell)) {
+                if (furnace_select_loose_shell(
+                        w, smelt_station, smelt_module, &loose_shell)) {
                     if (!production_stage_take_selected_unit(
                             &shell_plan, w,
                             loose_shell.pod_idx,

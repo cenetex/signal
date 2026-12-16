@@ -4851,6 +4851,45 @@ static int world_seed_prospect_frame_shell_pod(world_t *w) {
                                      STARTER_PROSPECT_FRAME_ORIGIN, 0.70f);
 }
 
+bool world_is_prospect_shell_reserve(const world_t *w, const cargo_pod_t *pod) {
+    if (!w || !cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME) ||
+        pod->manifest_count > STARTER_FRAME_POD_UNITS || pod->has_shell_frame ||
+        pod->custody_station || !cargo_pod_custody_charge_anchor_valid(pod) ||
+        pod->tow_owner_quarantine_record_id ||
+        pod->tow_owner_principal.kind != ACTOR_PRINCIPAL_NONE ||
+        !actor_principal_is_canonical(&pod->tow_owner_principal))
+        return false;
+    for (uint16_t i = 0; i < pod->manifest_count; i++) {
+        cargo_unit_t expected;
+        if (!hash_legacy_migrate_unit(STARTER_PROSPECT_FRAME_ORIGIN,
+                                      COMMODITY_FRAME, i, &expected) ||
+            memcmp(&expected, &pod->manifest_units[i], sizeof(expected)) != 0)
+            return false;
+    }
+
+    const uint8_t *pub = pod->manifest_units[pod->manifest_count - 1].pub;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *other = &w->cargo_pods[i];
+        if (other == pod || !other->active) continue;
+        if (other->has_shell_frame && memcmp(other->shell_frame.pub, pub, 32) == 0)
+            return false;
+        if (other->manifest_count > CARGO_POD_MANIFEST_CAP) return false;
+        for (uint16_t u = 0; u < other->manifest_count; u++)
+            if (memcmp(other->manifest_units[u].pub, pub, 32) == 0) return false;
+    }
+    for (int i = 0; i < MAX_STATIONS; i++)
+        if (manifest_find(&w->stations[i].manifest, pub) >= 0) return false;
+    for (int i = 0; i < MAX_PLAYERS + MAX_NPC_SHIPS; i++)
+        if (w->ships[i].active &&
+            manifest_find(&w->ships[i].component.manifest, pub) >= 0) return false;
+    for (int i = 0; i < MAX_SHIP_ASSETS; i++) {
+        if (!w->ship_assets[i].active) continue;
+        const ship_t *ship = world_ship_asset_state_const(w, &w->ship_assets[i]);
+        if (ship && manifest_find(&ship->manifest, pub) >= 0) return false;
+    }
+    return true;
+}
+
 static bool starter_frame_unit_matches(const cargo_unit_t *unit,
                                        const uint8_t origin[8]) {
     if (!unit || !origin ||
@@ -9744,7 +9783,7 @@ static bool cargo_pod_find_black_market_dock_module(world_t *w,
 typedef struct {
     int station_idx;
     int module_idx;
-    int pulse_module;
+    int work_module;
     vec2 anchor;
     vec2 anchor_vel;
     tractor_beam_t beam;
@@ -9786,18 +9825,18 @@ static bool cargo_pod_current_module_tractor_link(
             v2_dist_sq(pod->pos, st->pos) < v2_len_sq(radial))
             anchor = v2_sub(center, v2_sub(mouth, center));
     }
-    int pulse_module = module_idx;
+    int work_module = module_idx;
     bool compact_lane = false;
     if (station_module_input_hopper_for_pod(st, module_idx, pod,
                                             NULL, NULL)) {
-        pulse_module = module_idx;
+        work_module = module_idx;
         compact_lane = true;
     } else {
         int consumer_idx = -1;
         if (station_hopper_input_anchor_for_pod(st, module_idx, pod,
                                                 &consumer_idx,
                                                 NULL)) {
-            pulse_module = consumer_idx;
+            work_module = consumer_idx;
             compact_lane = true;
         } else {
             int furnace_idx = -1;
@@ -9805,7 +9844,7 @@ static bool cargo_pod_current_module_tractor_link(
                                                           &furnace_idx,
                                                           NULL,
                                                           NULL)) {
-                pulse_module = furnace_idx;
+                work_module = furnace_idx;
                 compact_lane = true;
             }
         }
@@ -9830,7 +9869,7 @@ static bool cargo_pod_current_module_tractor_link(
         *out_link = (cargo_pod_module_tractor_link_t){
             .station_idx = station_idx,
             .module_idx = module_idx,
-            .pulse_module = pulse_module,
+            .work_module = work_module,
             .anchor = anchor,
             .anchor_vel = station_ring_point_velocity(
                 st, held_module->ring, anchor),
@@ -9838,6 +9877,18 @@ static bool cargo_pod_current_module_tractor_link(
         };
     }
     return true;
+}
+
+static bool cargo_pod_at_tractor_anchor(
+    const cargo_pod_t *pod, const cargo_pod_module_tractor_link_t *link) {
+    const float capture_radius = 48.0f;
+    const float capture_speed = 60.0f;
+    if (v2_dist_sq(pod->pos, link->anchor) >
+        capture_radius * capture_radius) {
+        return false;
+    }
+    vec2 relative_vel = v2_sub(pod->vel, link->anchor_vel);
+    return v2_len_sq(relative_vel) <= capture_speed * capture_speed;
 }
 
 bool cargo_pod_module_tractor_arrived(const world_t *w,
@@ -9849,14 +9900,7 @@ bool cargo_pod_module_tractor_arrived(const world_t *w,
         link.station_idx != station_idx || link.module_idx != module_idx) {
         return false;
     }
-    const float capture_radius = 48.0f;
-    const float capture_speed = 60.0f;
-    if (v2_dist_sq(pod->pos, link.anchor) >
-        capture_radius * capture_radius) {
-        return false;
-    }
-    vec2 relative_vel = v2_sub(pod->vel, link.anchor_vel);
-    return v2_len_sq(relative_vel) <= capture_speed * capture_speed;
+    return cargo_pod_at_tractor_anchor(pod, &link);
 }
 
 bool cargo_pod_module_tractor_anchor(const world_t *w,
@@ -10240,6 +10284,37 @@ static bool apply_fixed_anchor_pod_tow(cargo_pod_t *pod, vec2 source,
     return tractor_link_apply(&link, dt);
 }
 
+static void accept_unclaimed_press_input(
+    world_t *w, cargo_pod_t *pod,
+    const cargo_pod_module_tractor_link_t *link) {
+    const int station = link->station_idx;
+    if (pod->custody_station != 0 ||
+        pod->commodity != COMMODITY_FERRITE_INGOT ||
+        pod->tow_owner_principal.kind != ACTOR_PRINCIPAL_NONE ||
+        pod->tow_owner_quarantine_record_id != 0 ||
+        !actor_principal_is_canonical(&pod->tow_owner_principal) ||
+        !cargo_pod_custody_charge_anchor_valid(pod) ||
+        !cargo_pod_has_exact_manifest(pod, COMMODITY_FERRITE_INGOT) ||
+        w->stations[station].modules[link->work_module].type != MODULE_FRAME_PRESS ||
+        !cargo_pod_at_tractor_anchor(pod, link))
+        return;
+
+    const int origin = pod->manifest_units[0].origin_station;
+    if (origin == station || !cargo_pod_manifest_origin_station(pod, origin))
+        return;
+    for (uint16_t i = 0; i < pod->manifest_count; i++) {
+        const cargo_unit_t *unit = &pod->manifest_units[i];
+        if (unit->recipe_id != RECIPE_SMELT) return;
+        cargo_receipt_station_evaluation_t checked =
+            cargo_receipt_evaluate_physical_origin_at_station(w, station, unit);
+        if (!checked.accepted || checked.origin_station != origin) return;
+        for (uint16_t j = 0; j < i; j++)
+            if (memcmp(unit->pub, pod->manifest_units[j].pub, sizeof(unit->pub)) == 0)
+                return;
+    }
+    cargo_pod_set_station_custody(pod, station);
+}
+
 void step_station_cargo_pod_tractors(world_t *w, float dt) {
     if (!w) return;
 
@@ -10263,16 +10338,17 @@ void step_station_cargo_pod_tractors(world_t *w, float dt) {
             world_cargo_pod_clear_module_tractor(w, i);
             continue;
         }
+        accept_unclaimed_press_input(w, pod, &resolved);
         if (dt > 0.0f) {
             (void)apply_fixed_anchor_pod_tow(
                 pod, resolved.anchor, resolved.anchor_vel,
                 &resolved.beam, dt);
             if (resolved.station_idx >= 0 &&
                 resolved.station_idx < MAX_STATIONS &&
-                resolved.pulse_module >= 0 &&
-                resolved.pulse_module < MAX_MODULES_PER_STATION) {
+                resolved.work_module >= 0 &&
+                resolved.work_module < MAX_MODULES_PER_STATION) {
                 w->stations[resolved.station_idx]
-                    .modules[resolved.pulse_module].active_pulse = 1.0f;
+                    .modules[resolved.work_module].active_pulse = 1.0f;
             }
         }
     }
