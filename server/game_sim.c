@@ -8348,7 +8348,7 @@ static void resolve_towed_fragment_neighbors(world_t *w,
     }
 }
 
-static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) {
+static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, bool fresh_press) {
     float nearby_sq = FRAGMENT_NEARBY_RANGE * FRAGMENT_NEARBY_RANGE;
     float tr = ship_tractor_range(sp->ship);
     float tr_sq = tr * tr;
@@ -8385,7 +8385,10 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
         float dx = sp->ship->pos.x - a->pos.x;
         float dy = sp->ship->pos.y - a->pos.y;
         if (dx * dx > broad_sq || dy * dy > broad_sq) continue;
-        if (a->smelt_progress > 0.0f || is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        if (is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        bool reclaim = a->smelt_progress > 0.0f;
+        if (reclaim && (!fresh_press || a->smelt_progress <= 1.0f / 255.0f ||
+                        sp->autopilot_mode != 0 || world_ship_birth_fragment_reserved(w, i))) continue;
         float d_sq = dx * dx + dy * dy;
         if (d_sq <= nearby_sq) sp->nearby_fragments++;
         if (d_sq <= tr_sq) {
@@ -8399,7 +8402,7 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
                 if (sp->session_ready)
                     memcpy(a->last_towed_token, sp->session_token,
                            sizeof(a->last_towed_token));
-                sp->ship->stat_ore_mined += a->ore;
+                if (!reclaim) sp->ship->stat_ore_mined += a->ore;
                 emit_event(w, (sim_event_t){.type = SIM_EVENT_PICKUP, .player_id = sp->id,
                                             .pickup = {.ore = a->ore, .fragments = 1}});
                 /* Layer C of #479: chain-log the start of this tow so
@@ -12037,7 +12040,7 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                     sp->ship->tractor_active = sp->input.tractor_hold;
                 }
                 if (sp->ship->tractor_active) {
-                    step_fragment_collection(w, sp, dt);
+                    step_fragment_collection(w, sp, dt, fresh_press);
                     step_cargo_pod_collection(w, sp, dt, fresh_press);
                 } else {
                     if (ship_has_towed_pods(sp->ship))

@@ -1202,6 +1202,26 @@ typedef struct {
     uint8_t custody_charge_manifest_digest[32];
 } cargo_pod_t;
 
+#define BILLET_COOL_SECONDS 12.0f
+
+static inline bool cargo_pod_hot_billet(const cargo_pod_t *pod, double world_time) {
+    if (!pod || !pod->active || pod->kind != CARGO_POD_CARGO ||
+        pod->commodity < COMMODITY_FERRITE_INGOT || pod->commodity > COMMODITY_CRYSTAL_INGOT ||
+        !pod->manifest_count || pod->manifest_count > CARGO_POD_MANIFEST_CAP ||
+        pod->manifest_count != pod->quantity || pod->age >= BILLET_COOL_SECONDS)
+        return false;
+    /* Dock security can reset a carrier's age. Metal keeps its cast tick. */
+    double now = world_time * 120.0;
+    for (uint16_t i = 0; i < pod->manifest_count; i++) {
+        const cargo_unit_t *u = &pod->manifest_units[i];
+        double ticks = now - (double)u->mined_block;
+        if (u->commodity != pod->commodity || !u->mined_block ||
+            ticks < 0 || ticks >= BILLET_COOL_SECONDS * 120.0)
+            return false;
+    }
+    return true;
+}
+
 static inline void cargo_pod_clear_module_tractor(cargo_pod_t *pod) {
     if (!pod) return;
     if (pod->tractor.kind == TRACTOR_SOURCE_STATION_MODULE) {
