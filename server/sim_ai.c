@@ -5791,6 +5791,10 @@ static vec2 npc_target_routed_through_station_docks(const world_t *w,
     for (int s = 0; s < MAX_STATIONS; s++) {
         const station_t *st = &w->stations[s];
         if (!station_collides(st)) continue;
+        /* The four-module refinery has no outer ring. A forced exit makes
+         * miners turn around each time they clear the dock. */
+        if (npc->state == NPC_STATE_TRAVEL_TO_ASTEROID && st->module_count == 4 &&
+            station_has_refinery_cluster(st)) continue;
         bool ship_inside = npc_point_inside_station_nav_envelope(st, npc->ship->pos);
         bool target_inside = npc_point_inside_station_nav_envelope(st, want_target);
         if (!ship_inside || target_inside) continue;
