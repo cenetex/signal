@@ -5,6 +5,7 @@
  * step_npc_ships() dispatcher.
  */
 #include "sim_ai.h"
+#include "sim_production.h"
 #include "tractor.h"
 #include "sim_nav.h"
 #include "sim_flight.h"
@@ -1243,96 +1244,12 @@ static int hauler_unload_ship_units_for_contract(world_t *w, int npc_slot,
     return moved;
 }
 
-static bool station_smelt_pair_for_ore(const station_t *st, commodity_t ore,
-                                       vec2 *drop_point) {
-    if (!st || ore == COMMODITY_COUNT) return false;
-    bool found = false;
-    float best_d = 1e18f;
-    for (int fm = 0; fm < st->module_count; fm++) {
-        const station_module_t *f = &st->modules[fm];
-        if (f->type != MODULE_FURNACE) continue;
-        if (f->scaffold) continue;
-        if (module_instance_input_ore(f) != ore) continue;
-
-        int ring = (int)f->ring;
-        vec2 furnace_pos = module_world_pos_ring(st, ring, f->slot);
-        int adj_rings[2] = { ring + 1, ring - 1 };
-        for (int ri = 0; ri < 2; ri++) {
-            int adj = adj_rings[ri];
-            if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-            for (int hm = 0; hm < st->module_count; hm++) {
-                const station_module_t *h = &st->modules[hm];
-                if (h->ring != adj) continue;
-                if (h->scaffold) continue;
-                if (h->type != MODULE_HOPPER) continue;
-                if ((commodity_t)h->commodity != ore) continue;
-                vec2 hopper_pos = module_world_pos_ring(st, adj, h->slot);
-                float d = v2_dist_sq(furnace_pos, hopper_pos);
-                if (d < best_d) {
-                    best_d = d;
-                    if (drop_point)
-                        *drop_point = v2_scale(v2_add(furnace_pos, hopper_pos), 0.5f);
-                    found = true;
-                }
-            }
-        }
-    }
-    return found;
-}
-
-static bool station_smelt_pair_for_fragment(const station_t *st,
-                                            int station_idx,
-                                            const asteroid_t *fragment,
-                                            vec2 *drop_point) {
-    if (!st || !fragment || fragment->commodity == COMMODITY_COUNT) return false;
-    bool found = false;
-    float best_d = 1e18f;
-    for (int fm = 0; fm < st->module_count; fm++) {
-        const station_module_t *f = &st->modules[fm];
-        if (f->type != MODULE_FURNACE) continue;
-        if (f->scaffold) continue;
-        if (module_instance_input_ore(f) != fragment->commodity) continue;
-        if (fragment->commodity == COMMODITY_CRYSTAL_ORE &&
-            fragment->crystal_stage == CRYSTAL_STAGE_INTERMEDIATE &&
-            fragment->crystal_stage_station != 0xFFu &&
-            fragment->crystal_stage_module != 0xFFu &&
-            fragment->crystal_stage_station == (uint8_t)station_idx &&
-            fragment->crystal_stage_module == (uint8_t)fm) {
-            continue;
-        }
-
-        int ring = (int)f->ring;
-        vec2 furnace_pos = module_world_pos_ring(st, ring, f->slot);
-        int adj_rings[2] = { ring + 1, ring - 1 };
-        for (int ri = 0; ri < 2; ri++) {
-            int adj = adj_rings[ri];
-            if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-            for (int hm = 0; hm < st->module_count; hm++) {
-                const station_module_t *h = &st->modules[hm];
-                if (h->ring != adj) continue;
-                if (h->scaffold) continue;
-                if (h->type != MODULE_HOPPER) continue;
-                if ((commodity_t)h->commodity != fragment->commodity) continue;
-                vec2 hopper_pos = module_world_pos_ring(st, adj, h->slot);
-                float d = v2_dist_sq(furnace_pos, hopper_pos);
-                if (d < best_d) {
-                    best_d = d;
-                    if (drop_point)
-                        *drop_point = v2_scale(v2_add(furnace_pos, hopper_pos), 0.5f);
-                    found = true;
-                }
-            }
-        }
-    }
-    return found;
-}
-
 static bool npc_home_has_smelt_endpoint(const world_t *w, const npc_ship_t *npc,
                                         commodity_t ore, vec2 *drop_point) {
     if (!w || !npc) return false;
     if (npc->home_station < 0 || npc->home_station >= MAX_STATIONS) return false;
-    return station_smelt_pair_for_ore(&w->stations[npc->home_station], ore,
-                                      drop_point);
+    return sim_smelt_drop_point(&w->stations[npc->home_station],
+                                npc->home_station, ore, NULL, drop_point);
 }
 
 static bool npc_home_has_smelt_endpoint_for_fragment(const world_t *w,
@@ -1341,9 +1258,8 @@ static bool npc_home_has_smelt_endpoint_for_fragment(const world_t *w,
                                                      vec2 *drop_point) {
     if (!w || !npc) return false;
     if (npc->home_station < 0 || npc->home_station >= MAX_STATIONS) return false;
-    return station_smelt_pair_for_fragment(&w->stations[npc->home_station],
-                                           npc->home_station, fragment,
-                                           drop_point);
+    return fragment && sim_smelt_drop_point(&w->stations[npc->home_station],
+        npc->home_station, fragment->commodity, fragment, drop_point);
 }
 
 /* ================================================================== */
@@ -1988,7 +1904,7 @@ static int npc_find_loose_fragment(const world_t *w, const npc_ship_t *self, flo
         if (!f->active || f->tier != ASTEROID_TIER_S) continue;
         if (!npc_home_has_smelt_endpoint_for_fragment(w, self, f, NULL)) continue;
         if (station_raw_ore_need_score(home, f->commodity) <= 0.0f) continue;
-        if (asteroid_has_tractor(f)) continue;
+        if (f->smelt_progress > 0.0f || asteroid_has_tractor(f)) continue;
         float d2 = v2_dist_sq(self->ship->pos, f->pos);
         if (d2 < best_d) { best_d = d2; best = fi; }
     }
@@ -2025,6 +1941,7 @@ static bool npc_attach_fragment(world_t *w, int npc_slot, npc_ship_t *npc,
     if (!w || !npc || npc_slot < 0 || npc_slot >= MAX_NPC_SHIPS ||
         fragment < 0 || fragment >= MAX_ASTEROIDS ||
         !w->asteroids[fragment].active ||
+        w->asteroids[fragment].smelt_progress > 0.0f ||
         asteroid_has_tractor(&w->asteroids[fragment])) {
         return false;
     }
@@ -2058,7 +1975,7 @@ static bool npc_home_has_no_ore_need(const world_t *w, const npc_ship_t *npc) {
     if (npc->home_station < 0 || npc->home_station >= MAX_STATIONS) return false;
     const station_t *home = &w->stations[npc->home_station];
     for (int c = 0; c < COMMODITY_RAW_ORE_COUNT; c++) {
-        if (!station_smelt_pair_for_ore(home, (commodity_t)c, NULL)) continue;
+        if (!sim_smelt_drop_point(home, npc->home_station, (commodity_t)c, NULL, NULL)) continue;
         if (station_raw_ore_need_score(home, (commodity_t)c) > 0.0f)
             return false;
     }
@@ -2113,7 +2030,7 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         if (d > sight_sq) continue;                 /* out of view */
         if (signal_npc_confidence(signal_strength_at(w, a->pos)) < 0.1f) continue;
         if (miner_target_taken(w, i, self_npc_slot)) continue;
-        if (!station_smelt_pair_for_ore(home, a->commodity, NULL)) continue;
+        if (!sim_smelt_drop_point(home, npc->home_station, a->commodity, NULL, NULL)) continue;
         float need = station_raw_ore_need_score(home, a->commodity);
         if (need <= 0.0f) continue;
         if (need > best_need + 0.05f ||
@@ -5675,6 +5592,12 @@ static void npc_steer_with_path(const world_t *w, int npc_idx, npc_ship_t *npc,
         (void)signal_connectome_flight_cmd(w, npc_idx, npc, cmd.turn,
                                            &cmd.turn, &cmd.thrust);
     }
+    /* NPC reverse brakes. Turn clear instead of alternating brake and thrust. */
+    if (npc->state == NPC_STATE_TRAVEL_TO_ASTEROID &&
+        cmd.reverse_thrust && v2_len_sq(npc->ship->vel) < 35.0f * 35.0f) {
+        cmd.turn = cmd.turn < 0.0f ? -1.0f : 1.0f;
+        cmd.thrust = 0.0f;
+    }
     cmd.thrust *= thrust_scale;
     npc_apply_flight_cmd(npc, cmd, dt);
 }
@@ -7213,10 +7136,8 @@ void step_npc_ships(world_t *w, float dt) {
                         npc->state_timer = 2.0f;
                         break;
                     }
-                    have_delivery_target = station_smelt_pair_for_fragment(home,
-                                                                           npc->home_station,
-                                                                           tow,
-                                                                           &delivery_target);
+                    have_delivery_target = npc_home_has_smelt_endpoint_for_fragment(
+                        w, npc, tow, &delivery_target);
                     if (!have_delivery_target) {
                         npc_detach_fragment(w, n, npc);
                         npc->state = NPC_STATE_IDLE;
@@ -7261,11 +7182,6 @@ void step_npc_ships(world_t *w, float dt) {
                         break;
                     }
                     ship_apply_fragment_tow(npc->ship, tow, dt);
-                    /* Release when close to the furnace — let the furnace tractor take over */
-                    float furnace_d = v2_dist_sq(tow->pos, delivery_target);
-                    if (furnace_d < 150.0f * 150.0f) {
-                        npc_detach_fragment(w, n, npc);
-                    }
                 } else {
                     npc_detach_fragment(w, n, npc);
                 }

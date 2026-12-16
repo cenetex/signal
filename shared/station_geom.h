@@ -138,9 +138,19 @@ static inline vec2 station_corridor_closest_point(const geom_corridor_t *cor, ve
 
 static inline void station_build_corridors(const station_t *st, station_geom_t *out) {
     out->corridor_count = 0;
+    bool suspended[MAX_MODULES_PER_STATION] = {false};
+    bool refinery = station_has_refinery_cluster(st);
+    for (int f = 0; f < st->module_count && f < MAX_MODULES_PER_STATION; f++) {
+        if (refinery && st->modules[f].ring == 1 && st->modules[f].slot == 2) continue;
+        if (st->modules[f].type != MODULE_FURNACE) continue;
+        int h = station_furnace_hopper(st, f);
+        if (h < 0) continue;
+        /* The two tractors span open space. Only the inner end needs a strut. */
+        suspended[st->modules[f].ring < st->modules[h].ring ? h : f] = true;
+    }
     for (int m = 0; m < st->module_count && m < MAX_MODULES_PER_STATION; m++) {
         const station_module_t *mod = &st->modules[m];
-        if (mod->ring < 1 || mod->ring > STATION_NUM_RINGS) continue;
+        if (suspended[m] || mod->ring < 1 || mod->ring > STATION_NUM_RINGS) continue;
         geom_corridor_t *arm = &out->corridors[out->corridor_count++];
         arm->ring = mod->ring;
         arm->b = module_world_pos_ring(st, mod->ring, mod->slot);
@@ -282,7 +292,8 @@ static inline void station_build_geom(const station_t *st, station_geom_t *out) 
             int hop;
             if (i < req.count) {
                 c = req.commodities[i];
-                hop = station_find_hopper_for(st, c);
+                hop = prod->type == MODULE_FURNACE && c == module_instance_input_ore(prod)
+                    ? station_furnace_hopper(st, m) : station_find_hopper_for(st, c);
             } else {
                 /* Output spoke. */
                 if (out_commodity == COMMODITY_COUNT) break;

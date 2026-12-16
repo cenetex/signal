@@ -1401,7 +1401,13 @@ static void hud_draw_module_inspect_pane(float screen_w) {
         sdtx_color3b(PAL_ACTIVE);
         sdtx_puts("ONLINE");
     }
-    if (flow != STATION_FLOW_DIAG_NONE) {
+    char cycle[64];
+    if (client_furnace_status(g.inspect_station, g.inspect_module, cycle, sizeof(cycle))) {
+        sdtx_pos(px / cell, (py + next_y) / cell);
+        sdtx_color3b(PAL_ORE_AMBER);
+        sdtx_puts(cycle);
+        next_y += 14.0f;
+    } else if (flow != STATION_FLOW_DIAG_NONE) {
         sdtx_pos(px / cell, (py + next_y) / cell);
         if (flow == STATION_FLOW_DIAG_RUNNING)
             sdtx_color3b(120, 230, 180);
@@ -4139,6 +4145,7 @@ enum {
     SMOKE_LOOP_STATE_STOCKED_YARD = 62,
     SMOKE_LOOP_STATE_BUILDER_YARD = 63,
     SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
+    SMOKE_LOOP_STATE_EMPTY_FURNACE = 65,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4734,6 +4741,18 @@ static int smoke_apply_loop_state(int state) {
         g.dock_settle_timer = 0.0f;
         return 1;
     }
+    case SMOKE_LOOP_STATE_EMPTY_FURNACE: {
+        if (!g.world.station_count) return 0;
+        station_t *st = &g.world.stations[0];
+        for (int i = 0; i < st->module_count; i++) {
+            station_module_t *module = &st->modules[i];
+            if (module->type != MODULE_FURNACE) continue;
+            module->active_pulse = 0.0f;
+            module->flow_diag = STATION_FLOW_DIAG_NO_INPUT;
+            return 1;
+        }
+        return 0;
+    }
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_ACTIVE:
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_INACTIVE:
         if (g.world.station_count <= 2 ||
@@ -5066,17 +5085,22 @@ static int smoke_apply_loop_state(int state) {
          * enough to measure render-buffer pressure. */
         g.local_server.active = false;
         station_t *st = &g.world.stations[0];
-        int source_modules[2] = {-1, station_find_hopper_for(st, COMMODITY_FERRITE_ORE)};
+        int source_modules[2] = {-1, -1};
         for (int m = 0; m < st->module_count; m++) {
             station_module_t *module = &st->modules[m];
             if (!module->scaffold && module->type == MODULE_FURNACE &&
                 module_instance_input_ore(module) == COMMODITY_FERRITE_ORE) {
                 source_modules[0] = m;
+                source_modules[1] = station_furnace_hopper(st, m);
                 break;
             }
         }
         if (source_modules[0] < 0 || source_modules[1] < 0) return 0;
 
+        for (int i = 0; i < 2; i++) {
+            int arm = st->modules[source_modules[i]].ring - 1;
+            st->arm_rotation[arm] = -st->ring_offset[arm];
+        }
         vec2 source_a = module_world_pos_ring(
             st, st->modules[source_modules[0]].ring,
             st->modules[source_modules[0]].slot);
@@ -5086,7 +5110,7 @@ static int smoke_apply_loop_state(int state) {
         vec2 midpoint = v2_scale(v2_add(source_a, source_b), 0.5f);
         vec2 axis = v2_norm(v2_sub(source_b, source_a));
         vec2 normal = v2(-axis.y, axis.x);
-        vec2 target = v2_add(midpoint, v2_scale(normal, 115.0f));
+        vec2 target = midpoint;
         smoke_seed_asteroid(0, ASTEROID_TIER_S,
                             COMMODITY_FERRITE_ORE, target,
                             14.0f, 1.0f, 607.0f);

@@ -986,6 +986,7 @@ const station_t* current_station_ptr(void);
 const station_t* nearby_station_ptr(void);
 int nearest_station_index(vec2 pos);
 const station_t* navigation_station_ptr(void);
+bool client_furnace_status(int station, int module, char *out, size_t cap);
 float client_station_stock_amount(const station_t *station,
                                   commodity_t commodity);
 

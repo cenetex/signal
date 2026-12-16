@@ -2437,7 +2437,13 @@ static void render_world(void) {
                 case MODULE_ENGINE_FAB:  sell_c = COMMODITY_ENGINE_MODULE; break;
                 default: break;
             }
-            if ((int)sell_c >= 0) {
+            char cycle[64];
+            bool furnace = client_furnace_status(g.target_station, g.target_module,
+                                                   cycle, sizeof(cycle));
+            if (furnace) {
+                sdtx_color3b(245, 210, 115);
+                sdtx_puts(cycle);
+            } else if ((int)sell_c >= 0) {
                 int stock = (int)lroundf(
                     client_station_stock_amount(tst, sell_c));
                 int price = (int)lroundf(station_sell_price(tst, sell_c));
@@ -2461,7 +2467,12 @@ static void render_world(void) {
 
             station_flow_diag_t flow = station_module_flow_diag_view(
                 tst, g.target_module, g.net_authority_enabled && net_is_connected());
-            if (flow != STATION_FLOW_DIAG_NONE) {
+            if (furnace) {
+                int stock = (int)lroundf(client_station_stock_amount(tst, sell_c));
+                sdtx_color3b(180, 190, 210);
+                sdtx_pos((sx + 60.0f) / cell, (sy + 4.0f) / cell);
+                sdtx_printf("Stock %d  //  %s", stock, commodity_short_name(sell_c));
+            } else if (flow != STATION_FLOW_DIAG_NONE) {
                 if (flow == STATION_FLOW_DIAG_RUNNING)
                     sdtx_color3b(120, 230, 180);
                 else if (flow == STATION_FLOW_DIAG_SLOW_FEED)
@@ -3905,6 +3916,66 @@ int signal_smoke_prepare_tow_lifecycle(void) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int signal_smoke_place_smelter_tow(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback() || !emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'"))
+        return 0;
+    world_t *world = local_server_world(&g.local_server);
+    int slot = g.local_player_slot;
+    if (!world || slot < 0 || slot >= MAX_PLAYERS) return 0;
+    server_player_t *pilot = &world->players[slot];
+    asteroid_t *rock = &world->asteroids[MAX_ASTEROIDS - 1];
+    cargo_pod_t *pod = &world->cargo_pods[MAX_CARGO_PODS - 1];
+    if (!pilot->ship || !LOCAL_PLAYER.ship || asteroid_tractor_player(rock) != slot ||
+        cargo_pod_player_tractor(pod) != slot) return 0;
+    const station_t *st = &world->stations[0];
+    for (int m = 0; m < st->module_count; m++) {
+        int hopper = station_furnace_hopper(st, m);
+        if (hopper < 0 || st->modules[hopper].commodity != rock->commodity) continue;
+        const station_module_t *f = &st->modules[m], *h = &st->modules[hopper];
+        vec2 a = module_world_pos_ring(st, f->ring, f->slot);
+        vec2 b = module_world_pos_ring(st, h->ring, h->slot);
+        vec2 center = v2_scale(v2_add(a, b), 0.5f);
+        vec2 axis = v2_norm(v2_sub(b, a));
+        vec2 normal = v2(-axis.y, axis.x);
+        rock->pos = v2_add(center, v2_scale(normal, 158.0f));
+        pilot->ship->pos = v2_add(rock->pos, v2_scale(normal, 68.0f));
+        pod->pos = v2_add(pilot->ship->pos, v2_scale(axis, 70.0f));
+        pilot->ship->vel = rock->vel = pod->vel = v2(0, 0);
+        LOCAL_PLAYER.ship->pos = pilot->ship->pos;
+        LOCAL_PLAYER.ship->vel = pilot->ship->vel;
+        pilot->replication->force_authoritative_resync = true;
+        g.local_server.private_snapshot_dirty = true;
+        g.camera_pos = center;
+        return 1;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_smelter_ingots(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback()) return 0;
+    const world_t *world = local_server_world_const(&g.local_server);
+    if (!world) return 0;
+    uint8_t seed[MINING_FRACTURE_SEED_BYTES] = {0}, pub[32] = {0}, fragment[32];
+    mining_fragment_pub_compute(seed, pub, 0, fragment);
+    int count = 0;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &world->cargo_pods[i];
+        if (!pod->active || !pod->has_shell_frame || pod->commodity != COMMODITY_FERRITE_INGOT ||
+            pod->manifest_count != pod->quantity) continue;
+        for (uint16_t j = 0; j < pod->manifest_count; j++) {
+            const cargo_unit_t *unit = &pod->manifest_units[j];
+            if (unit->origin_station == 0 && unit->commodity == COMMODITY_FERRITE_INGOT &&
+                memcmp(unit->parent_merkle, fragment, sizeof(fragment)) == 0) count++;
+        }
+    }
+    return count;
+}
+
+EMSCRIPTEN_KEEPALIVE
 int signal_smoke_tow_lifecycle_state(void) {
     if (!g.local_server.active || !net_is_loopback()) return 0;
     int player_idx = g.local_player_slot;
@@ -3980,6 +4051,8 @@ int signal_smoke_tow_lifecycle_state(void) {
         state |= 1 << 16;
     }
     if (g.input.tractor_release_tap_pending) state |= 1 << 17;
+    if (authority->asteroids[target_idx].smelt_progress > 0.2f &&
+        g.world.asteroids[target_idx].smelt_progress > 0.2f) state |= 1 << 18;
     return state;
 }
 

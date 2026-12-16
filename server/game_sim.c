@@ -8011,6 +8011,11 @@ static vec2 dock_berth_pos(const station_t *st, int berth) {
     vec2 gap_tangent = v2(-gap_dir.y, gap_dir.x); /* not used but clarifies intent */
     (void)gap_tangent;
     vec2 pos;
+    if (station_has_refinery_cluster(st) && ring == 1 && slot == 0) {
+        vec2 tangent = v2(-radial.y, radial.x);
+        float spread = sub == 1 ? -DOCK_BERTH_OFFSET : (sub == 2 ? DOCK_BERTH_OFFSET : 0);
+        return v2_add(mod_pos, v2_add(v2_scale(radial, DOCK_BERTH_OFFSET), v2_scale(tangent, spread)));
+    }
     if (sub == 0) {
         /* Outward berth: radially away from center */
         pos = v2_add(mod_pos, v2_scale(radial, DOCK_BERTH_OFFSET));
@@ -8380,7 +8385,7 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt) 
         float dx = sp->ship->pos.x - a->pos.x;
         float dy = sp->ship->pos.y - a->pos.y;
         if (dx * dx > broad_sq || dy * dy > broad_sq) continue;
-        if (is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
+        if (a->smelt_progress > 0.0f || is_already_towed(w, sp, i) || asteroid_has_tractor(a)) continue;
         float d_sq = dx * dx + dy * dy;
         if (d_sq <= nearby_sq) sp->nearby_fragments++;
         if (d_sq <= tr_sq) {
@@ -8439,23 +8444,6 @@ static void step_leashed_fragments(world_t *w, server_player_t *sp, float dt) {
         resolve_towed_body_ship_overlap(sp->ship, &a->pos, &a->vel,
                                         a->radius, 4.0f);
     }
-}
-
-/* Deposit towed fragments: when the SHIP is near an ore buyer module,
- * all towed fragments get consumed (ore → station, credits → player).
- * Fragments don't need to individually reach the hopper — the ship does. */
-/* HOPPER_PULL_RANGE → game_sim.h */
-#define FURNACE_SMELT_RANGE 250.0f  /* fragment counts as "held" by furnace within this range */
-
-static void release_towed_fragments(world_t *w, server_player_t *sp);
-
-/* Clean up dead refs AND auto-detach ALL towed fragments when ship is near a hopper. */
-static void step_towed_cleanup(world_t *w, server_player_t *sp) {
-    (void)w;
-    (void)sp;
-    /* Auto-release removed — player must manually release with R key.
-     * Furnace smelting (step_furnace_smelting) consumes S-tier fragments held by 2+ tractors
-     * directly, crediting the towing player. */
 }
 
 /* Slingshot release. Fire the towed rocks along the BAND AXIS using
@@ -9024,6 +9012,30 @@ static vec2 station_module_cargo_hold_anchor(const world_t *w,
     int lane = lane_for_column[slot % 11];
 
     float pod_radius = (pod && pod->radius > 0.0f) ? pod->radius : 18.0f;
+    if (module->type == MODULE_FURNACE && pod && station_has_refinery_cluster(st) &&
+        module->ring == 1 && module->slot == 2) {
+        vec2 axis = v2_from_angle(station_ring_rotation(st, 1));
+        vec2 normal = v2(-axis.y, axis.x);
+        float side = pod->commodity == COMMODITY_FRAME ? -1.0f : 1.0f;
+        vec2 base = side < 0 ? module_pos : module_world_pos_ring(st, 2, 4);
+        float spacing = 2.0f * pod_radius + 8.0f;
+        float along = STATION_MODULE_COL_RADIUS + pod_radius + 8.0f + (slot / 8) * spacing;
+        return v2_add(base, v2_add(v2_scale(axis, side * along),
+                                   v2_scale(normal, (float)lane_for_column[slot % 8] * spacing)));
+    }
+    if (module->type == MODULE_FURNACE && pod && pod->commodity == COMMODITY_FRAME) {
+        int intake = station_furnace_hopper(st, module_idx);
+        if (intake >= 0) {
+            const station_module_t *hopper = &st->modules[intake];
+            vec2 end = module_world_pos_ring(st, hopper->ring, hopper->slot);
+            vec2 axis = v2_norm(v2_sub(end, module_pos));
+            vec2 normal = v2(axis.y, -axis.x);
+            float spacing = 2.0f * pod_radius + 8.0f;
+            float along = lane_for_column[(slot / 2) % 8] * spacing;
+            float across = (80.0f + (slot / 16) * spacing) * (slot % 2 ? -1.0f : 1.0f);
+            return v2_add(module_pos, v2_add(v2_scale(axis, along), v2_scale(normal, across)));
+        }
+    }
     float lane_spacing = compact_lane ? pod_radius * 2.0f + 4.0f
                                       : pod_radius * 2.15f + 6.0f;
     float row_spacing = compact_lane ? pod_radius * 1.55f + 4.0f
@@ -12024,7 +12036,6 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                 } else {
                     sp->ship->tractor_active = sp->input.tractor_hold;
                 }
-                step_towed_cleanup(w, sp);
                 if (sp->ship->tractor_active) {
                     step_fragment_collection(w, sp, dt);
                     step_cargo_pod_collection(w, sp, dt, fresh_press);

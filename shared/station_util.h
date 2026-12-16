@@ -28,6 +28,7 @@ int           station_active_module_count(const station_t *st, module_type_t typ
 int           station_active_shipyard_count(const station_t *st);
 bool          station_can_order_scaffold(const station_t *st, module_type_t type);
 int           station_max_ring(const station_t *st);
+bool          station_has_refinery_cluster(const station_t *st);
 bool          station_has_yard_berths(const station_t *st);
 float         station_collision_envelope_radius(const station_t *st);
 int           station_spawn_fee(const station_t *st);
@@ -194,6 +195,7 @@ bool          station_pair_satisfied(const station_t *st, int ring, int slot,
 
 /* Find the index of the hopper module on `st` whose commodity tag
  * matches `commodity`. Returns -1 if none. */
+int           station_furnace_hopper(const station_t *st, int furnace);
 int           station_find_hopper_for(const station_t *st, commodity_t commodity);
 
 /* Find the output hopper that buffers the producer module `m`'s

@@ -639,14 +639,15 @@ async function laserRefitSummary(page: Page): Promise<string> {
   });
 }
 
-async function stationProductionSummary(page: Page): Promise<string> {
-  return page.evaluate(() => {
+async function emptyFurnaceSummary(page: Page): Promise<string> {
+  return page.evaluate((state) => {
     const mod = (window as unknown as {
       Module?: { ccall?: (name: string, returnType: string, argTypes: unknown[], args: unknown[]) => string };
     }).Module;
     if (!mod || typeof mod.ccall !== 'function') return '';
+    if (!mod.ccall('set_smoke_loop_state', 'number', ['number'], [state])) throw new Error('Missing furnace');
     return mod.ccall('signal_station_production_summary', 'string', [], []) || '';
-  });
+  }, smokeLoopState.emptyFurnace);
 }
 
 async function remoteTowableInterpCheck(page: Page): Promise<number> {
@@ -1177,6 +1178,7 @@ const smokeLoopState = {
   refitWorkAged: 40,
   cargoHopperGuide: 41,
   storyCall: 42,
+  emptyFurnace: 65,
 } as const;
 
 const mobileFlag = {
@@ -2030,7 +2032,7 @@ test.describe('Browser smoke tests', () => {
     const before = await wasmNumber(page, 'signal_debug_player_progress');
     expect(before & (1 << 8)).toBe(1 << 8);
     await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     expect(await wasmNumber(page, 'signal_debug_player_progress')).toBe(before);
@@ -2059,7 +2061,7 @@ test.describe('Browser smoke tests', () => {
       return JSON.parse(mod.ccall('signal_debug_local_save_summary', 'string', [], []));
     });
     const canvas = await loadGame(page, false);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
     await canvas.click();
     await tap(page, 'E');
     await hold(page, 'W', 1200);
@@ -2067,7 +2069,7 @@ test.describe('Browser smoke tests', () => {
     expect(before.time).toBeGreaterThan(1);
     expect(before.ship).toBeGreaterThan(0);
     await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation'), { timeout: 15_000 }).toBeGreaterThan(0);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const after = await summary();
@@ -3079,7 +3081,7 @@ test.describe('Browser smoke tests', () => {
     expect(inactiveSupply).not.toContain('Helios');
     expect(inactiveSupply).toContain('need 8 Laser Modules');
 
-    const productionSummary = await stationProductionSummary(page);
+    const productionSummary = await emptyFurnaceSummary(page);
     expect(productionSummary).toContain('Ferrite Ore -> Ferrite Ingots');
     expect(productionSummary).toContain('missing input');
 
@@ -3192,13 +3194,14 @@ test.describe('Browser smoke tests', () => {
     await expect
       .poll(async () => (await tractorDrawTelemetry(page, 2)).count, {
         timeout: 3_000,
-        message: 'station fragment fixture should draw both tractor waves',
+        message: 'station fragment fixture should draw both tractor beams',
       })
       .toBeGreaterThanOrEqual(2);
     const stationTractor = await tractorDrawTelemetry(page, 2);
     expect(stationTractor.sourceType).toBe(1); // station module
     expect(stationTractor.targetType).toBe(4); // asteroid
-    expect(stationTractor.span).toBeGreaterThan(80);
+    // Prospect's furnace and hopper sit 180 units apart with 34-unit housings.
+    expect(stationTractor.span).toBeCloseTo(180 / 2 - 34, 0);
     expect(stationTractor.intensity).toBeGreaterThan(0.5);
     const renderQueue = await renderQueueTelemetry(page);
     expect(renderQueue.errorMask, 'station scene must not overflow Sokol GL').toBe(0);

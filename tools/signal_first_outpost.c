@@ -1,5 +1,6 @@
 /* Fresh-world release route. The driver supplies player inputs each tick. */
 #include "game_sim.h"
+#include "sim_production.h"
 #include "module_schema.h"
 #include "sim_flight.h"
 #include "sim_nav.h"
@@ -244,25 +245,14 @@ static int nearest_rock(const world_t *w, const ship_t *ship, bool fragment, int
     return best;
 }
 
-static vec2 drop_point(const station_t *st) {
-    float best = 1e30f;
-    vec2 target = st->pos;
-    for (int i = 0; i < st->module_count; i++) {
-        const station_module_t *f = &st->modules[i];
-        if (f->scaffold || f->type != MODULE_FURNACE ||
-            module_instance_input_ore(f) != COMMODITY_FERRITE_ORE) continue;
-        vec2 fp = module_world_pos_ring(st, f->ring, f->slot);
-        for (int j = 0; j < st->module_count; j++) {
-            const station_module_t *h = &st->modules[j];
-            if (h->scaffold || h->type != MODULE_HOPPER ||
-                h->commodity != COMMODITY_FERRITE_ORE || abs(h->ring - f->ring) != 1)
-                continue;
-            vec2 hp = module_world_pos_ring(st, h->ring, h->slot);
-            float d = v2_dist_sq(fp, hp);
-            if (d < best) { best = d; target = v2_scale(v2_add(fp, hp), 0.5f); }
-        }
+static bool delivery_in_beam(const world_t *w, const server_player_t *sp) {
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        const asteroid_t *ore = &w->asteroids[i];
+        if (ore->active && ore->smelt_progress > 0.0f &&
+            memcmp(ore->last_towed_token, sp->session_token, sizeof(ore->last_towed_token)) == 0)
+            return true;
     }
-    return target;
+    return false;
 }
 
 static flight_cmd_t steer_through_lane(const ship_t *ship, vec2 target) {
@@ -544,8 +534,10 @@ int main(int argc, char **argv) {
                     w->asteroids[target].pos, 40, 120, dt));
             } else stage = PHASE_SELECT_ROCK;
         } else if (stage == PHASE_DELIVER_ORE) {
-            flight_cmd_t cmd = flight_steer_to(w, sp->ship, &path,
-                drop_point(&w->stations[home]), 80, 120, dt);
+            vec2 intake;
+            if (!sim_smelt_drop_point(&w->stations[home], home, COMMODITY_FERRITE_ORE,
+                                      NULL, &intake)) break;
+            flight_cmd_t cmd = flight_steer_to(w, sp->ship, &path, intake, 80, 120, dt);
             flight_avoid_station_wall(w, sp->ship, &cmd);
             apply_flight(&sp->input, cmd);
             if (sp->ship->stat_credits_earned > last_payout) {
@@ -553,7 +545,7 @@ int main(int argc, char **argv) {
                 last_payout = sp->ship->stat_credits_earned;
                 fprintf(stderr, "payout %.2f earned=%.1f balance=%.1f home=%d\n", tick * dt, last_payout, ledger_balance_by_pubkey(&w->stations[home], pubkey), home);
             }
-            if (!ship_has_towed_fragments(sp->ship)) {
+            if (!ship_has_towed_fragments(sp->ship) && !delivery_in_beam(w, sp)) {
                 stage = affordable_pod(w, sp, 0, COMMODITY_FERRITE_INGOT) >= 0 ? PHASE_DOCK : PHASE_SELECT_ROCK;
                 path = (nav_path_t){0};
             }

@@ -764,19 +764,17 @@ void sim_step_asteroid_dynamics(world_t *w, float dt) {
             continue;
         }
 
-        /* Cleanup old fracture children far from ALL players */
-            if (a->fracture_child && a->age >= FRACTURE_CHILD_CLEANUP_AGE) {
-                bool near_player = false;
-                for (int p = 0; p < MAX_PLAYERS; p++) {
-                    if (!server_player_is_gameplay_ready(
-                            &w->players[p])) {
-                        continue;
-                    }
+        /* Keep unattended deliveries alive through tow and furnace intake. */
+        if (a->fracture_child && a->age >= FRACTURE_CHILD_CLEANUP_AGE &&
+            !asteroid_has_tractor(a) && a->smelt_progress <= 0.0f) {
+            bool near_player = false;
+            for (int p = 0; p < MAX_PLAYERS; p++) {
+                if (!server_player_is_gameplay_ready(&w->players[p])) continue;
                 if (v2_dist_sq(a->pos, w->players[p].ship->pos) <= cleanup_d_sq) {
                     near_player = true;
                     break;
-                    }
                 }
+            }
             if (!near_player &&
                 !world_ship_birth_fragment_reserved(w, i)) {
                 clear_asteroid_slot(w, i);

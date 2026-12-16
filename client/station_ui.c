@@ -50,6 +50,40 @@ const station_t* station_at(int station_index) {
     return &g.world.stations[station_index];
 }
 
+bool client_furnace_status(int station, int module, char *out, size_t cap) {
+    const station_t *st = station_at(station);
+    if (!out || !cap || station_furnace_hopper(st, module) < 0) return false;
+    float heat = -1.0f;
+    for (int i = 0; i < g.world.interactions.count; i++) {
+        const sim_interaction_t *beam = &g.world.interactions.items[i];
+        int index = beam->target.index;
+        if (beam->visual != SIM_INTERACTION_VISUAL_STATION_FRAGMENT_TRACTOR ||
+            beam->source.type != SIM_INTERACTION_ENTITY_STATION_MODULE ||
+            beam->source.index != station || beam->source.aux != module ||
+            beam->target.type != SIM_INTERACTION_ENTITY_ASTEROID ||
+            index < 0 || index >= MAX_ASTEROIDS) continue;
+        const asteroid_t *ore = &g.world.asteroids[index];
+        if (ore->active && ore->commodity == beam->commodity)
+            heat = fmaxf(heat, ore->smelt_progress);
+    }
+    int frames = 0, ingots = 0;
+    commodity_t output = module_instance_output(&st->modules[module]);
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &g.world.cargo_pods[i];
+        if (!pod->active || !cargo_pod_is_tractored_by_module(pod, station, module)) continue;
+        if (pod->commodity == COMMODITY_FRAME) frames += pod->quantity;
+        if (pod->commodity == output) ingots += pod->quantity;
+    }
+    if (heat >= 1.0f) snprintf(out, cap, "Pack  //  Heat 100%%");
+    else if (heat > 1.0f / 255.0f)
+        snprintf(out, cap, "Heat %d%%  //  %d reserved", (int)(heat * 100.0f), frames);
+    else if (heat >= 0.0f) snprintf(out, cap, "Intake  //  Ore in beam");
+    else if (ingots) snprintf(out, cap, "Packed  //  %d %s", ingots, commodity_short_name(output));
+    else if (frames) snprintf(out, cap, "Awaiting ore  //  %d reserved", frames);
+    else snprintf(out, cap, "Frame pod  //  0 reserved");
+    return true;
+}
+
 float client_station_stock_amount(const station_t *station,
                                   commodity_t commodity) {
     if (!station || (unsigned)commodity >= COMMODITY_COUNT) return 0.0f;

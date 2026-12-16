@@ -4520,12 +4520,16 @@ TEST(test_station_geom_emitter_prospect) {
 	ASSERT_EQ_INT(geom.circle_count, 4);
     ASSERT_EQ_INT(geom.corridor_count, 4);
     const station_t *st = &w->stations[0];
-    vec2 furnace = module_world_pos_ring(st, 1, 2);
+    ASSERT_EQ_INT(station_furnace_hopper(st, 2), 3);
+    vec2 midpoint = v2_scale(v2_add(module_world_pos_ring(st, 1, 2),
+                                    module_world_pos_ring(st, 2, 4)), 0.5f);
     for (int i = 0; i < geom.corridor_count; i++) {
         const geom_corridor_t *arm = &geom.corridors[i];
         const station_module_t *module = &st->modules[i];
         vec2 outer = module_world_pos_ring(st, module->ring, module->slot);
-        vec2 inner = module->ring == 1 ? st->pos : furnace;
+        vec2 inner = module->ring == 1 ? st->pos : module_world_pos_ring(st, 1, 0);
+        ASSERT(v2_dist_sq(midpoint, station_corridor_closest_point(arm, midpoint)) >
+               STATION_MODULE_COL_RADIUS * STATION_MODULE_COL_RADIUS);
         ASSERT_EQ_INT(arm->ring, module->ring);
         ASSERT_EQ_INT(arm->inner_ring, module->ring - 1);
         ASSERT_EQ_FLOAT(v2_dist_sq(arm->a, inner), 0.0f, 0.001f);
