@@ -348,3 +348,36 @@ test('active hauling and turns reuse verified history signatures', async ({ page
   expect(signatures.historyScans).toBeGreaterThan(initial.historyScans);
   expect(errors).toEqual([]);
 });
+
+test('Prospect takes a player tow outside the heat zone and packs the paid ingots', async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/play.html?singleplayer=1&smoke=1&jankprofile=1');
+  await ready(page);
+  await page.locator('canvas').click();
+  expect(await call<number>(page, 'signal_smoke_prepare_tow_lifecycle')).toBeGreaterThan(0);
+  const tow = () => call<number>(page, 'signal_smoke_tow_lifecycle_state');
+  const packed = () => call<number>(page, 'signal_smoke_smelter_ingots');
+  const rockActive = (1 << 0) | (1 << 1);
+  const rockHeld = (1 << 4) | (1 << 5) | (1 << 6);
+  const heating = 1 << 18;
+  const podHeld = (1 << 10) | (1 << 11);
+  const attached = rockActive | rockHeld | podHeld;
+  await page.keyboard.down('Space');
+  await expect.poll(async () => (await tow()) & attached, { timeout: 20_000 }).toBe(attached);
+  await page.waitForTimeout(600);
+  await page.keyboard.up('Space');
+  const before = await summary(page);
+  expect(await packed()).toBe(0);
+  expect(await call(page, 'signal_smoke_place_smelter_tow')).toBe(1);
+  await expect.poll(async () => (await tow()) & (attached | heating),
+    { timeout: 20_000, intervals: [50] }).toBe(rockActive | podHeld | heating);
+  await testInfo.attach('prospect-heating', { body: await page.screenshot(), contentType: 'image/png' });
+  await expect.poll(packed, { timeout: 20_000, intervals: [50] }).toBe(3);
+  await expect.poll(async () => (await tow()) & (rockActive | rockHeld)).toBe(0);
+  const after = await summary(page);
+  await attachJson(testInfo, 'prospect-delivery', { before, after });
+  expect(after.credits).toBeGreaterThan(before.credits);
+  expect(errors).toEqual([]);
+});
