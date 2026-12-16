@@ -6187,9 +6187,9 @@ TEST(test_kepler_frame_press_consumes_prospect_ingot_pod_after_intake) {
         shell_origin, COMMODITY_FRAME, 0, &shell));
     ASSERT(test_anchor_legacy_cargo_unit(&w, 0, &shell));
 
-    /* Reproduce the live screenshot: the idle ring has drifted until the
-     * press and its outer ingot hopper are on opposite sides of Kepler. The
-     * physical ingot is beside the press, not beside the remote hopper. */
+    /* Exercise the remote-hopper layout independently of the new adjacent
+     * default. The test ingot is beside the press on the opposite berth. */
+    kepler->modules[hopper_idx].slot = 3;
     kepler->arm_rotation[1] = 0.0f;
     kepler->arm_rotation[2] = PI_F;
     vec2 press_pos = module_world_pos_ring(

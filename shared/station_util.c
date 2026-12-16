@@ -255,7 +255,7 @@ static bool refinery_site(int ring, int slot, vec2 *offset) {
 }
 
 bool station_has_yard_berths(const station_t *st) {
-    return station_active_shipyard_count(st) >= 2 &&
+    return !station_uses_hex_grid(st) && station_active_shipyard_count(st) >= 2 &&
            station_has_module(st, MODULE_FRAME_PRESS);
 }
 
@@ -264,8 +264,8 @@ typedef struct { int arm; float radius, offset; } berth_site_t;
 
 static berth_site_t yard_site(int ring, int slot) {
     static const berth_site_t branches[] = {
-        {1, 228, -0.30f}, {0, 308, -0.22f}, {0, 228, -0.30f},
-        {1, 228,  0.30f}, {2, 228,  0.30f}, {0, 228,  0.30f},
+        {1, 228, -0.30f}, {1, 254,  0.00f}, {0, 228, -0.30f},
+        {1, 228,  0.30f}, {1, 156, -0.44f}, {0, 228,  0.30f},
     };
     if (ring == 1) return (berth_site_t){slot, 180, 0};
     if (ring == 2 && slot >= 0 && slot < STATION_RING_SLOTS[2])
