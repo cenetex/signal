@@ -1803,7 +1803,7 @@ static void draw_station_cell_icon(const station_t *station,
 }
 
 static void draw_industry_plate(vec2 center, float radius, const station_module_t *module,
-                                bool far, float alpha) {
+                                bool far, float alpha, float rotation) {
     float r = 0.27f, g0 = 0.98f, b = 0.86f;
     if (module) {
         switch (module->type) {
@@ -1833,11 +1833,17 @@ static void draw_industry_plate(vec2 center, float radius, const station_module_
     }
 
     vec2 v[6];
+    for (int i = 0; i < 6; i++)
+        v[i] = v2_scale(v2_from_angle(rotation + i * (PI_F / 3.0f)), radius);
+    sgl_begin_triangles();
+    sgl_c4f(0.02f, 0.065f, 0.105f, 1.0f);
     for (int i = 0; i < 6; i++) {
-        float a = (float)i * (PI_F / 3.0f);
-        v[i] = v2(cosf(a) * radius, sinf(a) * radius);
+        vec2 a = v2_add(center, v[i]), b0 = v2_add(center, v[(i+1)%6]);
+        sgl_v2f(center.x, center.y);
+        sgl_v2f(a.x, a.y);
+        sgl_v2f(b0.x, b0.y);
     }
-    draw_circle_filled(center, radius, 6, 0.02f, 0.065f, 0.105f, 1.0f);
+    sgl_end();
     for (int i = 0; i < 6; i++) {
         vec2 a = v[i], z = v[(i + 1) % 6];
         vec2 mid = v2_scale(v2_add(a, z), 0.5f);
@@ -1923,20 +1929,66 @@ static void draw_station_cell_graph(const station_t *station,
     bool detailed = lod == STATION_STRUCTURE_LOD_CLOSE;
     bool far = lod == STATION_STRUCTURE_LOD_FAR;
 
-    if (!far && geom.corridor_count > 0) {
-        bool compact = station_has_refinery_cluster(station);
+    bool compact = station_has_refinery_cluster(station);
+    bool snapped = compact || station_has_yard_berths(station) || station_uses_hex_grid(station);
+    float plate_angle = snapped ? station_ring_rotation(station, 1) + PI_F / 6.0f : 0;
+    float plate_radius = 44.0f;
+    if (!far && (geom.corridor_count > 0 || compact)) {
         float radius = station_collision_envelope_radius(station);
         if (compact) {
             radius = station->radius;
             for (int i = 0; i < geom.cell_count; i++) {
                 float dist = v2_len(v2_sub(geom.cells[i].center, station->pos));
-                radius = fmaxf(radius, dist + STATION_MODULE_COL_RADIUS + 10.0f);
+                radius = fmaxf(radius, dist + plate_radius + 14.0f);
             }
         }
         draw_station_perimeter(station->pos, radius, base_alpha, compact);
     }
-    for (int i = 0; i < geom.corridor_count; i++)
-        draw_station_arm(&geom.corridors[i], far, base_alpha);
+    for (int i = 0; i < geom.corridor_count; i++) {
+        const geom_corridor_t *arm = &geom.corridors[i];
+        if (snapped && v2_dist_sq(arm->a, arm->b) <= 81.0f * 81.0f) continue;
+        draw_station_arm(arm, far, base_alpha);
+    }
+    if (station_has_yard_berths(station)) {
+        for (int arm = 0; arm < 3; arm++) {
+            for (int berth = 0; berth < 3; berth++) {
+                if (!station_yard_berth_open(station, arm, berth)) continue;
+                vec2 c = station_yard_berth_position(station, arm, berth);
+                for (int side = 0; side < 6; side++) {
+                    float a = plate_angle + side * PI_F / 3;
+                    vec2 p = v2_scale(v2_from_angle(a), plate_radius);
+                    vec2 q = v2_scale(v2_from_angle(a + PI_F / 3), plate_radius);
+                    vec2 mid = v2_scale(v2_add(p, q), 0.5f);
+                    draw_filled_strut(v2_add(c, p), v2_add(c, q), 1.1f,
+                                      0.29f, 0.58f, 0.72f, base_alpha);
+                    if (far) continue;
+                    vec2 rail = v2_add(c, v2_scale(mid, 0.85f));
+                    vec2 half = v2_scale(v2_sub(p, q), 0.24f);
+                    draw_filled_strut(v2_add(rail, half), v2_sub(rail, half), 1.3f,
+                                      0.35f, 0.82f, 0.90f, base_alpha);
+                    draw_filled_strut(v2_add(c, v2_scale(p, 0.49f)),
+                                      v2_add(c, v2_scale(q, 0.49f)), 0.8f,
+                                      0.24f, 0.43f, 0.57f, base_alpha);
+                }
+            }
+        }
+    }
+    if (compact) {
+        for (int i = REFINERY_FRAME_BERTH; i <= REFINERY_OUTPUT_BERTH; i++) {
+            vec2 pos = station_refinery_berth_position(station, i);
+            station_module_t rack = {.type = MODULE_HOPPER,
+                .commodity = i ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME};
+            draw_industry_plate(pos, plate_radius, &rack, far, base_alpha, plate_angle);
+            if (!far) {
+                glyph_ink_t ink = {0.98f, 0.74f, 0.28f, base_alpha * 0.68f};
+                for (int j = -1; j <= 1; j++) {
+                    float y = pos.y + j * 10;
+                    float x = i ? 4 : 0;
+                    glyph_line(pos.x - 14, y - x, pos.x + 14, y + x, 2, ink);
+                }
+            }
+        }
+    }
 
     if (!far) {
         for (int i = 0; i < geom.spoke_count; i++) {
@@ -1970,12 +2022,13 @@ static void draw_station_cell_graph(const station_t *station,
             if (!module) {
                 if (node->role == CELL_ROLE_HUB && geom.has_core &&
                     on_screen(center.x, center.y, geom.core.radius))
-                    draw_industry_plate(center, geom.core.radius * 0.91f, NULL, far, base_alpha);
+                    draw_industry_plate(center, snapped ? plate_radius : geom.core.radius * 0.91f,
+                                        NULL, far, base_alpha, plate_angle);
                 continue;
             }
-            float radius = station_module_icon_scale(lod) * 20.0f;
+            float radius = snapped ? plate_radius : station_module_icon_scale(lod) * 20.0f;
             if (!on_screen(center.x, center.y, radius + 4.0f)) continue;
-            draw_industry_plate(center, radius, module, far, base_alpha);
+            draw_industry_plate(center, radius, module, far, base_alpha, plate_angle);
         } else if (node->shape == CELL_SHAPE_TRIANGLE) {
             draw_station_triangle_cell_at(node, center, station->pos,
                                           progress, r, g0, b, base_alpha);

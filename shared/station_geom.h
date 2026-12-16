@@ -13,6 +13,7 @@
 #define STATION_GEOM_H
 
 #include <string.h>
+#include "station_yard.h"
 /* types.h includes this file at the bottom — don't re-include types.h.
  * All types (station_t, vec2, etc.) are available from the includer. */
 
@@ -138,6 +139,17 @@ static inline vec2 station_corridor_closest_point(const geom_corridor_t *cor, ve
 
 static inline void station_build_corridors(const station_t *st, station_geom_t *out) {
     out->corridor_count = 0;
+    if (station_has_yard_berths(st)) {
+        for (int arm = 0; arm < 3; arm++) {
+            vec2 apex = station_yard_berth_position(st, arm, 0);
+            vec2 axis = v2_sub(apex, st->pos);
+            /* Hub vertex to the seam between the two shoulder cells. */
+            vec2 a = v2_add(st->pos, v2_scale(axis, 1.0f / 3.0f));
+            vec2 b = v2_add(st->pos, v2_scale(axis, 0.75f));
+            out->corridors[out->corridor_count++] = (geom_corridor_t){a, b, 1, 0};
+        }
+        return;
+    }
     if (station_uses_hex_grid(st)) {
         for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
             const station_module_t *m = &st->modules[i];

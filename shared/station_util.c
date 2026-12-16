@@ -276,6 +276,10 @@ static bool compact_site(const station_t *st, int ring, int slot, vec2 *offset) 
         *offset = station_hex_offset(ring, slot);
         return true;
     }
+    if (station_has_yard_berths(st)) {
+        *offset = hex_offset(station_yard_site(ring, slot));
+        return true;
+    }
     if (fabrication_cluster(st) && ring >= 1 && ring <= STATION_NUM_RINGS &&
         slot >= 0 && slot < STATION_RING_SLOTS[ring]) {
         /* Fabricators wrap the frame rack. Empty entries keep their original
@@ -304,33 +308,14 @@ bool station_has_yard_berths(const station_t *st) {
            station_has_module(st, MODULE_FRAME_PRESS);
 }
 
-/* Original slot IDs survive the move of the ingot intake beside the press. */
-typedef struct { int arm; float radius, offset; } berth_site_t;
-
-static berth_site_t yard_site(int ring, int slot) {
-    static const berth_site_t branches[] = {
-        {2, 254,  0.00f}, {2, 324,  0.10f}, {0, 228, -0.30f},
-        {1, 228,  0.30f}, {2, 228,  0.30f}, {0, 228,  0.30f},
-    };
-    if (ring == 1) return (berth_site_t){slot, 180, 0};
-    if (ring == 2 && slot >= 0 && slot < STATION_RING_SLOTS[2])
-        return branches[slot];
-    if (slot == 0) return (berth_site_t){2, 228, -0.30f};
-    if (slot == 3) return (berth_site_t){1, 228, -0.30f};
-    if (slot % 3 == 1) return (berth_site_t){slot / 3, 98, 0};
-    return (berth_site_t){slot / 3, 308, (slot % 3 ? 0.22f : -0.22f)};
-}
-
 float station_collision_envelope_radius(const station_t *st) {
     if (!st) return 0.0f;
     float radius = st->radius > 0.0f ? st->radius + 4.0f : 0.0f;
     if (st->dock_radius > radius) radius = st->dock_radius;
-    bool yard = station_has_yard_berths(st);
     for (int i = 0; i < st->module_count && i < MAX_MODULES_PER_STATION; i++) {
         int ring = (int)st->modules[i].ring;
         if (ring <= 0 || ring > STATION_NUM_RINGS) continue;
-        float distance = yard ? yard_site(ring, st->modules[i].slot).radius
-                              : STATION_RING_RADIUS[ring];
+        float distance = STATION_RING_RADIUS[ring];
         vec2 offset;
         if (compact_site(st, ring, st->modules[i].slot, &offset))
             distance = v2_len(offset);
@@ -518,8 +503,7 @@ vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     if (compact_site(st, ring, slot, &offset))
         return station_local_to_world(st, offset);
     float angle = module_angle_ring(st, ring, slot);
-    float r = station_has_yard_berths(st) ? yard_site(ring, slot).radius
-                                         : STATION_RING_RADIUS[ring];
+    float r = STATION_RING_RADIUS[ring];
     return v2_add(st->pos, v2_scale(v2_from_angle(angle), r));
 }
 
@@ -646,11 +630,6 @@ float module_angle_ring(const station_t *st, int ring, int slot) {
     vec2 offset;
     if (compact_site(st, ring, slot, &offset))
         return station_ring_rotation(st, 1) + fixp_atan2f(offset.y, offset.x);
-    if (station_has_yard_berths(st)) {
-        berth_site_t site = yard_site(ring, slot);
-        return station_ring_rotation(st, 1) + TWO_PI_F * (float)site.arm / 3.0f +
-               site.offset;
-    }
     int slots = STATION_RING_SLOTS[ring];
     return TWO_PI_F * (float)slot / (float)slots + station_ring_rotation(st, ring);
 }

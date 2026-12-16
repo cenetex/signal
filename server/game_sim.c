@@ -1764,7 +1764,8 @@ vec2 station_approach_target(const station_t *st, vec2 from) {
         int ring = st->modules[i].ring;
         int slot = st->modules[i].slot;
         if (yard && ring != 1) {
-            float angle = module_angle_ring(st, ring, slot) - station_ring_rotation(st, 1);
+            float angle = module_angle_ring(st, ring, slot) - module_angle_ring(st, 1, 0);
+            if (angle < 0.0f) angle += TWO_PI_F;
             slot = (int)floorf(angle * (3.0f / TWO_PI_F) + 0.5f) % 3;
             ring = 1;
         }
@@ -9855,11 +9856,6 @@ static bool cargo_pod_current_module_tractor_link(
 
     const station_module_t *held_module = &st->modules[module_idx];
     vec2 mouth = station_module_cargo_mouth(st, held_module, pod);
-    if (held_module->type == MODULE_FURNACE && held_module->ring == 1 &&
-        held_module->slot == 2 && pod->commodity != COMMODITY_FRAME &&
-        station_has_refinery_cluster(st)) {
-        mouth = module_world_pos_ring(st, 2, 4);
-    }
     vec2 anchor = mouth;
     if (held_module->type == MODULE_HOPPER && pod->commodity == COMMODITY_FRAME) {
         vec2 center = module_world_pos_ring(st, held_module->ring, held_module->slot);
