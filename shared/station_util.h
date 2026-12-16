@@ -92,6 +92,9 @@ commodity_t   station_primary_buy(const station_t *st);
 commodity_t   station_primary_sell(const station_t *st);
 
 /* ----- Ring rotation / module world geometry ----- */
+bool          station_uses_hex_grid(const station_t *st);
+bool          station_modules_adjacent(const station_t *st, int a, int b);
+vec2          station_smelt_cradle(const station_t *st, int furnace, int hopper);
 float         station_ring_rotation(const station_t *st, int ring);
 vec2          module_world_pos_ring(const station_t *st, int ring, int slot);
 vec2          station_ring_point_velocity(const station_t *st, int ring,

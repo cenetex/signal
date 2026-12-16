@@ -259,8 +259,7 @@ bool station_has_yard_berths(const station_t *st) {
            station_has_module(st, MODULE_FRAME_PRESS);
 }
 
-/* Place the dock, press and ingot intake on separate arms so a delivery
- * at one cannot be captured by a neighbour. Slot IDs stay unchanged. */
+/* Original slot IDs survive the move of the ingot intake beside the press. */
 typedef struct { int arm; float radius, offset; } berth_site_t;
 
 static berth_site_t yard_site(int ring, int slot) {
@@ -271,7 +270,8 @@ static berth_site_t yard_site(int ring, int slot) {
     if (ring == 1) return (berth_site_t){slot, 180, 0};
     if (ring == 2 && slot >= 0 && slot < STATION_RING_SLOTS[2])
         return branches[slot];
-    if (slot == 0) return (berth_site_t){2, 228, -0.30f};
+    if (slot == 0) return (berth_site_t){1, 304, -0.30f};
+    if (slot == 3) return (berth_site_t){2, 228, -0.30f};
     if (slot % 3 == 1) return (berth_site_t){slot / 3, 98, 0};
     return (berth_site_t){slot / 3, 308, (slot % 3 ? 0.22f : -0.22f)};
 }
@@ -480,6 +480,53 @@ vec2 module_world_pos_ring(const station_t *st, int ring, int slot) {
     float r = station_has_yard_berths(st) ? yard_site(ring, slot).radius
                                          : STATION_RING_RADIUS[ring];
     return v2_add(st->pos, v2_scale(v2_from_angle(angle), r));
+}
+
+bool station_uses_hex_grid(const station_t *st) {
+    if (!st) return false;
+    if (st->planned) return true;
+    for (int i = 0; i < st->module_count; i++)
+        if (st->modules[i].ring == 0 && st->modules[i].type == MODULE_DOCK)
+            return true;
+    return false;
+}
+
+bool station_modules_adjacent(const station_t *st, int a, int b) {
+    if (!st || a < 0 || b < 0 || a == b || a >= st->module_count ||
+        b >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
+        return false;
+    const station_module_t *left = &st->modules[a], *right = &st->modules[b];
+    if (left->scaffold || right->scaffold) return false;
+    vec2 p = module_world_pos_ring(st, left->ring, left->slot);
+    vec2 q = module_world_pos_ring(st, right->ring, right->slot);
+    float d2 = v2_dist_sq(p, q);
+    return d2 > 0.0f && d2 <= 81.0f * 81.0f;
+}
+
+vec2 station_smelt_cradle(const station_t *st, int furnace, int hopper) {
+    if (!st || furnace < 0 || hopper < 0 || furnace >= st->module_count ||
+        hopper >= st->module_count || st->module_count > MAX_MODULES_PER_STATION)
+        return st ? st->pos : v2(0, 0);
+    const station_module_t *f = &st->modules[furnace], *h = &st->modules[hopper];
+    vec2 a = module_world_pos_ring(st, f->ring, f->slot);
+    vec2 b = module_world_pos_ring(st, h->ring, h->slot);
+    vec2 mid = v2_scale(v2_add(a, b), 0.5f);
+    if (!station_modules_adjacent(st, furnace, hopper)) return mid;
+
+    /* The open third vertex of an equilateral triangle clears both bodies. */
+    vec2 edge = v2_sub(b, a);
+    vec2 normal = v2_scale(v2(-edge.y, edge.x), 0.8660254f);
+    if (v2_dot(normal, v2_sub(mid, st->pos)) < 0.0f)
+        normal = v2_scale(normal, -1.0f);
+    vec2 target = v2_add(mid, normal);
+    for (int i = 0; i < st->module_count; i++) {
+        if (i == furnace || i == hopper) continue;
+        const station_module_t *m = &st->modules[i];
+        vec2 pos = module_world_pos_ring(st, m->ring, m->slot);
+        if (v2_dist_sq(target, pos) < 64.0f * 64.0f)
+            return v2_sub(mid, normal);
+    }
+    return target;
 }
 
 bool station_module_surface_point_toward(const station_t *st,
