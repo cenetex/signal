@@ -8709,6 +8709,9 @@ TEST(test_furnace_physical_smelt_append_failure_is_inert) {
     ASSERT(test_anchor_pod_legacy_cargo(&w, 0, shell_pod));
     ASSERT(world_cargo_pod_set_module_tractor(
         &w, shell_pod, 0, furnace_idx));
+    ASSERT(cargo_pod_module_tractor_anchor(&w, &w.cargo_pods[shell_pod],
+                                         0, furnace_idx, &w.cargo_pods[shell_pod].pos));
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[shell_pod], 0, furnace_idx));
 
     int frag = test_spawn_smelt_fragment(
         &w, COMMODITY_FERRITE_ORE, 4.0f, smelt_target);
@@ -11942,6 +11945,9 @@ TEST(test_fresh_world_kepler_starter_laser_refit_bootstrap) {
         &w, 0, shell_pod));
     ASSERT(world_cargo_pod_set_module_tractor(
         &w, shell_pod, 0, furnace_idx));
+    ASSERT(cargo_pod_module_tractor_anchor(&w, &w.cargo_pods[shell_pod],
+                                         0, furnace_idx, &w.cargo_pods[shell_pod].pos));
+    ASSERT(cargo_pod_module_tractor_arrived(&w, &w.cargo_pods[shell_pod], 0, furnace_idx));
 
     int fragment = test_spawn_smelt_fragment(
         &w, COMMODITY_FERRITE_ORE,

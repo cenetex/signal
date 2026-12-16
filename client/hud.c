@@ -5066,12 +5066,13 @@ static int smoke_apply_loop_state(int state) {
          * enough to measure render-buffer pressure. */
         g.local_server.active = false;
         station_t *st = &g.world.stations[0];
-        int source_modules[2] = {-1, station_find_hopper_for(st, COMMODITY_FERRITE_ORE)};
+        int source_modules[2] = {-1, -1};
         for (int m = 0; m < st->module_count; m++) {
             station_module_t *module = &st->modules[m];
             if (!module->scaffold && module->type == MODULE_FURNACE &&
                 module_instance_input_ore(module) == COMMODITY_FERRITE_ORE) {
                 source_modules[0] = m;
+                source_modules[1] = station_furnace_hopper(st, m);
                 break;
             }
         }
@@ -5086,7 +5087,7 @@ static int smoke_apply_loop_state(int state) {
         vec2 midpoint = v2_scale(v2_add(source_a, source_b), 0.5f);
         vec2 axis = v2_norm(v2_sub(source_b, source_a));
         vec2 normal = v2(-axis.y, axis.x);
-        vec2 target = v2_add(midpoint, v2_scale(normal, 115.0f));
+        vec2 target = midpoint;
         smoke_seed_asteroid(0, ASTEROID_TIER_S,
                             COMMODITY_FERRITE_ORE, target,
                             14.0f, 1.0f, 607.0f);

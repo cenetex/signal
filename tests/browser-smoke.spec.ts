@@ -3192,13 +3192,14 @@ test.describe('Browser smoke tests', () => {
     await expect
       .poll(async () => (await tractorDrawTelemetry(page, 2)).count, {
         timeout: 3_000,
-        message: 'station fragment fixture should draw both tractor waves',
+        message: 'station fragment fixture should draw both tractor beams',
       })
       .toBeGreaterThanOrEqual(2);
     const stationTractor = await tractorDrawTelemetry(page, 2);
     expect(stationTractor.sourceType).toBe(1); // station module
     expect(stationTractor.targetType).toBe(4); // asteroid
-    expect(stationTractor.span).toBeGreaterThan(80);
+    // Prospect's furnace and hopper sit 160 units apart with 34-unit housings.
+    expect(stationTractor.span).toBeCloseTo(160 / 2 - 34, 0);
     expect(stationTractor.intensity).toBeGreaterThan(0.5);
     const renderQueue = await renderQueueTelemetry(page);
     expect(renderQueue.errorMask, 'station scene must not overflow Sokol GL').toBe(0);
