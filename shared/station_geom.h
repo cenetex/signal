@@ -145,7 +145,7 @@ static inline void station_build_corridors(const station_t *st, station_geom_t *
             vec2 axis = v2_sub(apex, st->pos);
             /* Hub vertex to the seam between the two shoulder cells. */
             vec2 a = v2_add(st->pos, v2_scale(axis, 1.0f / 3.0f));
-            vec2 b = v2_add(st->pos, v2_scale(axis, 0.75f));
+            vec2 b = v2_add(st->pos, v2_scale(axis, 2.0f / 3.0f));
             out->corridors[out->corridor_count++] = (geom_corridor_t){a, b, 1, 0};
         }
         return;
