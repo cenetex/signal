@@ -5063,13 +5063,12 @@ static int smoke_apply_loop_state(int state) {
          * enough to measure render-buffer pressure. */
         g.local_server.active = false;
         station_t *st = &g.world.stations[0];
-        int source_modules[2] = {-1, -1};
+        int source_modules[2] = {-1, station_find_hopper_for(st, COMMODITY_FERRITE_ORE)};
         for (int m = 0; m < st->module_count; m++) {
-            if (st->modules[m].scaffold) continue;
-            if (source_modules[0] < 0) {
+            station_module_t *module = &st->modules[m];
+            if (!module->scaffold && module->type == MODULE_FURNACE &&
+                module_instance_input_ore(module) == COMMODITY_FERRITE_ORE) {
                 source_modules[0] = m;
-            } else {
-                source_modules[1] = m;
                 break;
             }
         }
@@ -5089,6 +5088,11 @@ static int smoke_apply_loop_state(int state) {
                             COMMODITY_FERRITE_ORE, target,
                             14.0f, 1.0f, 607.0f);
         g.world.asteroids[0].fracture_child = true;
+        g.world.asteroids[0].smelt_progress = 0.55f;
+        station_module_t *furnace = &st->modules[source_modules[0]];
+        furnace->last_smelt_commodity = COMMODITY_FERRITE_ORE;
+        furnace->active_pulse = 1.0f;
+        furnace->flow_diag = STATION_FLOW_DIAG_RUNNING;
 
         g.world.interactions.count = 0;
         for (int beam = 0; beam < 2; beam++) {

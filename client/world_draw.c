@@ -1316,48 +1316,6 @@ static bool commodity_is_ore(commodity_t c) {
            c == COMMODITY_CRYSTAL_ORE;
 }
 
-static bool commodity_is_ingot(commodity_t c) {
-    return c == COMMODITY_FERRITE_INGOT ||
-           c == COMMODITY_CUPRITE_INGOT ||
-           c == COMMODITY_CRYSTAL_INGOT;
-}
-
-static void commodity_resource_color(commodity_t c, float *r, float *g, float *b) {
-    switch (commodity_ore_form(c)) {
-    case COMMODITY_FERRITE_ORE: PAL_UNPACK3(PAL_COMMODITY_FERRITE_ORE, *r, *g, *b); return;
-    case COMMODITY_CUPRITE_ORE: PAL_UNPACK3(PAL_COMMODITY_CUPRITE_ORE, *r, *g, *b); return;
-    case COMMODITY_CRYSTAL_ORE: PAL_UNPACK3(PAL_COMMODITY_CRYSTAL_ORE, *r, *g, *b); return;
-    default:                    PAL_UNPACK3(PAL_COMMODITY_FERRITE_ORE, *r, *g, *b); return;
-    }
-}
-
-static void commodity_hopper_palette(commodity_t c,
-                                     float *base_r, float *base_g, float *base_b,
-                                     float *accent_r, float *accent_g, float *accent_b) {
-    float rr = 0.0f, rg = 0.0f, rb = 0.0f;
-    float mr = 0.0f, mg = 0.0f, mb = 0.0f;
-    commodity_resource_color(c, &rr, &rg, &rb);
-    PAL_UNPACK3(PAL_COMMODITY_METAL_ACCENT, mr, mg, mb);
-
-    if (commodity_is_ore(c)) {
-        *base_r = rr; *base_g = rg; *base_b = rb;
-        *accent_r = rr; *accent_g = rg; *accent_b = rb;
-    } else if (commodity_is_ingot(c)) {
-        *base_r = rr; *base_g = rg; *base_b = rb;
-        *accent_r = mr; *accent_g = mg; *accent_b = mb;
-    } else {
-        *base_r = mr; *base_g = mg; *base_b = mb;
-        *accent_r = rr; *accent_g = rg; *accent_b = rb;
-        if (c == COMMODITY_REPAIR_KIT) {
-            *accent_r = 0.90f; *accent_g = 0.20f; *accent_b = 0.20f;
-        }
-    }
-}
-
-/* ------------------------------------------------------------------ */
-/* Solid module block + corridor to core                              */
-/* ------------------------------------------------------------------ */
-
 /* Helper: filled quad (two triangles) in local coords */
 static void fill_quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3) {
     sgl_begin_triangles();
@@ -1365,26 +1323,6 @@ static void fill_quad(float x0, float y0, float x1, float y1, float x2, float y2
     sgl_v2f(x0,y0); sgl_v2f(x2,y2); sgl_v2f(x3,y3);
     sgl_end();
 }
-
-/* Helper: filled circle in local coords */
-static void fill_circle_local(float cx, float cy, float r, int segs, float cr, float cg, float cb, float ca) {
-    sgl_c4f(cr, cg, cb, ca);
-    sgl_begin_triangles();
-    for (int i = 0; i < segs; i++) {
-        float a0 = TWO_PI_F * (float)i / (float)segs;
-        float a1 = TWO_PI_F * (float)(i+1) / (float)segs;
-        sgl_v2f(cx, cy);
-        sgl_v2f(cx + cosf(a0)*r, cy + sinf(a0)*r);
-        sgl_v2f(cx + cosf(a1)*r, cy + sinf(a1)*r);
-    }
-    sgl_end();
-}
-
-/* 6-shape module system: shape=function, hull color=faction, accent=product/ore.
- *   Dock(+repair) = U-shape    Intake(hopper+silo) = Triangle
- *   Furnace       = Circle     Fabricator(all)     = Pentagon
- *   Relay         = Diamond    Shipyard            = Open frame
- * Drawn in local rotated space, ~64x64 bounding. */
 
 /* Helper: outline a regular polygon */
 static void outline_ngon(int n, float r, float cr, float cg, float cb, float ca) {
@@ -1413,367 +1351,131 @@ static void fill_ngon(int n, float r, float cr, float cg, float cb, float ca) {
     sgl_end();
 }
 
-static void draw_module_shape(module_type_t type, float mr, float mg, float mb, float alpha) {
-    switch (type) {
+static void draw_filled_strut(vec2 a, vec2 b, float half_width,
+                              float r, float g0, float b0, float alpha);
 
-    /* ---- DOCK (+repair): U-shape ---- */
-    case MODULE_DOCK:
-    case MODULE_REPAIR_BAY: {
-        /* Solid backplate covers corridor end underneath */
-        sgl_c4f(mr*0.12f, mg*0.12f, mb*0.12f, alpha);
-        fill_quad(-30, -26, 30, -26, 30, 26, -30, 26);
-        /* U-shape fill: back plate + two arms */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        fill_quad(-28, 24, 28, 24, 28, 12, -28, 12);   /* back plate */
-        fill_quad(-28, -24, -14, -24, -14, 24, -28, 24); /* left arm */
-        fill_quad(14, -24, 28, -24, 28, 24, 14, 24);     /* right arm */
-        /* Clamp teeth */
-        sgl_c4f(mr*0.55f, mg*0.55f, mb*0.55f, alpha);
-        fill_quad(-14, -24, -6, -24, -6, -18, -14, -18);
-        fill_quad(6, -24, 14, -24, 14, -18, 6, -18);
-        /* Guide lights */
-        fill_circle_local(-8, -4, 4, 6, mr*0.9f, mg*0.9f, mb*0.9f, alpha*0.7f);
-        fill_circle_local( 8, -4, 4, 6, mr*0.9f, mg*0.9f, mb*0.9f, alpha*0.7f);
-        /* Repair wrench hint (small, bottom-right) */
-        if (type == MODULE_REPAIR_BAY) {
-            sgl_c4f(mr*0.6f, mg*0.6f, mb*0.6f, alpha*0.5f);
-            sgl_begin_lines();
-            sgl_v2f(4, 20); sgl_v2f(14, 10);
-            sgl_end();
-            fill_circle_local(3, 21, 3, 6, mr*0.4f, mg*0.4f, mb*0.4f, alpha*0.4f);
+typedef struct { float r, g, b, a; } glyph_ink_t;
+
+static void glyph_line(float x, float y, float u, float v, float width, glyph_ink_t ink) {
+    draw_filled_strut(v2(x, y), v2(u, v), width * 0.5f, ink.r, ink.g, ink.b, ink.a);
+}
+
+static void draw_furnace_vanes(float alpha, bool detailed) {
+    for (int i = -1; i <= 1; i++) {
+        float x = i * 5.4f;
+        sgl_c4f(1, 0.57f, 0.33f, alpha);
+        fill_quad(x-1.3f,-9.8f, x+2.4f,-2, x-0.8f,8.7f, x-2.2f,1);
+        if (detailed) {
+            sgl_c4f(0.53f, 0.19f, 0.12f, alpha);
+            fill_quad(x-0.7f,-6.4f, x+1.2f,-2, x-0.7f,4.8f, x-1.1f,1);
+            glyph_line(x-1,-8.6f, x+1.8f,-2, 0.8f, (glyph_ink_t){1,0.85f,0.56f,alpha});
         }
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-28, 24); sgl_v2f(-28, -24);
-        sgl_v2f(-28, -24); sgl_v2f(-6, -24);
-        sgl_v2f(6, -24); sgl_v2f(28, -24);
-        sgl_v2f(28, -24); sgl_v2f(28, 24);
-        sgl_v2f(28, 24); sgl_v2f(-28, 24);
-        sgl_end();
-        break;
-    }
-
-    /* ---- INTAKE (hopper): Triangle ---- */
-    case MODULE_HOPPER: {
-        /* Triangle pointing outward (-Y) = funnel mouth */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        sgl_begin_triangles();
-        sgl_v2f(-32, -20); sgl_v2f(32, -20); sgl_v2f(0, 28);
-        sgl_end();
-        /* Mouth rim highlight */
-        sgl_c4f(mr*0.8f, mg*0.8f, mb*0.8f, alpha);
-        fill_quad(-32, -22, 32, -22, 32, -18, -32, -18);
-        /* Ore accent glow in center */
-        fill_circle_local(0, 0, 7, 8, mr*0.5f, mg*0.5f, mb*0.5f, alpha*0.2f);
-        fill_circle_local(0, 0, 3, 6, mr*0.7f, mg*0.7f, mb*0.7f, alpha*0.35f);
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-32, -20); sgl_v2f(32, -20);
-        sgl_v2f(32, -20); sgl_v2f(0, 28);
-        sgl_v2f(0, 28); sgl_v2f(-32, -20);
-        sgl_end();
-        break;
-    }
-
-    case MODULE_FURNACE: {
-        fill_ngon(6, 32, 0.05f, 0.10f, 0.14f, alpha);
-        outline_ngon(6, 32, 1, 0.55f, 0.36f, alpha);
-        outline_ngon(6, 26, mr, mg, mb, alpha);
-        for (int i = -1; i <= 1; ++i) {
-            float x = i*9.0f;
-            sgl_c4f(1, 0.56f, 0.36f, alpha);
-            fill_quad(x-2,-16, x+4,-3, x-1,16, x-4,2);
-            sgl_c4f(mr*0.72f, mg*0.60f, mb*0.58f, alpha);
-            fill_quad(x-1,-9, x+2,-3, x-1,9, x-2,2);
-        }
-        break;
-    }
-
-    /* ---- FABRICATOR (press, laser, tractor): Pentagon ---- */
-    case MODULE_FRAME_PRESS:
-    case MODULE_LASER_FAB:
-    case MODULE_TRACTOR_FAB:
-    case MODULE_ENGINE_FAB: {
-        /* Filled pentagon hull */
-        fill_ngon(5, 28, mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        /* Inner pentagon (product chamber) */
-        fill_ngon(5, 14, mr*0.15f, mg*0.15f, mb*0.15f, alpha*0.8f);
-        /* The Frame Press is the first factory most players deliberately
-         * feed. Give it opposing jaws and a framed workpiece so its silhouette
-         * reads as a machine even before the player can parse its color. */
-        if (type == MODULE_FRAME_PRESS) {
-            sgl_c4f(mr*0.68f, mg*0.68f, mb*0.68f, alpha*0.88f);
-            fill_quad(-19, -13, -7, -13, -7, 15, -19, 15);
-            fill_quad(  7, -13, 19, -13, 19, 15,   7, 15);
-            sgl_c4f(mr*0.95f, mg*0.95f, mb*0.95f, alpha*0.92f);
-            fill_quad(-7, -5, 7, -5, 7, 7, -7, 7);
-            sgl_c4f(0.08f, 0.11f, 0.13f, alpha*0.96f);
-            fill_quad(-3, -2, 3, -2, 3, 4, -3, 4);
-            sgl_c4f(mr*0.92f, mg*0.92f, mb*0.92f, alpha*0.78f);
-            sgl_begin_lines();
-            sgl_v2f(-23, -17); sgl_v2f(-23, 18);
-            sgl_v2f( 23, -17); sgl_v2f( 23, 18);
-            sgl_end();
-        } else {
-            /* Product accent dot for the other fabricators. */
-            fill_circle_local(0, 2, 4, 6, mr*0.8f, mg*0.8f, mb*0.8f,
-                              alpha*0.4f);
-        }
-        /* Bold outline */
-        outline_ngon(5, 28, mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        break;
-    }
-
-    /* ---- RELAY: Diamond ---- */
-    case MODULE_SIGNAL_RELAY: {
-        /* Filled diamond (rotated square) */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        sgl_begin_triangles();
-        sgl_v2f(0, -32); sgl_v2f(26, 0); sgl_v2f(0, 32);
-        sgl_v2f(0, -32); sgl_v2f(0, 32); sgl_v2f(-26, 0);
-        sgl_end();
-        /* Beacon center */
-        fill_circle_local(0, 0, 7, 8, mr*0.4f, mg*0.4f, mb*0.4f, alpha*0.8f);
-        fill_circle_local(0, 0, 3, 6, mr*1.0f, mg*1.0f, mb*1.0f, alpha*0.8f);
-        /* Signal ripple diamond (inner echo) */
-        sgl_c4f(mr*0.6f, mg*0.6f, mb*0.6f, alpha*0.15f);
-        sgl_begin_lines();
-        sgl_v2f(0, -18); sgl_v2f(14, 0);
-        sgl_v2f(14, 0); sgl_v2f(0, 18);
-        sgl_v2f(0, 18); sgl_v2f(-14, 0);
-        sgl_v2f(-14, 0); sgl_v2f(0, -18);
-        sgl_end();
-        /* Bold outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(0, -32); sgl_v2f(26, 0);
-        sgl_v2f(26, 0); sgl_v2f(0, 32);
-        sgl_v2f(0, 32); sgl_v2f(-26, 0);
-        sgl_v2f(-26, 0); sgl_v2f(0, -32);
-        sgl_end();
-        break;
-    }
-
-    /* ---- SHIPYARD: Open square frame ---- */
-    case MODULE_SHIPYARD: {
-        /* Solid backplate covers corridor end underneath */
-        sgl_c4f(mr*0.12f, mg*0.12f, mb*0.12f, alpha);
-        fill_quad(-30, -30, 30, -30, 30, 30, -30, 30);
-        /* Corner blocks (filled) */
-        sgl_c4f(mr*0.30f, mg*0.30f, mb*0.30f, alpha);
-        fill_quad(-28, -28, -16, -28, -16, -16, -28, -16); /* TL */
-        fill_quad( 16, -28,  28, -28,  28, -16,  16, -16); /* TR */
-        fill_quad(-28,  16, -16,  16, -16,  28, -28,  28); /* BL */
-        fill_quad( 16,  16,  28,  16,  28,  28,  16,  28); /* BR */
-        /* Cross-bracing */
-        sgl_c4f(mr*0.5f, mg*0.5f, mb*0.5f, alpha*0.4f);
-        sgl_begin_lines();
-        sgl_v2f(-16, -16); sgl_v2f(16, 16);
-        sgl_v2f(16, -16); sgl_v2f(-16, 16);
-        sgl_end();
-        /* Work lights */
-        fill_circle_local(-22, 0, 2.5f, 4, mr*0.9f, mg*0.7f, mb*0.2f, alpha*0.35f);
-        fill_circle_local( 22, 0, 2.5f, 4, mr*0.9f, mg*0.7f, mb*0.2f, alpha*0.35f);
-        /* Bold frame outline */
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-28, -28); sgl_v2f(28, -28);
-        sgl_v2f(28, -28); sgl_v2f(28, 28);
-        sgl_v2f(28, 28); sgl_v2f(-28, 28);
-        sgl_v2f(-28, 28); sgl_v2f(-28, -28);
-        sgl_end();
-        break;
-    }
-
-    default: {
-        /* Generic chamfered square fallback */
-        float ch = 6.0f;
-        sgl_c4f(mr*0.35f, mg*0.35f, mb*0.35f, alpha);
-        fill_quad(-24+ch, -24, 24-ch, -24, 24-ch, 24, -24+ch, 24);
-        fill_quad(-24, -24+ch, -24+ch, -24, -24+ch, 24, -24, 24-ch);
-        fill_quad(24-ch, -24, 24, -24+ch, 24, 24-ch, 24-ch, 24);
-        sgl_c4f(mr*0.7f, mg*0.7f, mb*0.7f, alpha);
-        sgl_begin_lines();
-        sgl_v2f(-24+ch, -24); sgl_v2f(24-ch, -24);
-        sgl_v2f(24-ch, -24); sgl_v2f(24, -24+ch);
-        sgl_v2f(24, -24+ch); sgl_v2f(24, 24-ch);
-        sgl_v2f(24, 24-ch); sgl_v2f(24-ch, 24);
-        sgl_v2f(24-ch, 24); sgl_v2f(-24+ch, 24);
-        sgl_v2f(-24+ch, 24); sgl_v2f(-24, 24-ch);
-        sgl_v2f(-24, 24-ch); sgl_v2f(-24, -24+ch);
-        sgl_v2f(-24, -24+ch); sgl_v2f(-24+ch, -24);
-        sgl_end();
-        break;
-    }
     }
 }
 
-static void draw_hopper_shape(float br, float bg, float bb,
-                              float ar, float ag, float ab,
-                              float alpha) {
-    /* Triangle pointing outward (-Y) = funnel mouth. The body carries the
-     * resource-family base; the rim/core carries the accent. */
-    sgl_c4f(br * 0.46f, bg * 0.46f, bb * 0.46f, alpha);
-    sgl_begin_triangles();
-    sgl_v2f(-32, -20); sgl_v2f(32, -20); sgl_v2f(0, 28);
-    sgl_end();
-
-    /* Large inset keeps ore hoppers visibly "full resource" instead of
-     * reading as a dark generic triangle at station scale. */
-    sgl_c4f(br * 0.82f, bg * 0.82f, bb * 0.82f, alpha * 0.72f);
-    sgl_begin_triangles();
-    sgl_v2f(-22, -14); sgl_v2f(22, -14); sgl_v2f(0, 18);
-    sgl_end();
-
-    /* Wide capture wings are intentionally outside the storage cell. They
-     * make an intake unmistakable from normal flight distance and point at
-     * the physical mouth the player should tow through. */
-    sgl_c4f(0.055f, 0.075f, 0.085f, alpha * 0.98f);
-    fill_quad(-44, -28, -28, -23, -28, -15, -40, -18);
-    fill_quad( 28, -23,  44, -28,  40, -18,  28, -15);
-    sgl_c4f(ar * 0.92f, ag * 0.92f, ab * 0.92f, alpha * 0.90f);
-    fill_quad(-43, -29, -28, -24, -28, -20, -42, -24);
-    fill_quad( 28, -24,  43, -29,  42, -24,  28, -20);
-
-    sgl_c4f(ar * 0.95f, ag * 0.95f, ab * 0.95f, alpha);
-    fill_quad(-34, -23, 34, -23, 34, -17, -34, -17);
-
-    fill_circle_local(0, 0, 8, 8, ar * 0.7f, ag * 0.7f, ab * 0.7f, alpha * 0.26f);
-    fill_circle_local(0, 0, 4, 6, ar * 1.0f, ag * 1.0f, ab * 1.0f, alpha * 0.42f);
-
-    sgl_c4f(ar * 0.55f + br * 0.25f,
-            ag * 0.55f + bg * 0.25f,
-            ab * 0.55f + bb * 0.25f,
-            alpha);
-    sgl_begin_lines();
-    sgl_v2f(-32, -20); sgl_v2f(32, -20);
-    sgl_v2f(32, -20); sgl_v2f(0, 28);
-    sgl_v2f(0, 28); sgl_v2f(-32, -20);
-    sgl_end();
-
-    /* Three bright intake teeth remain visible when the body is only a few
-     * pixels tall and reinforce the direction of travel into the throat. */
-    sgl_c4f(ar, ag, ab, alpha * 0.95f);
-    fill_quad(-20, -26, -14, -26, -14, -20, -20, -20);
-    fill_quad( -3, -26,   3, -26,   3, -20,  -3, -20);
-    fill_quad( 14, -26,  20, -26,  20, -20,  14, -20);
+static void draw_storage_stack(float alpha, bool detailed) {
+    const glyph_ink_t amber = {1, 0.78f, 0.35f, alpha};
+    for (int i = -1; i <= 1; i++) {
+        float y = i * 6.0f;
+        glyph_line(-8.8f, y, 8.8f, y, detailed ? 4.5f : 3.5f, amber);
+        if (detailed) {
+            glyph_line(-7.8f, y, 7.8f, y, 2.5f, (glyph_ink_t){0.31f,0.22f,0.12f,alpha});
+            glyph_line(-5.8f, y-1.3f, -5.8f, y+1.3f, 1, amber);
+            glyph_line(5.8f, y-1.3f, 5.8f, y+1.3f, 1, amber);
+        }
+    }
 }
 
-static void draw_layout_warning_outline(module_type_t type,
-                                        station_layout_status_t status,
-                                        float pulse) {
-    if (status == STATION_LAYOUT_OK) return;
-
-    float wr = 1.0f, wg = 0.25f, wb = 0.10f;
-    if (status == STATION_LAYOUT_MISSING_OUTPUT_HOPPER) {
-        wr = 1.0f; wg = 0.72f; wb = 0.18f;
+static void draw_intake(float alpha, bool detailed, bool dock) {
+    const glyph_ink_t pale = {0.86f, 0.96f, 0.99f, alpha};
+    const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
+    float width = detailed ? 1.35f : 2.25f;
+    for (int i = -1; i <= 1; i += 2) {
+        glyph_line(i*8.0f, -6.8f, i*8.0f, 8.2f, width, pale);
+        if (detailed) glyph_line(i*5.0f, -5, i*5.0f, 5, 1.1f, pale);
+        if (dock) glyph_line(i*8.0f, -6.8f, i*4.0f, -6.8f, width, pale);
+        glyph_line(i*2.9f, -2.4f, 0, 1.3f, width, mint);
     }
-    float a = 0.60f + 0.25f * pulse;
+    glyph_line(-8.5f, 7.5f, 8.5f, 7.5f, width, pale);
+    if (detailed) glyph_line(-5.5f, 4.7f, 5.5f, 4.7f, 1.1f, pale);
+    glyph_line(0, -10.5f, 0, 1.2f, width, mint);
+}
 
-    if (type == MODULE_FURNACE) {
-        outline_ngon(20, 35.0f, wr, wg, wb, a);
-    } else if (type == MODULE_FRAME_PRESS ||
-               type == MODULE_LASER_FAB ||
-               type == MODULE_TRACTOR_FAB ||
-               type == MODULE_ENGINE_FAB) {
-        outline_ngon(5, 35.0f, wr, wg, wb, a);
+static void draw_relay(float alpha, bool detailed) {
+    const glyph_ink_t violet = {0.78f, 0.61f, 1, alpha};
+    if (detailed) {
+        fill_ngon(24, 9.4f, violet.r, violet.g, violet.b, alpha);
+        fill_ngon(24, 8.1f, 0.05f, 0.09f, 0.16f, alpha);
+        outline_ngon(16, 5, violet.r, violet.g, violet.b, alpha);
+        for (int i = -1; i <= 1; i += 2) {
+            glyph_line(0, i*4.5f, 0, i*11.0f, 1, violet);
+            glyph_line(i*4.5f, 0, i*11.0f, 0, 1, violet);
+        }
     } else {
-        sgl_c4f(wr, wg, wb, a);
-        sgl_begin_lines();
-        sgl_v2f(-34, -34); sgl_v2f( 34, -34);
-        sgl_v2f( 34, -34); sgl_v2f( 34,  34);
-        sgl_v2f( 34,  34); sgl_v2f(-34,  34);
-        sgl_v2f(-34,  34); sgl_v2f(-34, -34);
-        sgl_end();
+        outline_ngon(10, 8.5f, violet.r, violet.g, violet.b, alpha);
     }
-
-    /* Broken-connection ticks make the warning legible even when the
-     * module shape color is already warm. */
-    sgl_c4f(wr, wg, wb, a);
-    sgl_begin_lines();
-    sgl_v2f(-38, -30); sgl_v2f(-24, -38);
-    sgl_v2f( 24, -38); sgl_v2f( 38, -30);
-    sgl_v2f(-38,  30); sgl_v2f(-24,  38);
-    sgl_v2f( 24,  38); sgl_v2f( 38,  30);
-    sgl_end();
+    fill_ngon(8, 2.6f, violet.r, violet.g, violet.b, alpha);
 }
 
-static void draw_module_at(vec2 pos, float angle, module_type_t type, bool scaffold, float progress, vec2 station_center,
-                           const station_t *station, commodity_t hopper_commodity,
-                           const station_module_t *module,
-                           station_layout_status_t layout_status) {
-    float mr, mg, mb;
-    float hr = 0.0f, hg = 0.0f, hb = 0.0f;
-    bool custom_hopper = false;
-    /* Hoppers tint by their commodity tag (each hopper buffers ONE
-     * commodity). Non-hoppers fall back to the static module-type
-     * palette. */
-    if (type == MODULE_HOPPER && hopper_commodity != COMMODITY_COUNT) {
-        commodity_hopper_palette(hopper_commodity, &mr, &mg, &mb, &hr, &hg, &hb);
-        custom_hopper = true;
-    } else {
-        module_color(type, &mr, &mg, &mb);
+static void draw_fabricator(module_type_t type, float alpha, bool detailed, glyph_ink_t accent) {
+    const glyph_ink_t ice = {0.44f, 0.75f, 1, alpha};
+    const glyph_ink_t steel = {0.12f, 0.26f, 0.38f, alpha};
+    if (type == MODULE_FRAME_PRESS) {
+        for (int i = -1; i <= 1; i += 2) {
+            glyph_line(i*7.0f, -7, i*7.0f, 7, 4, ice);
+            glyph_line(i*7.0f, 0, i*3.0f, 0, 4, ice);
+            if (detailed) glyph_line(i*7.0f, -6, i*7.0f, 6, 2, steel);
+        }
+        glyph_line(-2, 0, 2, 0, 5, (glyph_ink_t){1,0.78f,0.35f,alpha});
+        return;
     }
-    (void)station_center;
-    /* Furnaces tint from their instance commodity tag when present, with
-     * legacy ring fallback for old/untagged stations. See station_palette.h. */
-    if (type == MODULE_FURNACE && station != NULL) {
-        station_palette_furnace_module_color(station, module, &mr, &mg, &mb);
-    }
-
     sgl_push_matrix();
-    sgl_translate(pos.x, pos.y, 0.0f);
-    sgl_rotate(angle + PI_F * 0.5f, 0.0f, 0.0f, 1.0f);
-    sgl_scale(1.4f, 1.4f, 1.0f);
-
-    if (scaffold) {
-        /* Retired renderer kept for migration reference below
-         * draw_station_rings(). Keep its construction treatment physical:
-         * a deterministic hex of stocked struts, never a radial meter. */
-        float amb_r = 1.0f, amb_g = 0.85f, amb_b = 0.47f;
-        float pulse = 0.3f + 0.15f * sinf((float)(pos.x + pos.y) * 0.1f + progress * 10.0f);
-        float fill = fminf(progress, 1.0f);
-        vec2 scaffold_vertices[6];
-        for (int i = 0; i < 6; i++) {
-            float a = -PI_F * 0.5f + (float)i * PI_F / 3.0f;
-            scaffold_vertices[i] = v2(cosf(a) * 22.0f, sinf(a) * 22.0f);
+    for (int i = 0; i < 3; i++) {
+        glyph_line(-2.8f, -2.5f, -5.6f, -7.8f, 3.8f, ice);
+        glyph_line(-6.6f, -6.8f, 0.5f, -10.1f, 3.5f, ice);
+        glyph_line(-0.6f, -10.1f, 5.1f, -7.2f, 3.5f, ice);
+        if (detailed) {
+            glyph_line(-3.2f,-3, -5.3f,-7.2f, 1.7f, steel);
+            glyph_line(-5.6f,-7.2f, 0,-10, 1.7f, steel);
+            glyph_line(0,-10, 4.1f,-7.8f, 1.7f, steel);
         }
-        sgl_begin_lines();
-        sgl_c4f(amb_r, amb_g, amb_b, pulse * 0.45f);
-        for (int i = 0; i < 6; i++) {
-            sgl_v2f(scaffold_vertices[i].x, scaffold_vertices[i].y);
-            sgl_v2f(scaffold_vertices[(i + 1) % 6].x,
-                    scaffold_vertices[(i + 1) % 6].y);
-        }
-        sgl_end();
-        int stocked = (int)ceilf(fill * 6.0f - 0.0001f);
-        sgl_begin_lines();
-        sgl_c4f(amb_r, amb_g, amb_b, pulse + 0.38f);
-        for (int i = 0; i < stocked && i < 6; i++) {
-            sgl_v2f(scaffold_vertices[i].x, scaffold_vertices[i].y);
-            sgl_v2f(scaffold_vertices[(i + 1) % 6].x,
-                    scaffold_vertices[(i + 1) % 6].y);
-        }
-        sgl_end();
-    } else {
-        if (custom_hopper) {
-            draw_hopper_shape(mr, mg, mb, hr, hg, hb, 0.92f);
-        } else {
-            draw_module_shape(type, mr, mg, mb, 0.92f);
-        }
-        draw_layout_warning_outline(type, layout_status,
-                                    0.5f + 0.5f * sinf((float)g.world.time * 5.0f + (float)(pos.x + pos.y) * 0.01f));
-
+        sgl_rotate(TWO_PI_F / 3.0f, 0, 0, 1);
     }
-
     sgl_pop_matrix();
+    fill_ngon(8, 3.1f, ice.r, ice.g, ice.b, alpha);
+    if (type == MODULE_SHIPYARD)
+        fill_ngon(3, 2.6f, 0.86f, 1, 1, alpha);
+    else
+        fill_ngon(6, 2, accent.r, accent.g, accent.b, alpha);
 }
 
-/* ------------------------------------------------------------------ */
-/* Main station draw                                                  */
-/* ------------------------------------------------------------------ */
+static void draw_module_glyph(module_type_t type, bool storage, bool detailed,
+                              float alpha, glyph_ink_t accent) {
+    switch (type) {
+    case MODULE_FURNACE:
+        draw_furnace_vanes(alpha, detailed);
+        break;
+    case MODULE_HOPPER:
+        if (storage) draw_storage_stack(alpha, detailed);
+        else draw_intake(alpha, detailed, false);
+        break;
+    case MODULE_DOCK:
+        draw_intake(alpha, detailed, true);
+        break;
+    case MODULE_SIGNAL_RELAY:
+        draw_relay(alpha, detailed);
+        break;
+    case MODULE_REPAIR_BAY: {
+        const glyph_ink_t mint = {0.40f, 1, 0.84f, alpha};
+        glyph_line(-8, 0, 8, 0, 4, mint);
+        glyph_line(0, -8, 0, 8, 4, mint);
+        break;
+    }
+    default:
+        draw_fabricator(type, alpha, detailed, accent);
+        break;
+    }
+}
 
 static void station_cell_vertices(vec2 center, vec2 out[6]) {
     for (int i = 0; i < 6; i++) {
@@ -1928,7 +1630,7 @@ static void draw_station_frame_span(vec2 a, vec2 b, bool detailed,
     if (length < 0.1f) return;
     vec2 dir = v2_scale(delta, 1.0f / length);
     vec2 normal = v2(-dir.y, dir.x);
-    float half_width = fminf(4.0f, CELL_EDGE_LENGTH * 0.22f);
+    float half_width = CELL_EDGE_LENGTH * 0.33f;
     int segments = (int)ceilf(length / CELL_EDGE_LENGTH);
     if (segments < 1) segments = 1;
     if (segments > 96) segments = 96;
@@ -1963,7 +1665,7 @@ static void draw_corridor_arc(vec2 center, float ring_radius,
                               float angle_a, float arc_delta,
                               float cr, float cg, float cb, float alpha);
 
-static void draw_station_cell(vec2 center, bool reinforced, bool scaffold,
+static void draw_station_cell(vec2 center, bool reinforced,
                               float progress, float r, float g0, float b,
                               float alpha) {
     vec2 vertices[6];
@@ -1981,16 +1683,6 @@ static void draw_station_cell(vec2 center, bool reinforced, bool scaffold,
         }
     }
 
-    if (!scaffold) {
-        draw_cell_face(center, vertices, 6, r, g0, b, alpha);
-        draw_strut_sequence(starts, ends, strut_count, 1.0f, true,
-                            r, g0, b, alpha);
-        for (int i = 0; i < 6; i++)
-            draw_finished_joint(vertices[i], 1.85f, r, g0, b, alpha);
-        if (reinforced)
-            draw_finished_joint(center, 2.25f, r, g0, b, alpha);
-        return;
-    }
 
     /* A complete, light plan frame remains visible throughout both phases.
      * 0..1 stocks amber members in legal edge/spoke order. 1..2 replaces
@@ -2011,7 +1703,7 @@ static void draw_station_cell(vec2 center, bool reinforced, bool scaffold,
 
 static void draw_station_triangle_cell_at(const cell_node_t *node,
                                           vec2 center, vec2 station_center,
-                                          bool scaffold, float progress,
+                                          float progress,
                                           float r, float g0, float b,
                                           float alpha) {
     vec2 outward = v2_sub(center, station_center);
@@ -2034,14 +1726,6 @@ static void draw_station_triangle_cell_at(const cell_node_t *node,
         starts[i] = vertices[i];
         ends[i] = vertices[(i + 1) % 3];
     }
-    if (!scaffold) {
-        draw_cell_face(center, vertices, 3, r, g0, b, alpha);
-        draw_strut_sequence(starts, ends, 3, 1.0f, true,
-                            r, g0, b, alpha);
-        for (int i = 0; i < 3; i++)
-            draw_finished_joint(vertices[i], 1.65f, r, g0, b, alpha);
-        return;
-    }
 
     for (int i = 0; i < 3; i++)
         draw_scaffold_strut(starts[i], ends[i], 0.38f, alpha * 0.24f);
@@ -2058,45 +1742,32 @@ static void draw_station_triangle_cell_at(const cell_node_t *node,
 }
 
 static float station_module_icon_scale(station_structure_lod_t lod) {
-    float base = lod == STATION_STRUCTURE_LOD_CLOSE ? 0.43f
-               : (lod == STATION_STRUCTURE_LOD_NORMAL ? 0.50f : 0.46f);
-    float screen_w = ui_screen_width();
-    if (screen_w <= 1.0f || g_cam_half_w <= 1.0f) return base;
-
-    float pixels_per_world = screen_w / (2.0f * g_cam_half_w);
-    float target_radius_px = lod == STATION_STRUCTURE_LOD_FAR ? 8.0f : 11.0f;
-    float minimum = target_radius_px / (32.0f * pixels_per_world);
-    float cap = lod == STATION_STRUCTURE_LOD_FAR ? 0.72f : 0.64f;
-    return clampf(fmaxf(base, minimum), base, cap);
+    float radius = lod == STATION_STRUCTURE_LOD_CLOSE ? 25.0f
+                 : lod == STATION_STRUCTURE_LOD_NORMAL ? 27.0f : 28.0f;
+    return radius / 20.0f;
 }
 
 static void draw_station_cell_icon(const station_t *station,
                                    const station_module_t *module,
-                                   vec2 center, float angle,
+                                   vec2 center,
                                    float visual_scale, float alpha) {
     if (!station || !module || module->scaffold) return;
-    float mr, mg, mb;
-    float hr = 0.0f, hg = 0.0f, hb = 0.0f;
-    bool hopper = module->type == MODULE_HOPPER &&
-                  module->commodity < COMMODITY_COUNT;
-    if (hopper) {
-        commodity_hopper_palette((commodity_t)module->commodity,
-                                 &mr, &mg, &mb, &hr, &hg, &hb);
-    } else {
-        module_color(module->type, &mr, &mg, &mb);
-    }
+    float radius_px = visual_scale * 20.0f * ui_window_width() / fmaxf(1, 2*g_cam_half_w);
+    bool detailed = radius_px >= 19 && visual_scale < station_module_icon_scale(STATION_STRUCTURE_LOD_FAR);
+    bool storage = module->type == MODULE_HOPPER && !commodity_is_ore((commodity_t)module->commodity);
+    glyph_ink_t accent = {0};
+    module_color(module->type, &accent.r, &accent.g, &accent.b);
+    if (module->type == MODULE_HOPPER && module->commodity < COMMODITY_COUNT)
+        commodity_color((commodity_t)module->commodity, &accent.r, &accent.g, &accent.b);
     if (module->type == MODULE_FURNACE)
-        station_palette_furnace_module_color(station, module, &mr, &mg, &mb);
-
+        station_palette_furnace_module_color(station, module, &accent.r, &accent.g, &accent.b);
+    accent.a = fminf(1.0f, alpha * 1.32f);
     sgl_push_matrix();
     sgl_translate(center.x, center.y, 0.0f);
-    sgl_rotate(angle + PI_F * 0.5f, 0.0f, 0.0f, 1.0f);
-    sgl_scale(visual_scale, visual_scale, 1.0f);
-    if (hopper) {
-        draw_hopper_shape(mr, mg, mb, hr, hg, hb, alpha);
-    } else {
-        draw_module_shape(module->type, mr, mg, mb, alpha);
-    }
+    sgl_scale(visual_scale, -visual_scale, 1.0f);
+    draw_module_glyph(module->type, storage, detailed, accent.a, accent);
+    if (detailed && (module->type == MODULE_HOPPER || module->type == MODULE_FURNACE))
+        glyph_line(-2.5f, 10, 2.5f, 10, 1.35f, accent);
     sgl_pop_matrix();
 
     g_readability_telemetry.module_glyph_count++;
@@ -2127,6 +1798,90 @@ static void draw_station_corridor_silhouette(vec2 center, float ring_radius,
     }
 }
 
+static void draw_industry_plate(vec2 center, float radius, const station_module_t *module,
+                                bool far, float alpha) {
+    float r = 0.27f, g0 = 0.98f, b = 0.86f;
+    if (module) {
+        switch (module->type) {
+        case MODULE_FURNACE:
+            r = 1.0f; g0 = 0.57f; b = 0.36f;
+            break;
+        case MODULE_HOPPER:
+            if (!commodity_is_ore((commodity_t)module->commodity)) {
+                r = 1.0f; g0 = 0.77f; b = 0.30f;
+                break;
+            }
+            /* fall through */
+        case MODULE_DOCK:
+            r = 0.85f; g0 = 0.95f; b = 1.0f;
+            break;
+        case MODULE_SIGNAL_RELAY:
+            r = 0.76f; g0 = 0.53f; b = 1.0f;
+            break;
+        default:
+            r = 0.45f; g0 = 0.78f; b = 1.0f;
+            break;
+        }
+    }
+
+    vec2 v[6];
+    for (int i = 0; i < 6; i++) {
+        float a = (float)i * (PI_F / 3.0f);
+        v[i] = v2(cosf(a) * radius, sinf(a) * radius);
+    }
+    draw_circle_filled(center, radius, 6, 0.02f, 0.065f, 0.105f, 1.0f);
+    for (int i = 0; i < 6; i++) {
+        vec2 a = v[i], z = v[(i + 1) % 6];
+        vec2 mid = v2_scale(v2_add(a, z), 0.5f);
+        vec2 rail = v2_add(center, v2_scale(mid, 0.855f));
+        vec2 wedge = v2_scale(v2_sub(z, a), 0.365f);
+        if (!far) {
+            draw_filled_strut(v2_sub(rail, wedge), v2_add(rail, wedge),
+                              radius * 0.085f, 0.09f, 0.195f, 0.26f, alpha);
+            draw_filled_strut(v2_add(center, v2_scale(a, 0.65f)),
+                              v2_add(center, v2_scale(z, 0.65f)),
+                              0.46f, r, g0, b, 0.60f * alpha);
+            vec2 tick = v2_scale(wedge, 0.51f);
+            draw_filled_strut(v2_sub(rail, tick), v2_add(rail, tick),
+                              0.65f, r, g0, b, alpha);
+        }
+        draw_filled_strut(v2_add(center, a), v2_add(center, z),
+                          far ? 1.48f : 1.02f, r, g0, b, alpha);
+        if (!module)
+            draw_filled_strut(v2_add(center, v2_scale(mid, 0.49f)),
+                              v2_add(center, v2_scale(mid, 0.76f)),
+                              1.5f, 0.73f, 0.52f, 1.0f, alpha);
+    }
+    if (module) return;
+    draw_circle_outline(center, radius * 0.42f, 24, r, g0, b, alpha);
+    draw_circle_outline(center, radius * 0.24f, 16, 0.78f, 0.52f, 1.0f, alpha);
+    draw_circle_filled(center, radius * 0.105f, 8, 0.91f, 0.99f, 1.0f, alpha);
+}
+
+static void draw_orbit_marks(const station_t *st, int ring, float alpha) {
+    float radius = STATION_RING_RADIUS[ring];
+    int count = STATION_RING_SLOTS[ring] * 4;
+    float step = 2.0f * PI_F / (float)count;
+    sgl_begin_lines();
+    for (int i = 0; i < count; i++) {
+        float a = (float)i * step;
+        vec2 dir = v2(cosf(a), sinf(a));
+        vec2 start = v2_add(st->pos, v2_scale(dir, radius));
+        vec2 end = v2_add(st->pos, v2_scale(v2(cosf(a + step * 0.42f),
+                                                 sinf(a + step * 0.42f)), radius));
+        sgl_c4f(0.09f, 0.20f, 0.27f, alpha * 0.45f);
+        sgl_v2f(start.x, start.y);
+        sgl_v2f(end.x, end.y);
+        if (i % 4 == 0) {
+            vec2 tip = v2_add(start, v2_scale(dir, 6.0f));
+            sgl_c4f(0.36f, 0.68f, 0.78f, alpha * 0.70f);
+            sgl_v2f(start.x, start.y);
+            sgl_v2f(tip.x, tip.y);
+        }
+    }
+    sgl_end();
+}
+
 static void draw_station_cell_graph(const station_t *station,
                                     station_structure_lod_t lod,
                                     float base_alpha) {
@@ -2135,6 +1890,16 @@ static void draw_station_cell_graph(const station_t *station,
     if (geom.cell_count <= 0) return;
     bool detailed = lod == STATION_STRUCTURE_LOD_CLOSE;
     bool far = lod == STATION_STRUCTURE_LOD_FAR;
+
+    if (!far) {
+        for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
+            for (int i = 0; i < station->module_count; i++) {
+                if (station->modules[i].ring != ring) continue;
+                draw_orbit_marks(station, ring, base_alpha);
+                break;
+            }
+        }
+    }
 
     /* Ring corridors are open trusses, not filled circular material. Their
      * rails coincide with the legacy collision band during migration. */
@@ -2202,27 +1967,27 @@ static void draw_station_cell_graph(const station_t *station,
                                                      &r, &g0, &b);
             }
         }
-        if (node->shape == CELL_SHAPE_TRIANGLE) {
+        if (!scaffold) {
+            const station_module_t *module = module_index >= 0 && module_index < station->module_count
+                ? &station->modules[module_index] : NULL;
+            float radius = station_module_icon_scale(lod) * (module ? 20.0f : 25.0f);
+            if (!on_screen(center.x, center.y, radius + 4.0f)) continue;
+            draw_industry_plate(center, radius, module, far, base_alpha);
+        } else if (node->shape == CELL_SHAPE_TRIANGLE) {
             draw_station_triangle_cell_at(node, center, station->pos,
-                                          scaffold, progress, r, g0, b,
-                                          base_alpha * (far ? 0.90f : 1.0f));
+                                          progress, r, g0, b, base_alpha);
         } else {
-            draw_station_cell(center,
-                              node->shape == CELL_SHAPE_REINFORCED_HEX,
-                              scaffold, progress, r, g0, b,
-                              base_alpha * (far ? 0.90f : 1.0f));
+            draw_station_cell(center, node->shape == CELL_SHAPE_REINFORCED_HEX,
+                              progress, r, g0, b, base_alpha);
         }
         if (module_index >= 0 && module_index < station->module_count &&
             !station->modules[module_index].scaffold) {
-            float angle = module_angle_ring(
-                station, station->modules[module_index].ring,
-                station->modules[module_index].slot);
             float icon_scale = station_module_icon_scale(lod);
             if (on_screen(center.x, center.y, 46.0f * icon_scale)) {
                 float icon_alpha = detailed ? 0.96f
                     : (far ? 0.82f : 0.92f);
                 draw_station_cell_icon(
-                    station, &station->modules[module_index], center, angle,
+                    station, &station->modules[module_index], center,
                     icon_scale, base_alpha * icon_alpha);
             }
         }
@@ -2239,7 +2004,7 @@ void draw_station(const station_t* station, bool is_current, bool is_nearby) {
     if (station->scaffold) {
         float alpha = 0.3f + 0.2f * sinf((float)g.world.time * 1.5f);
         float prog = station->scaffold_progress;
-        draw_station_cell(station->pos, true, true, prog,
+        draw_station_cell(station->pos, true, prog,
                           role_r, role_g, role_b, alpha + 0.45f);
         /* Circular presentation survives only as a non-material signal field. */
         draw_circle_outline(station->pos, station->signal_range, 48,
@@ -2259,16 +2024,7 @@ void draw_station(const station_t* station, bool is_current, bool is_nearby) {
         lod = STATION_STRUCTURE_LOD_CLOSE;
     }
     draw_station_cell_graph(station, lod,
-                            is_current ? 0.95f : (is_nearby ? 0.78f : 0.52f));
-
-    /* Faint ring orbit guides */
-    for (int r = 1; r <= STATION_NUM_RINGS; r++) {
-        bool has_modules = false;
-        for (int i = 0; i < station->module_count; i++)
-            if (station->modules[i].ring == r) { has_modules = true; break; }
-        if (!has_modules) continue;
-        draw_circle_outline(station->pos, STATION_RING_RADIUS[r], 48, role_r * 0.08f, role_g * 0.08f, role_b * 0.08f, 0.08f);
-    }
+                            is_current ? 1.0f : (is_nearby ? 0.96f : 0.84f));
 
     /* Chain-event heartbeat — gentle expanding green halo when this
      * station's inventory or credit_pool moved this tick. Same muted
@@ -2315,8 +2071,19 @@ static void draw_corridor_arc(vec2 center, float ring_radius, float angle_a, flo
         vec2 o0 = v2_add(center, v2(cosf(a0) * r_outer, sinf(a0) * r_outer));
         vec2 i1 = v2_add(center, v2(cosf(a1) * r_inner, sinf(a1) * r_inner));
         vec2 o1 = v2_add(center, v2(cosf(a1) * r_outer, sinf(a1) * r_outer));
-        draw_finished_strut(i0, i1, 0.90f, cr, cg, cb, alpha, i * 3);
-        draw_finished_strut(o0, o1, 0.90f, cr, cg, cb, alpha, i * 3 + 1);
+        draw_filled_strut(i0, i1, 0.92f, cr, cg, cb, alpha);
+        draw_filled_strut(o0, o1, 1.04f, 0.37f, 0.69f, 0.78f, alpha);
+        if ((i % 5) == 2) {
+            vec2 p = v2_scale(v2_add(i0, o0), 0.5f);
+            vec2 q = v2_scale(v2_add(i1, o1), 0.5f);
+            draw_filled_strut(p, q, hw, 0.045f, 0.17f, 0.21f, 1.0f);
+            draw_filled_strut(i0, o0, 0.84f, 0.32f, 0.93f, 0.82f, alpha);
+            draw_filled_strut(i1, o1, 0.84f, 0.32f, 0.93f, 0.82f, alpha);
+            draw_filled_strut(v2_scale(v2_add(i0, i1), 0.5f),
+                              v2_scale(v2_add(o0, o1), 0.5f),
+                              0.85f, 0.31f, 0.66f, 0.64f, alpha);
+            continue;
+        }
         if ((i & 1) == 0) {
             draw_finished_strut(i0, o1, 0.62f, cr, cg, cb,
                                 alpha * 0.84f, i * 3 + 2);
@@ -2330,14 +2097,6 @@ static void draw_corridor_arc(vec2 center, float ring_radius, float angle_a, flo
     }
 }
 
-/* Draw module rings (above ships in render order).  The code below the active
- * flow-field pass is the retired module-ring renderer, retained temporarily as
- * migration reference.  MSVC diagnoses every statement after its intentional
- * early return; keep that suppression local so /WX remains strict elsewhere. */
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable: 4702)
-#endif
 void draw_station_rings(const station_t* station, bool is_current, bool is_nearby) {
     if (!station_exists(station) || station->scaffold) return;
 
@@ -2346,22 +2105,6 @@ void draw_station_rings(const station_t* station, bool is_current, bool is_nearb
     station_geom_t field_geom;
     station_build_geom(station, &field_geom);
     float field_alpha = is_current ? 0.9f : (is_nearby ? 0.7f : 0.5f);
-    sgl_begin_lines();
-    for (int i = 0; i < field_geom.spoke_count; i++) {
-        const geom_spoke_t *spoke = &field_geom.spokes[i];
-        if (spoke->pulse <= 0.01f) continue;
-        float r, g0, b;
-        commodity_color((commodity_t)spoke->commodity, &r, &g0, &b);
-        sgl_c4f(r, g0, b, field_alpha * 0.65f * spoke->pulse);
-        sgl_v2f(spoke->a.x, spoke->a.y);
-        sgl_v2f(spoke->b.x, spoke->b.y);
-    }
-    sgl_end();
-
-    /* The line says a connection exists; traveling cargo-colored packets say
-     * which way the economy is moving. Input spokes travel hopper -> machine,
-     * output spokes travel machine -> output hopper. This remains tied to the
-     * authoritative module pulse, so idle station diagrams stay quiet. */
     for (int i = 0; i < field_geom.spoke_count; i++) {
         const geom_spoke_t *spoke = &field_geom.spokes[i];
         if (spoke->pulse <= 0.01f ||
@@ -2385,383 +2128,23 @@ void draw_station_rings(const station_t* station, bool is_current, bool is_nearb
         float r, g0, b;
         commodity_color((commodity_t)spoke->commodity, &r, &g0, &b);
         float alpha = field_alpha * (0.35f + 0.55f * spoke->pulse);
+        vec2 span = v2_sub(to, from);
+        float length = v2_len(span);
+        if (length <= 56.0f) continue;
+        vec2 dir = v2_scale(span, 1.0f / length);
+        from = v2_add(from, v2_scale(dir, 28.0f));
+        to = v2_sub(to, v2_scale(dir, 28.0f));
+        draw_segment(from, to, r, g0, b, alpha * 0.65f);
         for (int packet = 0; packet < 4; packet++) {
             float phase = fmodf((float)g.world.time * 0.62f +
                                 (float)packet * 0.25f, 1.0f);
             vec2 p = v2_add(from, v2_scale(v2_sub(to, from), phase));
-            draw_circle_filled(p, 3.4f, 8, r, g0, b, alpha);
-        }
-        draw_circle_outline(from, 12.0f + 3.0f * spoke->pulse, 12,
-                            r, g0, b, alpha * 0.55f);
-        draw_circle_outline(to, 15.0f + 5.0f * spoke->pulse, 12,
-                            r, g0, b, alpha * 0.72f);
-    }
-    return;
-
-    float role_r = 0.45f, role_g = 0.85f, role_b = 1.0f;
-    station_role_color(station, &role_r, &role_g, &role_b);
-    float base_alpha = is_current ? 0.9f : (is_nearby ? 0.7f : 0.5f);
-
-    vec2 module_pos[MAX_MODULES_PER_STATION];
-    float module_angle_cache[MAX_MODULES_PER_STATION];
-    for (int i = 0; i < station->module_count; i++) {
-        module_pos[i] = module_world_pos_ring(station, station->modules[i].ring,
-                                              station->modules[i].slot);
-        module_angle_cache[i] = module_angle_ring(station, station->modules[i].ring,
-                                                  station->modules[i].slot);
-    }
-
-    /* Find outermost populated ring */
-    int max_ring = 0;
-    for (int i = 0; i < station->module_count; i++)
-        if (station->modules[i].ring >= 1 && station->modules[i].ring <= STATION_NUM_RINGS)
-            if (station->modules[i].ring > max_ring) max_ring = station->modules[i].ring;
-
-    (void)max_ring;
-
-    /* Per-ring dominant color for corridors */
-    float ring_cr[STATION_NUM_RINGS + 1], ring_cg[STATION_NUM_RINGS + 1], ring_cb[STATION_NUM_RINGS + 1];
-    for (int r = 0; r <= STATION_NUM_RINGS; r++) {
-        ring_cr[r] = role_r; ring_cg[r] = role_g; ring_cb[r] = role_b;
-    }
-    {
-        /* Most saturated module sets the base, others tint it.
-         * 80% base + 20% influence from the rest — enough to
-         * shift the hue without muddying it. */
-        for (int r = 1; r <= STATION_NUM_RINGS; r++) {
-            float colors[MAX_MODULES_PER_STATION][3];
-            float sats[MAX_MODULES_PER_STATION];
-            int count = 0;
-            int best = 0;
-            float best_sat = -1.0f;
-            for (int i = 0; i < station->module_count; i++) {
-                if (station->modules[i].ring != r) continue;
-                if (station->modules[i].type == MODULE_DOCK) continue;
-                /* Furnaces use the dynamic per-ring tint (ferrite dull red /
-                 * cuprite green-copper / crystal violet / chunks steel) - same
-                 * source the furnace glow + body uses, so the corridor
-                 * matches the furnace it borders. Without this every
-                 * furnace contributed static PAL_MODULE_FURNACE amber
-                 * and every ring with a furnace turned amber. */
-                if (station->modules[i].type == MODULE_FURNACE) {
-                    station_palette_furnace_module_color(station, &station->modules[i],
-                        &colors[count][0], &colors[count][1], &colors[count][2]);
-                } else if (station->modules[i].type == MODULE_HOPPER) {
-                    /* Hopper color = its commodity's color. Each
-                     * hopper buffers exactly one commodity (auto-
-                     * solved at placement); the tint reads the
-                     * commodity directly so the silhouette of a
-                     * station tells you what flows there. */
-                    commodity_t hc = (commodity_t)station->modules[i].commodity;
-                    commodity_color(hc,
-                        &colors[count][0], &colors[count][1], &colors[count][2]);
-                } else {
-                    module_color(station->modules[i].type,
-                        &colors[count][0], &colors[count][1], &colors[count][2]);
-                }
-                float cmax = fmaxf(colors[count][0], fmaxf(colors[count][1], colors[count][2]));
-                float cmin = fminf(colors[count][0], fminf(colors[count][1], colors[count][2]));
-                sats[count] = (cmax > 0.001f) ? (cmax - cmin) / cmax : 0.0f;
-                if (sats[count] > best_sat) { best_sat = sats[count]; best = count; }
-                count++;
-            }
-            if (count == 0) continue;
-            /* Start with the dominant color */
-            ring_cr[r] = colors[best][0];
-            ring_cg[r] = colors[best][1];
-            ring_cb[r] = colors[best][2];
-            if (count > 1) {
-                /* Tint: lerp 20% toward the average of the others */
-                float tr = 0, tg = 0, tb = 0;
-                for (int c = 0; c < count; c++) {
-                    if (c == best) continue;
-                    tr += colors[c][0]; tg += colors[c][1]; tb += colors[c][2];
-                }
-                float n = (float)(count - 1);
-                float blend = 0.2f;
-                ring_cr[r] = ring_cr[r] * (1.0f - blend) + (tr / n) * blend;
-                ring_cg[r] = ring_cg[r] * (1.0f - blend) + (tg / n) * blend;
-                ring_cb[r] = ring_cb[r] * (1.0f - blend) + (tb / n) * blend;
-            }
-        }
-    }
-
-    /* Draw all corridors from the geometry emitter, colored per ring */
-    station_geom_t geom;
-    station_build_geom(station, &geom);
-    for (int ci = 0; ci < geom.corridor_count; ci++) {
-        int r = geom.corridors[ci].ring;
-        draw_corridor_arc(station->pos, geom.corridors[ci].ring_radius,
-            geom.corridors[ci].angle_a, geom.corridors[ci].arc_delta,
-            ring_cr[r], ring_cg[r], ring_cb[r], base_alpha * 0.7f);
-    }
-
-    /* Spokes — tractor beams from each producer to each of its
-     * input-commodity hoppers. Color = the commodity flowing
-     * through the spoke (rust for ferrite, blue for cuprite,
-     * green for crystal, gold for frame, etc). Alpha fades with
-     * the producer's activity pulse: full bright when actively
-     * consuming, gone within RING_PULSE_LINGER_SEC of idleness.
-     * Render-only — no collision impact. */
-    sgl_begin_lines();
-    for (int si = 0; si < geom.spoke_count; si++) {
-        float pulse = geom.spokes[si].pulse;
-        if (pulse <= 0.01f) continue;
-        float cr_, cg_, cb_;
-        commodity_color((commodity_t)geom.spokes[si].commodity, &cr_, &cg_, &cb_);
-        float intensity = 0.55f + 0.45f * pulse;
-        sgl_c4f(cr_ * intensity, cg_ * intensity, cb_ * intensity,
-                base_alpha * 0.65f * pulse);
-        sgl_v2f(geom.spokes[si].a.x, geom.spokes[si].a.y);
-        sgl_v2f(geom.spokes[si].b.x, geom.spokes[si].b.y);
-    }
-    sgl_end();
-
-    /* Per-ring: tethers + modules (each ring rotates independently) */
-    for (int ring = 1; ring <= STATION_NUM_RINGS; ring++) {
-        int mod_idx[MAX_MODULES_PER_STATION];
-        int mod_count = 0;
-        for (int i = 0; i < station->module_count; i++) {
-            if (station->modules[i].ring == ring)
-                mod_idx[mod_count++] = i;
-        }
-        if (mod_count == 0) continue;
-
-        /* Sort modules by slot (insertion sort, small N) */
-        for (int i = 1; i < mod_count; i++) {
-            int key = mod_idx[i];
-            int j = i - 1;
-            while (j >= 0 && station->modules[mod_idx[j]].slot > station->modules[key].slot) {
-                mod_idx[j + 1] = mod_idx[j]; j--;
-            }
-            mod_idx[j + 1] = key;
-        }
-
-        vec2 positions[MAX_MODULES_PER_STATION];
-        for (int i = 0; i < mod_count; i++) {
-            positions[i] = module_pos[mod_idx[i]];
-        }
-
-        /* Modules + dock indicators + furnace glow */
-        for (int i = 0; i < mod_count; i++) {
-            const station_module_t *m = &station->modules[mod_idx[i]];
-            float angle = module_angle_cache[mod_idx[i]];
-            station_layout_status_t layout_status = station_module_layout_status(station, m);
-            draw_module_at(positions[i], angle, m->type, m->scaffold, m->build_progress, station->pos, station,
-                           (commodity_t)m->commodity, m, layout_status);
-
-            /* Furnace: glow + red laser beam to target module when smelting */
-            if (!m->scaffold && m->type == MODULE_FURNACE) {
-                /* Glow inherits the per-ring furnace tint (red ferrite,
-                 * green-copper cuprite, violet crystal, steel chunks-feeder, plus
-                 * the dynamic cuprite/crystal tint for last-smelted-ore on the
-                 * middle ring). Without this, the glow stays the static
-                 * PAL_MODULE_FURNACE amber and dominates the per-ring
-                 * body color. */
-                float fr, fg, fb;
-                station_palette_furnace_module_color(station, m, &fr, &fg, &fb);
-                float pulse = 0.3f + 0.15f * sinf((float)g.world.time * 3.0f + (float)m->slot);
-
-                /* Always: warm glow at furnace */
-                draw_circle_filled(positions[i], 44.0f, 12, fr * 0.6f, fg * 0.3f, fb * 0.15f, pulse * 0.3f);
-                draw_circle_filled(positions[i], 28.0f, 10, fr * 0.9f, fg * 0.5f, fb * 0.2f, pulse * 0.4f);
-
-                /* Find nearest matching ore hopper on an adjacent ring.
-                 * This mirrors step_furnace_smelting; otherwise the idle
-                 * line can imply a furnace is connected when the sim would
-                 * never fire. */
-                vec2 target = positions[i];
-                bool has_target = false;
-                {
-                    float best_d = 1e18f;
-                    commodity_t ore = module_instance_input_ore(m);
-                    int adj_rings[] = { ring + 1, ring - 1 };
-                    for (int ri = 0; ri < 2; ri++) {
-                        int adj = adj_rings[ri];
-                        if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-                        for (int mi2 = 0; mi2 < station->module_count; mi2++) {
-                            if (station->modules[mi2].ring != adj) continue;
-                            if (station->modules[mi2].scaffold) continue;
-                            if (station->modules[mi2].type != MODULE_HOPPER) continue;
-                            if ((commodity_t)station->modules[mi2].commodity != ore) continue;
-                            vec2 mp2 = module_pos[mi2];
-                            float dd = v2_dist_sq(positions[i], mp2);
-                            if (dd < best_d) { best_d = dd; target = mp2; has_target = true; }
-                        }
-                    }
-                }
-
-                /* Check if any fragment is smelting near this furnace */
-                bool has_smelting = false;
-                const asteroid_render_lists_t *lists = asteroid_render_lists();
-                for (int li = 0; li < lists->smelting_count; li++) {
-                    const asteroid_t *fa = &g.world.asteroids[lists->smelting[li]];
-                    if (v2_dist_sq(fa->pos, positions[i]) < 300.0f * 300.0f) {
-                        has_smelting = true; break;
-                    }
-                }
-
-                if (has_smelting && has_target) {
-                    /* RED LASER between furnace and target — zappy flicker */
-                    float flicker = 0.7f + 0.3f * sinf((float)g.world.time * 47.0f);
-                    float zap1 = sinf((float)g.world.time * 31.0f) * 0.5f + 0.5f;
-                    float zap2 = sinf((float)g.world.time * 53.0f) * 0.5f + 0.5f;
-                    vec2 bdir = v2_sub(target, positions[i]);
-                    float blen = sqrtf(v2_len_sq(bdir));
-                    if (blen > 1.0f) {
-                        vec2 nd = v2_scale(bdir, 1.0f / blen);
-                        vec2 perp = v2(-nd.y, nd.x);
-                        vec2 mid = v2_scale(v2_add(positions[i], target), 0.5f);
-                        vec2 j1 = v2_add(mid, v2_scale(perp, 5.0f * zap1));
-                        vec2 j2 = v2_add(mid, v2_scale(perp, -5.0f * zap2));
-                        /* Main red beam */
-                        draw_segment(positions[i], target, 1.0f, 0.2f, 0.1f, 0.8f * flicker);
-                        /* Jittering side beams */
-                        draw_segment(positions[i], j1, 1.0f, 0.35f, 0.1f, 0.5f * flicker);
-                        draw_segment(j1, target, 1.0f, 0.35f, 0.1f, 0.5f * flicker);
-                        draw_segment(positions[i], j2, 1.0f, 0.15f, 0.05f, 0.4f * flicker);
-                        draw_segment(j2, target, 1.0f, 0.15f, 0.05f, 0.4f * flicker);
-                        /* Hot white core */
-                        draw_segment(positions[i], target, 1.0f, 0.9f, 0.7f, 0.25f * flicker);
-                    }
-                    /* Glow at both ends */
-                    draw_circle_filled(positions[i], 36.0f, 10, 1.0f, 0.3f, 0.1f, 0.3f * flicker);
-                    draw_circle_filled(target, 28.0f, 8, 1.0f, 0.2f, 0.05f, 0.2f * flicker);
-                } else if (has_target) {
-                    /* Idle: faint connection line to target */
-                    draw_segment(positions[i], target, fr, fg, fb, pulse * 0.15f);
-                }
-            }
-
-            /* Fabricator: beam to nearest supplier when input buffer has material */
-            if (!m->scaffold && (m->type == MODULE_FRAME_PRESS ||
-                                  m->type == MODULE_LASER_FAB ||
-                                  m->type == MODULE_TRACTOR_FAB ||
-                                  m->type == MODULE_ENGINE_FAB)) {
-                float fr, fg, fb;
-                module_color(m->type, &fr, &fg, &fb);
-                bool producing = station->modules[mod_idx[i]].input_buffer > 0.1f;
-
-                /* Find nearest module that could supply this fab (furnace or storage) */
-                vec2 supplier = positions[i];
-                {
-                    float best_d = 1e18f;
-                    for (int mi2 = 0; mi2 < station->module_count; mi2++) {
-                        if (mi2 == mod_idx[i]) continue;
-                        if (station->modules[mi2].scaffold) continue;
-                        module_type_t st = station->modules[mi2].type;
-                        /* Suppliers: furnaces or hoppers (the latter
-                         * absorbed the legacy ORE_SILO/CARGO_BAY storage
-                         * roles). */
-                        bool is_supplier = (st == MODULE_FURNACE ||
-                                           st == MODULE_HOPPER);
-                        if (!is_supplier) continue;
-                        vec2 sp = module_pos[mi2];
-                        float dd = v2_dist_sq(positions[i], sp);
-                        if (dd < best_d) { best_d = dd; supplier = sp; }
-                    }
-                }
-
-                if (producing) {
-                    /* Active: colored beam from supplier to fab */
-                    float flicker = 0.7f + 0.3f * sinf((float)g.world.time * 37.0f + (float)m->slot * 2.0f);
-                    float zap = sinf((float)g.world.time * 29.0f) * 0.5f + 0.5f;
-                    vec2 bdir = v2_sub(supplier, positions[i]);
-                    float blen = sqrtf(v2_len_sq(bdir));
-                    if (blen > 1.0f) {
-                        vec2 nd = v2_scale(bdir, 1.0f / blen);
-                        vec2 perp = v2(-nd.y, nd.x);
-                        vec2 mid = v2_scale(v2_add(positions[i], supplier), 0.5f);
-                        vec2 j1 = v2_add(mid, v2_scale(perp, 4.0f * zap));
-                        /* Main colored beam */
-                        draw_segment(positions[i], supplier, fr, fg, fb, 0.6f * flicker);
-                        /* Jitter beam */
-                        draw_segment(positions[i], j1, fr * 0.7f, fg * 0.7f, fb * 0.7f, 0.35f * flicker);
-                        draw_segment(j1, supplier, fr * 0.7f, fg * 0.7f, fb * 0.7f, 0.35f * flicker);
-                        /* White core */
-                        draw_segment(positions[i], supplier, 1.0f, 0.95f, 0.9f, 0.15f * flicker);
-                    }
-                    /* Glow at fab */
-                    draw_circle_filled(positions[i], 30.0f, 8, fr * 0.8f, fg * 0.8f, fb * 0.8f, 0.2f * flicker);
-                } else {
-                    /* Idle: faint connection line */
-                    float pulse = 0.3f + 0.15f * sinf((float)g.world.time * 2.0f + (float)m->slot);
-                    draw_segment(positions[i], supplier, fr, fg, fb, pulse * 0.1f);
-                }
-            }
-
-            /* Dock berth indicator: show assigned berth when docking,
-             * or all unoccupied berths dimly when in range */
-            if (m->type == MODULE_DOCK && is_nearby && !m->scaffold) {
-                vec2 outward = v2_sub(positions[i], station->pos);
-                float od = sqrtf(v2_len_sq(outward));
-                if (od > 0.001f) outward = v2_scale(outward, 1.0f / od);
-                vec2 tang = v2(-outward.y, outward.x);
-                int dock_slots = STATION_RING_SLOTS[ring];
-                float next_ang = module_angle_ring(station, ring, (m->slot + 1) % dock_slots);
-                float dock_ang = module_angle_ring(station, ring, m->slot);
-                float ang_to_next = wrap_angle(next_ang - dock_ang);
-                float gap_dir = (ang_to_next > 0.0f) ? 1.0f : -1.0f;
-                vec2 berths[3];
-                berths[0] = v2_add(positions[i], v2_scale(outward, 55.0f));
-                berths[1] = v2_add(positions[i], v2_scale(outward, -55.0f));
-                berths[2] = v2_add(positions[i], v2_scale(tang, gap_dir * 55.0f));
-                (void)dock_slots;
-
-                /* Which dock module is this? Compute berth index offset. */
-                int dock_idx = 0;
-                for (int di = 0; di < station->module_count; di++) {
-                    if (station->modules[di].type != MODULE_DOCK) continue;
-                    if (di == mod_idx[i]) break;
-                    dock_idx++;
-                }
-                int berth_base = dock_idx * 3;  /* BERTHS_PER_DOCK = 3 */
-
-                int station_idx = (int)(station - g.world.stations);
-                bool approaching = LOCAL_PLAYER.docking_approach &&
-                    LOCAL_PLAYER.nearby_station == station_idx;
-                float dp = 0.5f + 0.4f * sinf((float)g.world.time * 4.0f);
-
-                for (int b = 0; b < 3; b++) {
-                    int global_berth = berth_base + b;
-                    bool is_assigned = approaching &&
-                        LOCAL_PLAYER.dock_berth == global_berth;
-
-                    /* When approaching: only show the assigned berth */
-                    /* When just nearby: show all dimly */
-                    float alpha;
-                    float cr, cg, cb;
-                    if (approaching) {
-                        if (!is_assigned) continue;  /* hide non-assigned */
-                        cr = 0.2f; cg = 1.0f; cb = 0.6f;
-                        alpha = dp;
-                    } else {
-                        cr = 0.15f; cg = 0.5f; cb = 0.4f;
-                        alpha = 0.15f;
-                    }
-
-                    vec2 bdir = (b < 2) ? outward : tang;
-                    vec2 bperp = (b < 2) ? tang : outward;
-                    float bw = 14.0f, bh = 8.0f;
-                    vec2 c0 = v2_add(berths[b], v2_add(v2_scale(bdir, -bh), v2_scale(bperp, -bw)));
-                    vec2 c1 = v2_add(berths[b], v2_add(v2_scale(bdir,  bh), v2_scale(bperp, -bw)));
-                    vec2 c2 = v2_add(berths[b], v2_add(v2_scale(bdir,  bh), v2_scale(bperp,  bw)));
-                    vec2 c3 = v2_add(berths[b], v2_add(v2_scale(bdir, -bh), v2_scale(bperp,  bw)));
-                    sgl_c4f(cr, cg, cb, alpha);
-                    sgl_begin_lines();
-                    sgl_v2f(c0.x, c0.y); sgl_v2f(c1.x, c1.y);
-                    sgl_v2f(c1.x, c1.y); sgl_v2f(c2.x, c2.y);
-                    sgl_v2f(c2.x, c2.y); sgl_v2f(c3.x, c3.y);
-                    sgl_v2f(c3.x, c3.y); sgl_v2f(c0.x, c0.y);
-                    sgl_end();
-                }
-            }
+            vec2 d = v2_scale(dir, 2.65f);
+            draw_filled_strut(v2_sub(p, d), v2_add(p, d), 1.28f,
+                              0.54f + 0.46f*r, 0.54f + 0.46f*g0, 0.54f + 0.46f*b, alpha);
         }
     }
 }
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
 
 /* Tractor tethers are field lines, not cables: a traveling wave rides the
  * tether and tightens as the leash pulls taut. The ripple deliberately keeps
@@ -2785,6 +2168,8 @@ static void draw_tractor_tether_wave(vec2 from, vec2 to,
     vec2 perp = v2(-dir.y, dir.x);
     float taut = clampf(tautness, 0.0f, 1.0f);
     float amp = tractor_tether_wave_amplitude(len, taut);
+    if (visual == SIM_INTERACTION_VISUAL_STATION_FRAGMENT_TRACTOR)
+        amp = fminf(amp, 1.7f);
     world_draw_record_tractor(source_type, target_type, visual,
                               from, to, len, amp, taut,
                               clampf(intensity, 0.0f, 1.0f));
@@ -3717,9 +3102,53 @@ static bool draw_published_cargo_pod_module_tractors(void) {
     return drew;
 }
 
-/* Draw furnace and cargo-pod tractors with the same traveling tow-band
- * field line used by ship tractors. Color still identifies the module or
- * commodity supplying the beam. */
+static float industry_pixel(void) {
+    return clampf(2.0f * g_cam_half_w / fmaxf(ui_window_width(), 1.0f), 0.65f, 2.25f);
+}
+
+static void draw_smelt_beam_edges(vec2 source, vec2 target, const asteroid_t *a, float strength) {
+    vec2 delta = v2_sub(target, source);
+    float length = v2_len(delta);
+    float pixel = industry_pixel();
+    float reach = length - a->radius - 2.0f * pixel;
+    if (reach <= pixel) return;
+    vec2 dir = v2_scale(delta, 1.0f / length);
+    vec2 end = v2_add(source, v2_scale(dir, reach));
+    float fan = fminf(reach * 0.17f, a->radius * 0.40f);
+    float heat = clampf(a->smelt_progress, 0.0f, 1.0f);
+    float light = 0.55f + 0.45f * fmaxf(heat, strength);
+    for (int side = -1; side <= 1; side += 2) {
+        vec2 tip = v2_add(end, v2_scale(v2_perp(dir), side * fan));
+        draw_segment(source, tip, light, light * (0.73f + 0.14f * heat), 0.32f, 0.95f);
+    }
+}
+
+static void draw_smelt_progress(void) {
+    const asteroid_render_lists_t *lists = asteroid_render_lists();
+    if (!lists->smelting_count) return;
+    float pixel = industry_pixel();
+    for (int i = 0; i < lists->smelting_count; i++) {
+        const asteroid_t *a = &g.world.asteroids[lists->smelting[i]];
+        if (!a->active || !(a->smelt_progress > 0.0f)) continue;
+        float radius = fmaxf(a->radius * 1.35f + pixel * 2, pixel * 10);
+        if (!on_screen(a->pos.x, a->pos.y, radius + pixel)) continue;
+        float progress = clampf(a->smelt_progress, 0.0f, 1.0f);
+        draw_circle_outline(a->pos, radius, 40, 0.34f, 0.27f, 0.23f, 0.96f);
+        int steps = (int)ceilf(progress * 40.0f);
+        sgl_begin_triangle_strip();
+        sgl_c4f(1.0f, 0.785f, 0.36f, 1.0f);
+        for (int j = 0; j <= steps; j++) {
+            float angle = PI_F * 0.5f - TWO_PI_F * progress * j / steps;
+            vec2 v = v2_from_angle(angle);
+            vec2 inner = v2_add(a->pos, v2_scale(v, radius - pixel));
+            vec2 outer = v2_add(a->pos, v2_scale(v, radius + pixel));
+            sgl_v2f(inner.x, inner.y);
+            sgl_v2f(outer.x, outer.y);
+        }
+        sgl_end();
+    }
+}
+
 void draw_hopper_tractors(void) {
     for (int i = 0; i < g.world.interactions.count; i++) {
         const sim_interaction_t *it = &g.world.interactions.items[i];
@@ -3754,14 +3183,17 @@ void draw_hopper_tractors(void) {
         tractor_beam_t beam = tractor_tow_beam(it->range, 0.0f);
         float tautness = tractor_beam_tautness(
             source_pos, target_pos, &beam);
-        float fr, fg, fb;
-        module_color(st->modules[module_idx].type, &fr, &fg, &fb);
-        float pulse = 0.78f + 0.22f *
-            sinf((float)g.world.time * 6.0f + (float)asteroid_idx * 1.7f);
-        float alpha = (0.22f + 0.58f * tautness) * pulse *
-                      clampf(it->intensity, 0.15f, 1.0f);
+        float strength = clampf(it->intensity, 0.0f, 1.0f);
+        if (strength > 0.0f) {
+            const station_module_t *m = &st->modules[module_idx];
+            vec2 center = module_world_pos_ring(st, m->ring, m->slot);
+            vec2 socket = v2_scale(v2_sub(source_pos, center), 0.68f);
+            draw_filled_strut(v2_add(center, socket), source_pos,
+                              1.4f, 0.85f, 0.53f, 0.15f, 1);
+            draw_smelt_beam_edges(source_pos, target_pos, a, strength);
+        }
         draw_tractor_tether_wave(
-            source_pos, target_pos, fr, fg, fb, alpha, tautness,
+            source_pos, target_pos, 0.50f, 0.34f, 0.13f, 0.45f * strength, tautness,
             (float)asteroid_idx * 1.7f + (float)module_idx,
             SIM_INTERACTION_ENTITY_STATION_MODULE,
             SIM_INTERACTION_ENTITY_ASTEROID,
@@ -3769,6 +3201,7 @@ void draw_hopper_tractors(void) {
             it->intensity);
     }
 
+    draw_smelt_progress();
     (void)draw_published_cargo_pod_module_tractors();
 }
 
@@ -4503,21 +3936,26 @@ void draw_towed_cargo_hopper_guides(void) {
         commodity_color(pod->commodity, &r, &g0, &b);
         float pulse = 0.5f + 0.5f * sinf((float)g.world.time * 4.5f);
         float radius = 48.0f + 9.0f * pulse;
-        draw_circle_filled(target, radius * 0.62f, 18,
-                           r, g0, b, 0.07f + pulse * 0.04f);
+        for (int i = 0; i < 6; i++) {
+            vec2 out = v2_from_angle((float)i * PI_F / 3.0f);
+            draw_filled_strut(v2_add(target, v2_scale(out, radius - 8)),
+                              v2_add(target, v2_scale(out, radius)),
+                              1.25f, 0.40f, 1, 0.85f, 1);
+        }
         draw_circle_outline(target, radius, 24,
                             r, g0, b, 0.58f + pulse * 0.30f);
         draw_circle_outline(target, radius + 11.0f, 24,
                             r, g0, b, 0.18f + pulse * 0.20f);
 
         float distance = v2_len(v2_sub(target, pod->pos));
-        if (distance < 1800.0f) {
-            draw_segment(pod->pos, target, r, g0, b, 0.16f);
+        if (distance < 1800.0f && distance > 30.0f) {
+            vec2 edge = v2_add(target, v2_scale(v2_sub(pod->pos, target), 29.0f / distance));
+            draw_segment(pod->pos, edge, r, g0, b, 0.16f);
             for (int packet = 0; packet < 6; packet++) {
                 float phase = fmodf((float)g.world.time * 0.38f +
                                     (float)packet / 6.0f, 1.0f);
                 vec2 p = v2_add(pod->pos,
-                    v2_scale(v2_sub(target, pod->pos), phase));
+                    v2_scale(v2_sub(edge, pod->pos), phase));
                 draw_circle_filled(p, 2.8f, 7, r, g0, b,
                                    0.42f + pulse * 0.20f);
             }
@@ -5248,6 +4686,66 @@ static void cargo_pod_draw_active_hardpoint(const cargo_pod_t *pod,
     sgl_end();
 }
 
+static bool cargo_pod_furnace_reservation(const cargo_pod_t *pod, vec2 *emitter) {
+    int station, module;
+    if (pod->commodity != COMMODITY_FRAME || !pod->quantity || pod->custody_station ||
+        !cargo_pod_module_tractor_indices(pod, &station, &module)) return false;
+    const station_t *st = &g.world.stations[station];
+    if (!station_exists(st) || st->scaffold || module >= st->module_count ||
+        st->modules[module].scaffold || st->modules[module].type != MODULE_FURNACE)
+        return false;
+    return station_module_tractor_emitter(&g.world, station, module, pod->pos, emitter);
+}
+
+static void draw_reserved_frames(vec2 pos, float radius) {
+    float pixel = industry_pixel();
+    float ring = radius * 1.18f;
+    begin_line_batch();
+    for (int i = 0; i < 16; i++) {
+        vec2 a = v2_from_angle(TWO_PI_F * i / 16.0f);
+        vec2 b = v2_from_angle(TWO_PI_F * (i + 0.56f) / 16.0f);
+        draw_segment_batched(v2_add(pos, v2_scale(a, ring)), v2_add(pos, v2_scale(b, ring)),
+                             1.0f, 0.79f, 0.36f, 0.94f);
+    }
+    end_line_batch();
+    int rows = radius >= pixel * 12.0f ? 3 : 2;
+    float step = radius * 0.78f / rows;
+    for (int i = 0; i < rows; i++) {
+        vec2 center = v2_add(pos, v2(0, (i - (rows - 1) * 0.5f) * step));
+        draw_rect_centered(center, radius * 0.39f, step * 0.33f, 1, 0.79f, 0.36f, 1);
+        if (step < 4 * pixel) continue;
+        draw_rect_centered(center, radius * 0.34f, step * 0.19f, 0.30f, 0.22f, 0.11f, 1);
+        for (int side = -1; side <= 1; side += 2)
+            draw_rect_centered(v2_add(center, v2(radius * 0.23f * side, 0)),
+                               0.5f * pixel, step * 0.22f, 1, 0.79f, 0.36f, 1);
+    }
+    float u = fmaxf(radius * 0.038f, pixel);
+    vec2 lock = v2_add(pos, v2(ring * 0.78f, ring * 0.78f));
+    draw_circle_filled(v2_add(lock, v2(0, u)), 7.5f * u, 16, 0.03f, 0.08f, 0.10f, 1);
+    draw_circle_outline(v2_add(lock, v2(0, 3 * u)), 3 * u, 12, 1, 0.79f, 0.36f, 1);
+    draw_rect_centered(lock, 4.5f * u, 3 * u, 1, 0.79f, 0.36f, 1);
+    draw_rect_centered(lock, u, 1.6f * u, 0.04f, 0.09f, 0.12f, 1);
+}
+
+static void draw_frame_link(vec2 emitter, vec2 hp) {
+    vec2 d = v2_sub(hp, emitter);
+    float length = v2_len(d);
+    if (length < 1.0f) return;
+    float pixel = industry_pixel();
+    int steps = (int)clampf(ceilf(length / (8 * pixel)), 2.0f, 40.0f);
+    vec2 offset = v2_scale(v2_perp(d), 3.0f * pixel / length);
+    begin_line_batch();
+    for (int i = 0; i < steps; i++) {
+        vec2 a = v2_add(emitter, v2_scale(d, (i + 0.18f) / steps));
+        vec2 b = v2_add(emitter, v2_scale(d, (i + 0.82f) / steps));
+        for (int side = -1; side <= 1; side += 2) {
+            vec2 delta = v2_scale(offset, (float)side);
+            draw_segment_batched(v2_add(a, delta), v2_add(b, delta), 1, 0.79f, 0.36f, 0.95f);
+        }
+    }
+    end_line_batch();
+}
+
 void draw_cargo_pods(void) {
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         const cargo_pod_t *pod = &g.world.cargo_pods[i];
@@ -5259,6 +4757,14 @@ void draw_cargo_pods(void) {
 
         float r, g0, b;
         cargo_pod_content_color(pod, &r, &g0, &b);
+        vec2 emitter;
+        bool reserved = cargo_pod_furnace_reservation(pod, &emitter);
+        if (reserved) {
+            r = 1.0f;
+            g0 = 0.79f;
+            b = 0.36f;
+            draw_frame_link(emitter, cargo_pod_tow_hardpoint_world(pod, emitter));
+        }
         float pulse = 1.0f + 0.08f * sinf((float)g.world.time * 4.0f + pod->rotation);
 
         cargo_pod_content_shape_t content = cargo_pod_content_shape(pod);
@@ -5292,11 +4798,13 @@ void draw_cargo_pods(void) {
         vec2 payload_field[CARGO_POD_HEX_EDGES];
         for (int h = 0; h < CARGO_POD_HEX_EDGES; h++)
             payload_field[h] = v2_scale(shell[h], 0.70f);
-        cargo_pod_draw_hex_fill(payload_field, r, g0, b,
-                                0.05f + 0.13f * load);
+        if (reserved)
+            cargo_pod_draw_hex_fill(payload_field, 0.025f, 0.07f, 0.11f, 1);
+        else
+            cargo_pod_draw_hex_fill(payload_field, r, g0, b, 0.05f + 0.13f * load);
         cargo_pod_draw_load_rails(shell, filled_rails, r, g0, b);
 
-        switch (content) {
+        switch (reserved ? CARGO_POD_CONTENT_EMPTY : content) {
         case CARGO_POD_CONTENT_INGOT:
             cargo_pod_draw_ingot_blocks(filled_rails, pod->radius, r, g0, b);
             break;
@@ -5320,7 +4828,10 @@ void draw_cargo_pods(void) {
             break;
         }
 
-        cargo_pod_draw_hex_outline(shell, 0.54f, 0.67f, 0.72f, 0.96f);
+        if (reserved)
+            cargo_pod_draw_hex_outline(shell, r, g0, b, 1.0f);
+        else
+            cargo_pod_draw_hex_outline(shell, 0.54f, 0.67f, 0.72f, 0.96f);
         if (pod->has_shell_frame) {
             vec2 named_shell[CARGO_POD_HEX_EDGES];
             for (int h = 0; h < CARGO_POD_HEX_EDGES; h++)
@@ -5336,18 +4847,7 @@ void draw_cargo_pods(void) {
 
         sgl_pop_matrix();
 
-        int station, module;
-        if (pod->commodity == COMMODITY_FRAME && pod->quantity &&
-            !pod->custody_station &&
-            cargo_pod_module_tractor_indices(pod, &station, &module) &&
-            station >= 0 && station < MAX_STATIONS && module >= 0 &&
-            module < g.world.stations[station].module_count &&
-            g.world.stations[station].modules[module].type == MODULE_FURNACE) {
-            vec2 lock = v2_add(pod->pos, v2(visual_radius + 6, 0));
-            draw_circle_outline(v2_add(lock, v2(0, 3)), 3, 12, 1, 0.79f, 0.36f, 1);
-            draw_rect_centered(lock, 4, 3, 1, 0.79f, 0.36f, 1);
-            draw_rect_centered(lock, 0.85f, 1.6f, 0.04f, 0.09f, 0.12f, 1);
-        }
+        if (reserved) draw_reserved_frames(pod->pos, visual_radius);
         bool scan_reveal =
             LOCAL_PLAYER.scan_active &&
             LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD &&
