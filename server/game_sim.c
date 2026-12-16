@@ -1805,7 +1805,22 @@ vec2 station_entry_target(const station_t *st, vec2 from) {
 /* Exit target: clear the inner dock lane if needed, then route to the
  * same outer roadway mouth used for entry. */
 vec2 station_exit_target(const station_t *st, vec2 from) {
-    if (station_has_yard_berths(st)) return station_entry_target(st, from);
+    if (station_has_yard_berths(st)) {
+        float radius = station_collision_envelope_radius(st) + 160.0f;
+        vec2 local = v2_sub(from, st->pos);
+        vec2 lane = v2(0.0f, 0.0f);
+        float best = -1e18f;
+        for (int arm = 0; arm < 3; arm++) {
+            vec2 gap = v2_from_angle(module_angle_ring(st, 1, arm) - PI_F / 3.0f);
+            float alignment = v2_dot(local, gap);
+            if (alignment <= best) continue;
+            best = alignment;
+            lane = gap;
+        }
+        if (v2_len(local) < STATION_RING_RADIUS[1] && v2_dot(v2_norm(local), lane) < 0.9f)
+            radius = STATION_RING_RADIUS[1] - 40.0f;
+        return v2_add(st->pos, v2_scale(lane, radius));
+    }
     int best_i = -1;
     float best_d = 1e18f;
     for (int i = 0; i < st->module_count; i++) {

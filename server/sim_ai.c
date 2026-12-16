@@ -6570,6 +6570,13 @@ static void step_scaffold_tow_contract(world_t *w, npc_ship_t *npc, int n, float
         }, dt, 1.0f);
 
         vec2 approach = station_approach_target(dest, npc->ship->pos);
+        if (npc->home_station >= 0 && npc->home_station < MAX_STATIONS) {
+            const station_t *home = &w->stations[npc->home_station];
+            if (station_has_yard_berths(home) &&
+                npc_point_inside_station_nav_envelope(home, npc->ship->pos) &&
+                !npc_point_inside_station_nav_envelope(home, approach))
+                approach = station_exit_target(home, npc->ship->pos);
+        }
         npc_steer_with_path(w, n, npc, approach, /*thrust_scale=*/0.6f, dt);
         /* Speed cap while towing — heavy load */
         float spd = v2_len(npc->ship->vel);
