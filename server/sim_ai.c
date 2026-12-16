@@ -6790,9 +6790,22 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     if (!docked_pickup && v2_dist_sq(ship->pos, target) > reach * reach) {
         const station_t *yard = &w->stations[1];
         float radius = station_collision_envelope_radius(yard);
-        if (dest == 0 && station_has_yard_berths(yard) &&
-            v2_dist_sq(ship->pos, yard->pos) < radius * radius)
-            target = station_exit_target(yard, ship->pos);
+        if (station_has_yard_berths(yard)) {
+            vec2 rel = v2_sub(ship->pos, yard->pos);
+            vec2 radial = v2_norm(rel);
+            vec2 bearing = v2_norm(v2_sub(target, yard->pos));
+            bool around = dest == 1 && loaded && m->type == MODULE_HOPPER &&
+                          v2_dot(radial, bearing) < 0.65f;
+            if ((!dest || around) && v2_len_sq(rel) < radius * radius) {
+                target = station_exit_target(yard, ship->pos);
+            } else if (around) {
+                /* Round the yard outside its arms before turning in to the inlet. */
+                vec2 tangent = v2(-radial.y, radial.x);
+                float side = v2_dot(tangent, bearing) < 0 ? -1.0f : 1.0f;
+                vec2 lane = v2_add(v2_scale(radial, 0.5f), v2_scale(tangent, side * 0.8660254f));
+                target = v2_add(yard->pos, v2_scale(lane, radius + 160.0f));
+            }
+        }
         npc_steer_with_path(w, n, npc, target, 1.0f, dt);
         npc_apply_physics(npc, dt, w);
         return true;
