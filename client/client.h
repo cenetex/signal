@@ -279,12 +279,20 @@ typedef struct {
 #define NET_INPUT_TIMING_CAP 128
 
 typedef struct {
+    float turn, thrust;
+    int mining_target_hint;
+    bool mine, tractor_hold, boost, reverse_thrust;
+} replay_movement_t;
+
+typedef struct {
     uint32_t tick;
     uint16_t input_seq;
     uint16_t input_age;
     float dt;
     float boost_hold_timer;
-    input_intent_t intent;
+    replay_movement_t intent;
+    vec2 position_before;
+    vec2 velocity_before;
 } input_replay_frame_t;
 
 typedef struct {
@@ -545,6 +553,7 @@ typedef struct {
     uint16_t net_replay_input_age;
     uint16_t net_replay_start;
     uint16_t net_replay_count;
+    uint16_t net_replay_applied;
     input_replay_frame_t net_replay[NET_REPLAY_FRAME_CAP];
     station_view_t station_view;
     uint8_t history_filter;
@@ -776,9 +785,14 @@ typedef struct {
         uint16_t authority_angle_seq;
         uint16_t turn_release_seq;
         float max_correction_run;
+        float max_prediction_error;
+        float travel_at_max_correction;
         float max_applied_correction_run;
         float max_velocity_error_run;
         float max_render_offset_run;
+        uint32_t render_frame;
+        vec2 render_pos;
+        vec2 render_camera;
         float max_ack_rtt_run;
         uint32_t total_player_batches;
         uint32_t total_samples;

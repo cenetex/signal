@@ -54,6 +54,8 @@ type NetMotionSnapshot = {
   replayedSamples: number;
   replayedFrames: number;
   maxCorrection: number;
+  maxPredictionError: number;
+  travelAtMaxCorrection: number;
   maxAppliedCorrection: number;
   maxVelocityError: number;
   lastAckRttMs: number;
@@ -420,6 +422,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
         replayedSamples: 0,
         replayedFrames: 0,
         maxCorrection: 0,
+        maxPredictionError: 0,
+        travelAtMaxCorrection: 0,
         maxAppliedCorrection: 0,
         maxVelocityError: 0,
         lastAckRttMs: 0,
@@ -472,6 +476,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
       replayedSamples: read('get_net_motion_total_replayed_samples'),
       replayedFrames: read('get_net_motion_total_replayed_frames'),
       maxCorrection: read('get_net_motion_max_correction'),
+      maxPredictionError: read('get_net_motion_max_prediction_error'),
+      travelAtMaxCorrection: read('get_net_motion_travel_at_max_correction'),
       maxAppliedCorrection: read('get_net_motion_max_applied_correction'),
       maxVelocityError: read('get_net_motion_max_velocity_error'),
       lastAckRttMs: read('get_net_motion_last_ack_rtt_ms'),
@@ -3305,12 +3311,31 @@ test.describe('Browser smoke tests', () => {
     expect(result & 2, 'held D continues clockwise through the snap').toBe(2);
     expect(result & 4, 'released heading settles to authority').toBe(4);
     expect(result & 8, 'held A absorbs the first launch heading correction without reversing').toBe(8);
+    expect(result & 16, 'early launch confirmation applies outward velocity').toBe(16);
+    expect(result & 32, 'ship moves on the first tick before the launch pose').toBe(32);
+    expect(result & 64, 'duplicate launch confirmation preserves coasting velocity').toBe(64);
+    expect(result & 128, 'older ACK and duplicate tick leave clock and sequence intact').toBe(128);
+    expect(result & 256, 'latest pose behind ACK replays inputs without a skew snap').toBe(256);
+    expect(result & 512, 'older pose leaves motion and replay intact').toBe(512);
+    expect(result & 1024, 'clock and motion resume after reconnect and tick wrap').toBe(1024);
+    expect(result & 2048, '900ms RTT covers 54 flight ticks without raising input lead').toBe(2048);
+    expect(result & 4096, 'excess drift beyond transit time still forces a rebase').toBe(4096);
+    expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
+    expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
+    expect(result & 32768, 'prediction error compares positions at the same tick').toBe(32768);
+    expect(result & 65536, 'loopback clocks advance together through a 900 ms stall').toBe(65536);
     expectNoFatalErrors(logs);
   });
 
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
+    const frame = await wasmNumber(page, 'get_net_motion_render_frame');
+    expect(frame).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'get_net_motion_render_frame')).toBeGreaterThan(frame!);
+    for (const field of ['render_x', 'render_y', 'camera_x', 'camera_y']) {
+      expect(Number.isFinite(await wasmNumber(page, `get_net_motion_${field}`))).toBe(true);
+    }
     expect(await wasmNumber(page, 'signal_smoke_nonfinite_motion_recovery_check')).toBe(63);
     const player = await playerStateSnapshot(page);
     expect(player).not.toBeNull();
@@ -4210,6 +4235,24 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('touch re-dock works before the launch tap releases', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await page.goto(addQueryParam(smokeUrl({ singleplayer: true }), 'touch', '1'));
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    const use = (down: number) => page.evaluate(down => {
+      const mod = (window as unknown as { Module: { _signal_mobile_key(action: number, down: number): void } }).Module;
+      mod._signal_mobile_key(7, down);
+    }, down);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await use(1);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await expect(page.locator('[data-control="use"]')).toBeEnabled();
+    await use(1);
+    await use(0);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('touch controls keep stable slots while enabling contextual mobile actions', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await page.setViewportSize({ width: 390, height: 760 });
@@ -4308,6 +4351,60 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('high-latency launch accepts a short turn before the server replies', async ({ page }) => {
+    test.skip(!process.env.SMOKE_LATENCY_ASSERT, 'requires the delayed relay');
+    const logs = installFatalCollectors(page);
+    let confirmed = false;
+    let earlyTurn = false;
+    page.on('websocket', ws => {
+      ws.on('framereceived', ({ payload }) => {
+        if (Buffer.isBuffer(payload) && payload[0] === 0x3b && payload[6] === 2 && payload[5] === 1)
+          confirmed = true;
+      });
+      ws.on('framesent', ({ payload }) => {
+        if (!confirmed && Buffer.isBuffer(payload) && payload[0] === 4 && (payload[1] & 2))
+          earlyTurn = true;
+      });
+    });
+    const canvas = await loadGame(page, true);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    await canvas.click();
+    await tap(page, 'Escape');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await tap(page, 'e');
+    await page.keyboard.down('a');
+    const trace = await page.evaluate(async () => {
+      const mod = (window as any).Module;
+      const start = performance.now();
+      const frames = [];
+      do {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        if (!mod._get_player_docked()) frames.push({
+          x: mod._get_net_motion_render_x(), y: mod._get_net_motion_render_y(),
+          angle: mod._get_player_angle(),
+        });
+      } while (performance.now() - start < 240);
+      return frames;
+    });
+    await page.keyboard.up('a');
+    expect(earlyTurn).toBe(true);
+    expect(trace.length).toBeGreaterThan(1);
+    const first = trace[0], last = trace[trace.length - 1];
+    expect(Math.hypot(last.x - first.x, last.y - first.y)).toBeGreaterThan(1);
+    const delta = last.angle - first.angle;
+    expect(Math.atan2(Math.sin(delta), Math.cos(delta))).toBeGreaterThan(0.04);
+    await expect.poll(() => confirmed).toBe(true);
+    await expectReleasedHeading(page);
+    const serverAngle = await wasmNumber(page, 'get_net_motion_authority_angle');
+    expect(serverAngle).not.toBeNull();
+    const serverDelta = serverAngle! - first.angle;
+    expect(Math.atan2(Math.sin(serverDelta), Math.cos(serverDelta)),
+      'server kept the left turn after acknowledging release').toBeGreaterThan(0.04);
+    expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+    expect((await netMotionSnapshot(page)).snapSamples).toBe(0);
+    expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+  });
+
   test('high-latency multiplayer correction telemetry stays bounded', async ({ page }) => {
     test.skip(
       !process.env.SMOKE_LATENCY_ASSERT,
@@ -4361,7 +4458,8 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 
@@ -4417,7 +4515,8 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 

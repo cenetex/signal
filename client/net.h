@@ -111,6 +111,7 @@ typedef struct {
     uint8_t tint_r, tint_g, tint_b; /* manifest rarity display tint */
     uint64_t worker_id; /* public fly-worker asset id; 0 = not a purchased worker */
     uint8_t home_station;           /* 0xFF = unknown */
+    uint32_t server_tick;
 } NetNpcState;
 
 typedef struct {
@@ -119,23 +120,27 @@ typedef struct {
     float x, y;         /* position */
     float vx, vy;       /* velocity */
     float angle;        /* facing */
+    uint32_t server_tick;
 } NetNpcMotionState;
 
 typedef struct {
     uint8_t index;      /* NPC slot 0-15 */
     float x, y;         /* position */
+    uint32_t server_tick;
 } NetNpcPosState;
 
 typedef struct {
     uint8_t index;      /* NPC slot 0-15 */
     float x, y;         /* position */
     float angle;        /* facing */
+    uint32_t server_tick;
 } NetNpcPoseState;
 
 typedef struct {
     uint8_t index;      /* NPC slot 0-15 */
     float x, y;         /* position */
     float vx, vy;       /* velocity */
+    uint32_t server_tick;
 } NetNpcLinearState;
 
 typedef struct {
@@ -155,9 +160,9 @@ typedef void (*net_on_input_applied_fn)(uint16_t input_seq,
                                         uint32_t client_sent_ms,
                                         uint32_t server_recv_ms,
                                         uint32_t server_send_ms);
-typedef void (*net_on_asteroids_fn)(const NetAsteroidState* asteroids, int count);
+typedef void (*net_on_asteroids_fn)(const NetAsteroidState* asteroids, int count, uint32_t tick);
 typedef void (*net_on_asteroid_motion_fn)(
-    const NetAsteroidMotionState* asteroids, int count);
+    const NetAsteroidMotionState* asteroids, int count, uint32_t tick);
 typedef void (*net_on_asteroid_state_q_fn)(
     const NetAsteroidStateQ* asteroids, int count);
 typedef void (*net_on_npcs_fn)(const NetNpcState* npcs, int count);
@@ -343,17 +348,20 @@ typedef struct {
     uint8_t selection_token[32];
     uint32_t summary_buy_quote; /* server quote, including the frame shell */
     uint8_t summary_origin_station; /* 0 unknown/mixed; station index + 1 */
+    uint32_t server_tick;
 } NetCargoPodState;
 typedef struct {
     uint8_t index;
     float pos_x, pos_y;
     float vel_x, vel_y;
     float rotation;
+    uint32_t server_tick;
 } NetCargoPodMotionState;
 typedef struct {
     uint8_t index;
     float pos_x, pos_y;
     float vel_x, vel_y;
+    uint32_t server_tick;
 } NetCargoPodLinearState;
 typedef void (*net_on_cargo_pods_fn)(const NetCargoPodState* pods, int count);
 typedef void (*net_on_cargo_pod_remove_fn)(const uint8_t* indices, int count);

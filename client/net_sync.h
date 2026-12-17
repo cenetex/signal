@@ -28,10 +28,8 @@ void on_player_leave(uint8_t player_id);
  *
  * The server remains authoritative for docked/undocked state, launch
  * acceptance, position/velocity outside the replayable window, large tick
- * skew, damage/cargo/economy state, beams/scans/tractor visuals, and every
- * one-shot action result. When the server reports a docked state, an
- * accepted launch, an initial local state, or a correction too far ahead of
- * replay, the client accepts that baseline and resets or prunes prediction.
+ * skew, damage/cargo/economy state, hits, and every one-shot action result.
+ * Until a signed launch resolves, docked snapshots update its rollback pose.
  *
  * Reconnects and local slot changes start a new input stream: pending actions,
  * input sequence/ack tracking, replay frames, tick anchors, action queues, and
@@ -44,8 +42,15 @@ float net_prediction_latency_blend(void);
 void net_replay_reset(void);
 void net_replay_record_prediction(const input_intent_t *intent, float dt);
 uint32_t net_estimated_server_tick_now(uint32_t server_tick);
+void net_observe_direct_tick(uint32_t tick);
 void net_observe_server_tick(uint32_t server_tick);
+void net_advance_docked_clock(void);
+void net_predict_launch(uint16_t action_id);
+bool net_launch_unconfirmed(void);
+void net_finish_launch(uint16_t action_id, uint8_t action, bool accepted);
+void net_expire_launch(void);
 void net_note_dock_transition(uint32_t server_tick);
+void net_frame_camera_on_undock(const server_player_t *sp);
 void net_anchor_prediction_tick(uint32_t server_tick, bool clear_replay);
 void net_observe_transport_latency_sample(float rtt_ms,
                                           float server_turnaround_ms,
@@ -69,9 +74,9 @@ bool net_remote_cargo_pod_presentation(
 
 /* Apply server-authoritative world state. */
 void reset_remote_dynamic_sync(void);
-void apply_remote_asteroids(const NetAsteroidState* asteroids, int count);
+void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32_t tick);
 void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
-                                  int count);
+                                  int count, uint32_t tick);
 void apply_remote_asteroid_state_q(const NetAsteroidStateQ* asteroids,
                                    int count);
 void apply_remote_npcs(const NetNpcState* npcs, int count);

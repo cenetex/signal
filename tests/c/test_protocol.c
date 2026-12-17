@@ -817,9 +817,11 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
 
     players[0].actual_thrusting = false;
     players[0].ship->pos.x = 10.0f;
+    uint64_t in_flight = ahash;
     players[0].docked = true;
     alen = serialize_all_player_states(a, players, 1000u);
     ahash = net_world_players_semantic_hash(a, alen);
+    ASSERT(in_flight != ahash);
 
     players[0].ship->pos.x += 100.0f;
     players[0].ship->pos.y -= 25.0f;
@@ -832,7 +834,9 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
     players[0].docked = false;
     blen = serialize_all_player_states(b, players, 1001u);
     bhash = net_world_players_semantic_hash(b, blen);
-    ASSERT(ahash == bhash);
+    ASSERT(ahash != bhash);
+    ASSERT(in_flight == bhash);
+    ahash = bhash;
 
     players[0].beam_active = true;
     blen = serialize_all_player_states(b, players, 1001u);
@@ -5499,6 +5503,136 @@ TEST(test_pending_input_ack_emits_single_authoritative_state) {
     ASSERT(!server_emit_pending_authoritative_player_state(
         &pending, &sp, 2, auth_state_capture_sink, &cap));
     ASSERT_EQ_INT(cap.count, 1);
+}
+
+TEST(test_owner_motion_real_launch_precedes_private_status) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = true;
+    ASSERT(sp->docked);
+    server_player_note_authoritative_ack_state(sp, w.tick);
+    vec2 before = sp->ship->vel;
+    sp->input.launch = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!sp->docked);
+    ASSERT(v2_len(sp->ship->vel) > 80.0f);
+    auth_state_capture_t pose = {0};
+    ASSERT(server_emit_owner_motion(NULL, sp, 0, w.tick, before,
+                                    true, auth_state_capture_sink, &pose));
+    ASSERT_EQ_FLOAT(read_f32_le(&pose.data[10]), sp->ship->vel.x, 0.001f);
+    ASSERT_EQ_FLOAT(read_f32_le(&pose.data[14]), sp->ship->vel.y, 0.001f);
+    static server_private_snapshot_scratch_t scratch;
+    packet_capture_t cap = {0};
+    server_emit_private_snapshot_for_player(
+        &w, 0, true, packet_capture_sink, &cap, &scratch);
+    ASSERT_EQ_INT(cap.type[0], NET_MSG_PLAYER_SHIP);
+    ASSERT(!packet_capture_has_type(&cap, NET_MSG_STATE));
+}
+
+TEST(test_owner_motion_launch_and_dock_without_input) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.docked = true;
+    sp.last_input_seq = 17;
+    sp.last_input_tick = 39;
+    sp.last_input_client_sent_ms = 40;
+    sp.last_input_server_recv_ms = 55;
+    sp.ship->towed_scaffold = -1;
+    server_player_note_authoritative_ack_state(&sp, 100);
+    server_pending_input_ack_t pending = {0};
+    auth_state_capture_t cap = {0};
+    sp.docked = false;
+    sp.ship->vel = v2(0.0f, -95.0f);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 2, 101, v2(0, 0),
+                                    false, auth_state_capture_sink, &cap));
+    ASSERT_EQ_INT(cap.count, 1);
+    ASSERT_EQ_INT(cap.len, NET_STATE_AUTH_SIZE);
+    ASSERT_EQ_INT(cap.data[0], NET_MSG_STATE);
+    ASSERT_EQ_INT(cap.data[1], 2);
+    ASSERT_EQ_FLOAT(read_f32_le(&cap.data[14]), -95.0f, 0.01f);
+    ASSERT(!(cap.data[22] & 4u));
+    ASSERT_EQ_INT(read_u16_le(&cap.data[NET_STATE_AUTH_INPUT_ACK_OFFSET]), 17);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_TICK_OFFSET]), 101);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_INPUT_TICK_OFFSET]), 39);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET]), 0);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET]), 0);
+    ASSERT(!server_emit_owner_motion(&pending, &sp, 2, 101, v2(0, 0),
+                                     true, auth_state_capture_sink, &cap));
+    sp.docked = true;
+    sp.ship->vel = v2(0, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 2, 102, v2(0, -95),
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT(cap.data[22] & 4u);
+    ASSERT_EQ_INT(cap.count, 2);
+    ASSERT(!server_owner_motion_due(&sp, 1000, v2(0, 0), true));
+}
+
+TEST(test_owner_motion_bounds_coasting_and_merges_input) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.ship->towed_scaffold = -1;
+    sp.ship->vel = v2(30, 0);
+    server_player_note_authoritative_ack_state(&sp, UINT32_MAX - 5u);
+    server_pending_input_ack_t pending = {0};
+    auth_state_capture_t cap = {0};
+    for (uint32_t i = 1; i <= 120; i++) {
+        sp.ship->pos.x += 0.25f;
+        bool sent = server_emit_owner_motion(&pending, &sp, 0, i - 6u,
+            sp.ship->vel, true, auth_state_capture_sink, &cap);
+        ASSERT_EQ_INT(sent, i % 12u == 0);
+    }
+    ASSERT_EQ_INT(cap.count, 10);
+    sp.last_input_seq = 23;
+    sp.last_input_tick = 115;
+    sp.last_input_client_sent_ms = 51;
+    sp.last_input_server_recv_ms = 98;
+    ASSERT(server_pending_input_ack_note(&pending, &sp, 22, 115));
+    sp.ship->vel = v2(-30, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 0, 116, v2(30, 0),
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT_EQ_INT(cap.count, 11);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_TICK_OFFSET]), 116);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_INPUT_TICK_OFFSET]), 115);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET]), 51);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET]), 98);
+    ASSERT(!pending.pending);
+    ASSERT(!server_emit_pending_input_ack_adaptive(&pending, &sp, 0, false,
+                                                    auth_state_capture_sink, &cap));
+    ASSERT(!server_owner_motion_due(&sp, 128, sp.ship->vel, false));
+    sp.ship->vel = v2(0, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 0, 128, sp.ship->vel,
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT(!server_owner_motion_due(&sp, 1000, sp.ship->vel, true));
+}
+
+TEST(test_owner_motion_prioritizes_tows_and_dock_approach) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.ship->towed_scaffold = -1;
+    server_player_note_authoritative_ack_state(&sp, 100);
+    sp.ship->towed_pod_count = 1;
+    sp.ship->towed_pods[0] = 9;
+    ASSERT(server_owner_motion_due(&sp, 101, v2(0, 0), true));
+    server_player_note_authoritative_ack_state(&sp, 101);
+    ASSERT(!server_owner_motion_due(&sp, 106, v2(0, 0), true));
+    ASSERT(server_owner_motion_due(&sp, 107, v2(0, 0), true));
+    server_player_note_authoritative_ack_state(&sp, 107);
+    sp.ship->towed_pods[0] = 10;
+    ASSERT(server_owner_motion_due(&sp, 108, v2(0, 0), true));
+    sp.ship->towed_pod_count = 0;
+    server_player_note_authoritative_ack_state(&sp, 109);
+    sp.ship->towed_scaffold = 0;
+    ASSERT(server_owner_motion_due(&sp, 110, v2(0, 0), true));
+    sp.ship->towed_scaffold = -1;
+    sp.ship->towed_count = 1;
+    sp.ship->towed_fragments[0] = 42;
+    ASSERT(server_owner_motion_due(&sp, 111, v2(0, 0), true));
+    sp.ship->towed_count = 0;
+    sp.docking_approach = true;
+    ASSERT(!server_owner_motion_due(&sp, 114, v2(0, 0), true));
+    ASSERT(server_owner_motion_due(&sp, 115, v2(0, 0), true));
 }
 
 TEST(test_pending_input_ack_adaptive_prefers_tiny_clean_ack) {
@@ -10347,6 +10481,10 @@ void register_protocol_main_tests(void) {
     RUN(test_authoritative_player_state_emitter_sends_only_on_sequence_change);
     RUN(test_pending_input_ack_emits_single_authoritative_state);
     RUN(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal);
+    RUN(test_owner_motion_real_launch_precedes_private_status);
+    RUN(test_owner_motion_launch_and_dock_without_input);
+    RUN(test_owner_motion_bounds_coasting_and_merges_input);
+    RUN(test_owner_motion_prioritizes_tows_and_dock_approach);
     RUN(test_pending_input_ack_adaptive_prefers_tiny_clean_ack);
     RUN(test_pending_input_ack_adaptive_promotes_first_or_forced_state);
     RUN(test_pending_input_ack_adaptive_promotes_drifted_state);

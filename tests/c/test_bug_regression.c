@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "net_input_lead.h"
 #include "net_turn.h"
+#include "remote_playback.h"
 #include "net_latency.h"
 #include "sim_physics.h"
 
@@ -23,6 +24,120 @@ static bool bug_test_spawn_towed_exact_pod(world_t *w,
         w, sp->ship->pos, v2(0.0f, 0.0f), c, units, count, CARGO_POD_CARGO);
     if (pod_idx < 0) return false;
     return world_cargo_pod_set_player_tractor(w, pod_idx, (int)sp->id);
+}
+
+TEST(test_remote_playback_nearby_drone_priority) {
+    SERVER_PLAYER_DECL(sp);
+    vec2 vel = v2(10, 0);
+    npc_motion_note_sent(&sp, 3, 1, v2(10, 0), vel, 0, 100);
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0.3f, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), v2(0, 0), 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(20, 0), vel, 0, 220));
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(700, 0), vel, 0, 220));
+}
+
+TEST(test_remote_playback_tow_generation) {
+    remote_tow_path_t tow = {0};
+    tow_link_t link = {
+        .source = {.kind = ENTITY_KIND_SHIP, .index = 2, .generation = 1},
+        .target = {.kind = ENTITY_KIND_ASTEROID, .index = 5, .generation = 1},
+        .attached_tick = 120
+    };
+    remote_tow_bind(&tow, &link);
+    tow.path.count = 2;
+    link.revision++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 2);
+    link.target.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.source.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.attached_tick++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+}
+
+TEST(test_remote_playback_tow_sparse_coast) {
+    remote_clock_t clock = {0};
+    remote_path_t ship = {0}, pod = {0};
+    for (int frame = 0; frame <= 240; frame++) {
+        if (frame) remote_clock_advance(&clock, SIM_DT);
+        remote_path_advance(&ship, SIM_DT);
+        remote_path_advance(&pod, SIM_DT);
+        if (frame % 12 == 0) {
+            remote_pose_t pose = {
+                .tick = (uint32_t)frame + 10, .pos = {(float)frame, 0}, .vel = {120, 0}
+            };
+            ASSERT(remote_path_push(&ship, &clock, pose, 2.25f, false));
+            if (frame % 120 == 0) {
+                pose.pos.x -= 40;
+                ASSERT(remote_path_push(&pod, &clock, pose, 2.2f, false));
+            }
+        }
+        float x = remote_path_sample(&ship, &clock, 2.25f).pos.x;
+        float y = remote_path_sample(&pod, &clock, 2.2f).pos.x;
+        ASSERT_EQ_FLOAT(x - y, 40, 0.01f);
+    }
+}
+
+TEST(test_remote_playback_jitter_and_burst) {
+    remote_clock_t clock = {0};
+    remote_path_t path = {0};
+    const int arrivals[] = {0, 12, 36, 36, 49, 61, 74, 96, 96, 108};
+    unsigned next = 0;
+    float last = 0.0f;
+    for (int frame = 0; frame < 130; frame++) {
+        if (frame) remote_clock_advance(&clock, SIM_DT);
+        remote_path_advance(&path, SIM_DT);
+        while (next < sizeof(arrivals) / sizeof(arrivals[0]) &&
+               frame == arrivals[next]) {
+            remote_pose_t pose = {
+                .tick = UINT32_MAX - 30u + 12u * next,
+                .pos = {10.0f * next, 0}, .vel = {100, 0}
+            };
+            ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+            next++;
+        }
+        float x = remote_path_sample(&path, &clock, 2.25f).pos.x;
+        ASSERT(x >= last && x - last < 0.9f);
+        if (frame > 20) ASSERT(x - last > 0.75f);
+        last = x;
+    }
+    ASSERT_EQ_FLOAT(last, (129 * SIM_DT - REMOTE_BUFFER_SEC) * 100, 1.0f);
+}
+
+TEST(test_remote_playback_stale_warp_and_reset) {
+    remote_clock_t clock = {0};
+    remote_path_t path = {0};
+    remote_pose_t pose = {.tick = 100, .vel = {100, 0}, .angle = 3.1f};
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    pose.tick += 12;
+    pose.pos.x = 10;
+    pose.angle = -3.1f;
+    remote_clock_advance(&clock, 0.1f);
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    remote_clock_advance(&clock, 0.1f);
+    remote_pose_t shown = remote_path_sample(&path, &clock, 2.25f);
+    ASSERT_EQ_FLOAT(shown.pos.x, 5.0f, 0.01f);
+    ASSERT_EQ_FLOAT(fabsf(shown.angle), PI_F, 0.01f);
+    pose.tick--;
+    ASSERT(!remote_path_push(&path, &clock, pose, 2.25f, false));
+    pose.tick = 124;
+    pose.pos.x = 1000;
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    ASSERT_EQ_INT(path.count, 1);
+    remote_clock_advance(&clock, 10);
+    ASSERT_EQ_FLOAT(remote_path_sample(&path, &clock, 2.25f).pos.x, 1225, 0.01f);
+    pose.tick += 1200;
+    pose.pos.x = 1300;
+    pose.vel.x = 0;
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, true));
+    ASSERT_EQ_FLOAT(remote_path_sample(&path, &clock, 2.25f).pos.x, 1300, 0.01f);
 }
 
 TEST(test_bug2_angle_lerp_wraparound) {
@@ -2874,6 +2989,11 @@ TEST(test_bug90_station_bounce_no_extra_energy) {
 
 void register_bug_regression_batch1_tests(void) {
     TEST_SECTION("\nBug regression tests:\n");
+    RUN(test_remote_playback_tow_generation);
+    RUN(test_remote_playback_tow_sparse_coast);
+    RUN(test_remote_playback_nearby_drone_priority);
+    RUN(test_remote_playback_jitter_and_burst);
+    RUN(test_remote_playback_stale_warp_and_reset);
     RUN(test_bug2_angle_lerp_wraparound);
     RUN(test_bug3_event_buffer_too_small);
     RUN(test_bug4_pending_action_lost);

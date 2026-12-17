@@ -123,6 +123,10 @@ static bool legacy_recovery_offer_active(void) {
     return true;
 }
 
+static uint32_t motion_tick(const uint8_t *data, int len, int expected) {
+    return len == expected + MOTION_TICK_SUFFIX ? wire_read_u32_le(data + expected) : 0;
+}
+
 static void net_player_state_clear_ack_transport(NetPlayerState *ps) {
     if (!ps) return;
     ps->ack_client_sent_ms = 0;
@@ -1695,6 +1699,7 @@ static void handle_message(const uint8_t* data, int len) {
                     continue;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = motion_tick(data, len, expected);
                 ps->x     = read_f32_le(&p[1]);
                 ps->y     = read_f32_le(&p[5]);
                 ps->vx    = read_f32_le(&p[9]);
@@ -1726,6 +1731,7 @@ static void handle_message(const uint8_t* data, int len) {
                     continue;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = motion_tick(data, len, expected);
                 int16_t qx = (int16_t)read_u16_le(&p[1]);
                 int16_t qy = (int16_t)read_u16_le(&p[3]);
                 ps->x = (float)qx *
@@ -1776,6 +1782,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = motion_tick(data, len, expected);
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 ps->vx = (float)(int8_t)p[3] *
@@ -1822,6 +1829,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState *ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = motion_tick(data, len, expected);
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 ps->angle = ((float)p[3] / 256.0f) * 6.28318530718f;
@@ -1838,6 +1846,12 @@ static void handle_message(const uint8_t* data, int len) {
         if (len < PLAYER_MOTIONM_Q_MSG_HEADER) break;
         {
             int count = (int)data[1];
+            int expected = PLAYER_MOTIONM_Q_MSG_HEADER;
+            for (int i = 0; i < count && expected < len; i++) {
+                expected += (data[expected] & PLAYER_MOTIONM_Q_FLAG_VEL)
+                    ? PLAYER_MOTIONM_Q_VEL_RECORD_SIZE : PLAYER_MOTIONM_Q_POSE_RECORD_SIZE;
+            }
+            if (expected > len) break;
             int off = PLAYER_MOTIONM_Q_MSG_HEADER;
             if (net_state.callbacks.on_players_begin)
                 net_state.callbacks.on_players_begin();
@@ -1880,6 +1894,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState *ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = motion_tick(data, len, expected);
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 if (has_velocity) {
@@ -1966,7 +1981,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2010,7 +2025,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2053,7 +2068,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, count);
+                net_state.callbacks.on_asteroids(arr, count, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2075,7 +2090,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].flags = 0;
                     net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2100,7 +2115,7 @@ static void handle_message(const uint8_t* data, int len) {
                     net_asteroid_pos_q_note_float(
                         arr[i].index, arr[i].x, arr[i].y);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2128,7 +2143,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = (float)qvy * ASTEROID_MOTION_Q_VEL_SCALE;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2154,7 +2169,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = NAN;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2182,7 +2197,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = NAN;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2226,7 +2241,7 @@ static void handle_message(const uint8_t* data, int len) {
                     decoded++;
                 }
                 if (decoded > 0)
-                    net_state.callbacks.on_asteroid_motion(arr, decoded);
+                    net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2268,7 +2283,7 @@ static void handle_message(const uint8_t* data, int len) {
                     decoded++;
                 }
                 if (decoded > 0)
-                    net_state.callbacks.on_asteroid_motion(arr, decoded);
+                    net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2311,6 +2326,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int decoded = (count > MAX_NPC_SHIPS) ? MAX_NPC_SHIPS : count;
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[2 + i * NPC_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index            = p[0];
                     arr[i].flags            = p[1];
                     arr[i].x                = read_f32_le(&p[2]);
@@ -2347,6 +2363,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_MOTION_MSG_HEADER +
                                              i * NPC_MOTION_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].flags = p[1];
                     arr[i].x     = read_f32_le(&p[2]);
@@ -2373,6 +2390,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_MOTION_Q_MSG_HEADER +
                                              i * NPC_MOTION_Q_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].flags = p[1];
                     arr[i].x     = (float)(int16_t)read_u16_le(&p[2]) *
@@ -2404,6 +2422,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_MOTION8_Q_MSG_HEADER +
                                              i * NPC_MOTION8_Q_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].flags = p[1];
                     arr[i].x     = (float)(int16_t)read_u16_le(&p[2]) *
@@ -2435,6 +2454,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_POS_Q_MSG_HEADER +
                                              i * NPC_POS_Q_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].x = (float)(int16_t)read_u16_le(&p[1]) *
                         NPC_MOTION_Q_POS_SCALE;
@@ -2459,6 +2479,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_POSE_Q_MSG_HEADER +
                                              i * NPC_POSE_Q_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].x = (float)(int16_t)read_u16_le(&p[1]) *
                         NPC_MOTION_Q_POS_SCALE;
@@ -2485,6 +2506,7 @@ static void handle_message(const uint8_t* data, int len) {
                 for (int i = 0; i < decoded; i++) {
                     const uint8_t* p = &data[NPC_LINEAR_Q_MSG_HEADER +
                                              i * NPC_LINEAR_Q_RECORD_SIZE];
+                    arr[i].server_tick = motion_tick(data, len, expected);
                     arr[i].index = p[0];
                     arr[i].x = (float)(int16_t)read_u16_le(&p[1]) *
                         NPC_MOTION_Q_POS_SCALE;
@@ -2891,6 +2913,7 @@ static void handle_message(const uint8_t* data, int len) {
             int max = count > MAX_CARGO_PODS ? MAX_CARGO_PODS : count;
             for (int i = 0; i < max; i++) {
                 const uint8_t *p = &data[2 + i * CARGO_POD_RECORD_SIZE];
+                pods[i].server_tick = motion_tick(data, len, expected);
                 pods[i].index = p[0];
                 pods[i].kind = p[1];
                 pods[i].commodity = p[2];
@@ -2934,6 +2957,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t qvx = (int16_t)(p[8] | ((uint16_t)p[9] << 8));
                 int16_t qvy = (int16_t)(p[10] | ((uint16_t)p[11] << 8));
                 uint16_t qrot = (uint16_t)(p[16] | ((uint16_t)p[17] << 8));
+                pods[i].server_tick = motion_tick(data, len, expected);
                 pods[i].index = p[0];
                 pods[i].kind = p[1];
                 pods[i].commodity = p[2];
@@ -2992,6 +3016,7 @@ static void handle_message(const uint8_t* data, int len) {
                 const uint8_t *p =
                     &data[CARGO_POD_MOTION_MSG_HEADER +
                           i * CARGO_POD_MOTION_RECORD_SIZE];
+                pods[i].server_tick = motion_tick(data, len, expected);
                 pods[i].index = p[0];
                 pods[i].pos_x = read_f32_le(&p[1]);
                 pods[i].pos_y = read_f32_le(&p[5]);
@@ -3022,6 +3047,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t qvx = (int16_t)(p[5] | ((uint16_t)p[6] << 8));
                 int16_t qvy = (int16_t)(p[7] | ((uint16_t)p[8] << 8));
                 uint16_t qrot = (uint16_t)(p[9] | ((uint16_t)p[10] << 8));
+                pods[i].server_tick = motion_tick(data, len, expected);
                 pods[i].index = p[0];
                 pods[i].pos_x = (float)qx * CARGO_POD_MOTION_Q_POS_SCALE;
                 pods[i].pos_y = (float)qy * CARGO_POD_MOTION_Q_POS_SCALE;
@@ -3050,6 +3076,7 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t qy = (int16_t)(p[3] | ((uint16_t)p[4] << 8));
                 int16_t qvx = (int16_t)(p[5] | ((uint16_t)p[6] << 8));
                 int16_t qvy = (int16_t)(p[7] | ((uint16_t)p[8] << 8));
+                pods[i].server_tick = motion_tick(data, len, expected);
                 pods[i].index = p[0];
                 pods[i].pos_x = (float)qx * CARGO_POD_MOTION_Q_POS_SCALE;
                 pods[i].pos_y = (float)qy * CARGO_POD_MOTION_Q_POS_SCALE;
