@@ -3808,7 +3808,7 @@ vec2 player_launch_clear_position(const world_t *w, int player_slot,
     return base;
 }
 
-vec2 player_launch_lane_for_berth(const station_t *st, int dock_berth,
+static vec2 player_launch_lane_for_berth(const station_t *st, int dock_berth,
                                   int player_slot, vec2 away) {
     float len = v2_len(away);
     if (len <= 1.0f) away = v2(0.0f, -1.0f);
@@ -3836,6 +3836,23 @@ vec2 player_launch_lane_for_berth(const station_t *st, int dock_berth,
     return v2_from_angle(angle);
 }
 
+void player_apply_launch_impulse(server_player_t *sp, const station_t *st,
+                                 int player_slot, bool infer_berth) {
+    sp->boost_hold_timer = 0.0f;
+    sp->ship->tractor_active = false;
+    int berth = infer_berth ? find_best_berth(NULL, st, -1, sp->ship->pos)
+                             : sp->dock_berth;
+    vec2 away = v2_sub(sp->ship->pos, st->pos);
+    away = player_launch_lane_for_berth(st, berth, player_slot, away);
+    float len = v2_len(away);
+    if (len <= 0.001f) {
+        away = v2(0.0f, -1.0f);
+        len = 1.0f;
+    }
+    sp->ship->angle = fixp_atan2f(away.y, away.x);
+    sp->ship->vel = v2_scale(away, 95.0f / len);
+}
+
 static void launch_ship(world_t *w, server_player_t *sp) {
     if (!player_claim_waiting_ship_asset(w, sp)) {
         if (sp) {
@@ -3853,27 +3870,12 @@ static void launch_ship(world_t *w, server_player_t *sp) {
             ? sp->nearby_station
             : 0;
     }
-    vec2 launch_pos = sp->ship->pos;
-    int player_slot = player_slot_for_ptr(w, sp);
     sp->docked = false;
     sp->in_dock_range = false;
     sp->docking_approach = false;
     sp->nearby_station = -1;
-    sp->boost_hold_timer = 0.0f;
-    sp->ship->tractor_active = false;
-    /* Launch from the current docked position: no relocation, just an outward kick.
-     * Preserve continuous flight input so controls respond immediately after
-     * undock; one-shot launch/dock flags are cleared at the end of step_player. */
-    const station_t *st = &w->stations[sp->current_station];
-    vec2 away = v2_sub(launch_pos, st->pos);
-    away = player_launch_lane_for_berth(st, sp->dock_berth, player_slot, away);
-    float len = v2_len(away);
-    if (len <= 0.001f) {
-        away = v2(0.0f, -1.0f);
-        len = 1.0f;
-    }
-    sp->ship->angle = fixp_atan2f(away.y, away.x);
-    sp->ship->vel = v2_scale(away, 95.0f / len);
+    player_apply_launch_impulse(sp, &w->stations[sp->current_station],
+                                player_slot_for_ptr(w, sp), false);
     SIM_LOG("[sim] player %d launched station=%d berth=%d pos=(%.1f,%.1f) vel=(%.1f,%.1f)\n",
             sp->id, sp->current_station, sp->dock_berth,
             sp->ship->pos.x, sp->ship->pos.y,
@@ -8068,7 +8070,7 @@ static int find_best_berth(const world_t *w, const station_t *st, int station_id
         vec2 bp = dock_berth_pos(st, s);
         float d = v2_dist_sq(ship_pos, bp);
         bool occupied = false;
-        for (int p = 0; p < MAX_PLAYERS; p++) {
+        for (int p = 0; w && p < MAX_PLAYERS; p++) {
             if (!server_player_is_gameplay_ready(&w->players[p]) ||
                 !w->players[p].docked) continue;
             if (w->players[p].current_station != station_idx) continue;

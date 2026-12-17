@@ -732,7 +732,13 @@ static void accept_authoritative_local_launch_state(const NetPlayerState *state,
     net_replay_reset();
     net_anchor_prediction_tick(state->server_tick, false);
     g.action_predict_timer = 0.0f;
-    frame_camera_on_authoritative_baseline(sp);
+    net_frame_camera_on_undock(sp);
+}
+
+void net_frame_camera_on_undock(const server_player_t *sp) {
+    if (!g.camera_initialized ||
+        v2_dist_sq(sp->ship->pos, g.camera_pos) >= 140.0f * 140.0f)
+        frame_camera_on_authoritative_baseline(sp);
 }
 
 typedef struct {
@@ -3569,13 +3575,6 @@ static void add_local_player_render_correction(vec2 applied_delta,
         g.net_motion.max_render_offset_run = len;
 }
 
-static void frame_camera_on_authoritative_undock(const server_player_t *sp,
-                                                 bool state_docked) {
-    if (!sp || state_docked || !g.was_docked) return;
-    if (v2_dist_sq(sp->ship->pos, g.camera_pos) >= 140.0f * 140.0f)
-        frame_camera_on_authoritative_baseline(sp);
-}
-
 void apply_remote_player_state(const NetPlayerState* state) {
     if (state->player_id >= NET_MAX_PLAYERS) return;
     if (!isfinite(state->x) || !isfinite(state->y) ||
@@ -3672,12 +3671,9 @@ void apply_remote_player_state(const NetPlayerState* state) {
         }
         if (!state_docked && g.net_launch_pose_pending) {
             g.net_launch_pose_pending = false;
-            if (!g.net_turn.edge_seq) {
-                accept_authoritative_local_launch_state(state, sp);
-                return;
-            }
-            if (!state->input_seq_ack ||
-                net_input_seq_after(g.net_turn.edge_seq, state->input_seq_ack)) {
+            if (g.net_turn.edge_seq &&
+                (!state->input_seq_ack ||
+                 net_input_seq_after(g.net_turn.edge_seq, state->input_seq_ack))) {
                 g.net_turn.correction = wrap_angle(state->angle - g.net_launch_heading);
             }
         }
@@ -3699,7 +3695,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
                 sp->docking_approach = false;
                 sync_local_undocked_dock_proximity(sp);
             }
-            frame_camera_on_authoritative_undock(sp, state_docked);
+            if (g.was_docked && !state_docked) net_frame_camera_on_undock(sp);
             return;
         }
 
@@ -3778,7 +3774,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             sp->docking_approach = false;
             sync_local_undocked_dock_proximity(sp);
         }
-        frame_camera_on_authoritative_undock(sp, state_docked);
+        if (g.was_docked && !state_docked) net_frame_camera_on_undock(sp);
         /* A/D changes often have tiny position error, so stale snapshots can
          * look "safe" to accept while still carrying an older angle. Ack
          * timing can also outrun replay pruning, so key this to active local
@@ -3901,10 +3897,13 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
             const station_t *st = &g.world.stations[sp->current_station];
             vec2 radial = v2_sub(sp->ship->pos, st->pos);
             if (station_exists(st) && v2_len_sq(radial) > 1.0f) {
-                vec2 lane = player_launch_lane_for_berth(
-                    st, sp->dock_berth, g.local_player_slot, radial);
-                g.net_launch_heading = fixp_atan2f(lane.y, lane.x);
-                sp->ship->angle = g.net_launch_heading;
+                player_apply_launch_impulse(sp, st, g.local_player_slot, true);
+                if (dock_transition_tick &&
+                    (!g.net_prediction_tick_valid ||
+                     replay_tick_after(dock_transition_tick, g.net_prediction_tick))) {
+                    net_anchor_prediction_tick(dock_transition_tick, true);
+                }
+                g.net_launch_heading = sp->ship->angle;
                 g.net_launch_pose_pending = true;
             }
         }

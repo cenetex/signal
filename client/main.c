@@ -1818,13 +1818,11 @@ static void sim_step(float dt) {
         LOCAL_PLAYER.in_dock_range = false;
         LOCAL_PLAYER.docking_approach = false;
         LOCAL_PLAYER.nearby_station = -1;
-        g.camera_pos = LOCAL_PLAYER.ship->pos;
-        g.camera_initialized = true;
+        net_frame_camera_on_undock(&LOCAL_PLAYER);
         g.camera_station_index = -1;
         g.camera_station_side = 0;
         g.camera_station_v_side = 0;
         g.camera_drift_timer = 0.0f;
-        g.local_player_render_offset = v2(0.0f, 0.0f);
         if (g.onboarding.complete)
             episode_trigger(&g.episode, 0);
         else
@@ -2327,6 +2325,9 @@ static void render_world(void) {
     float focus_zoom = fminf(g.boost_zoom, g.cargo_focus_zoom);
     float total_zoom = ping_zoom * focus_zoom;
     set_camera_bounds(camera, half_w * total_zoom, half_h * total_zoom);
+    g.net_motion.render_frame++;
+    g.net_motion.render_pos = LOCAL_PLAYER.ship->pos;
+    g.net_motion.render_camera = camera;
     world_draw_begin_frame();
 
     sgl_defaults();
@@ -3441,6 +3442,41 @@ EMSCRIPTEN_KEEPALIVE
 #endif
 float get_net_motion_max_ack_rtt_ms(void) {
     return g.net_motion.max_ack_rtt_run * 1000.0f;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+uint32_t get_net_motion_render_frame(void) {
+    return g.net_motion.render_frame;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_render_x(void) {
+    return g.net_motion.render_pos.x;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_render_y(void) {
+    return g.net_motion.render_pos.y;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_camera_x(void) {
+    return g.net_motion.render_camera.x;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_camera_y(void) {
+    return g.net_motion.render_camera.y;
 }
 
 #ifdef __EMSCRIPTEN__
@@ -5031,6 +5067,17 @@ int signal_smoke_heading_rebase_check(void) {
     NetPlayerShipState launch = {.player_id = pose.player_id, .hull = 100.0f};
     apply_remote_player_ship(&launch);
     if (g.net_launch_pose_pending) {
+        vec2 start = sp->ship->pos;
+        vec2 velocity = sp->ship->vel;
+        if (fabsf(v2_len(velocity) - 95.0f) < 0.01f && velocity.x > 0.0f)
+            result |= 16;
+        sp->input = (input_intent_t){0};
+        world_sim_step_player_only(&g.world, g.local_player_slot, SIM_DT);
+        if (sp->ship->pos.x - start.x > 0.5f) result |= 32;
+        sp->ship->vel = v2_scale(velocity, 0.5f);
+        apply_remote_player_ship(&launch);
+        if (fabsf(v2_len(sp->ship->vel) - 47.5f) < 0.01f)
+            result |= 64;
         g.net_input_seq = 68;
         sp->input.turn = 1.0f;
         before = g.net_launch_heading;
@@ -5082,8 +5129,14 @@ static int smoke_run_dock_state_ordering(void) {
     if (!sp->docked) return 0;
     pose.flags = 0;
     pose.server_tick = 270;
+    g.camera_pos = v2(pose.x - 64.0f, pose.y);
+    pose.vx = 38.0f;
+    pose.vy = -85.0f;
     apply_remote_player_state(&pose);
-    if (sp->docked) return 0;
+    ship.docked = false;
+    apply_remote_player_ship(&ship);
+    if (sp->docked || sp->ship->vel.x != pose.vx || sp->ship->vel.y != pose.vy ||
+        g.net_launch_pose_pending || g.camera_pos.x != pose.x - 64.0f) return 0;
     net_reset_local_input_stream();
     pose.server_tick = 1;
     pose.flags = 4;

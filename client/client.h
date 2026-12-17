@@ -778,6 +778,9 @@ typedef struct {
         float max_applied_correction_run;
         float max_velocity_error_run;
         float max_render_offset_run;
+        uint32_t render_frame;
+        vec2 render_pos;
+        vec2 render_camera;
         float max_ack_rtt_run;
         uint32_t total_player_batches;
         uint32_t total_samples;

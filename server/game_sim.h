@@ -1734,8 +1734,8 @@ bool mining_level_can_fracture_asteroid(int mining_level, const asteroid_t *aste
 vec2 station_entry_target(const station_t *st, vec2 from);
 vec2 station_approach_target(const station_t *st, vec2 from);
 vec2 station_exit_target(const station_t *st, vec2 from);
-vec2 player_launch_lane_for_berth(const station_t *st, int dock_berth,
-                                  int player_slot, vec2 away);
+void player_apply_launch_impulse(server_player_t *sp, const station_t *st,
+                                 int player_slot, bool infer_berth);
 vec2 player_launch_clear_position(const world_t *w, int player_slot,
                                   const station_t *st, const ship_t *ship,
                                   vec2 away);

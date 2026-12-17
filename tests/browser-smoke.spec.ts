@@ -282,12 +282,14 @@ async function readCanvasStats(canvas: Locator): Promise<CanvasStats> {
 async function waitForRuntime(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      const mod = (window as unknown as {
+      const runtime = window as unknown as {
         Module?: { ccall?: unknown; calledRun?: boolean; _get_signal_strength?: unknown };
-      }).Module;
+        SignalGameWasmReady?: boolean;
+      };
+      const mod = runtime.Module;
       return (
         !!mod &&
-        mod.calledRun === true &&
+        (runtime.SignalGameWasmReady === true || mod.calledRun === true) &&
         typeof mod.ccall === 'function' &&
         typeof mod._get_signal_strength === 'function'
       );
@@ -3303,12 +3305,21 @@ test.describe('Browser smoke tests', () => {
     expect(result & 2, 'held D continues clockwise through the snap').toBe(2);
     expect(result & 4, 'released heading settles to authority').toBe(4);
     expect(result & 8, 'held A absorbs the first launch heading correction without reversing').toBe(8);
+    expect(result & 16, 'early launch confirmation applies outward velocity').toBe(16);
+    expect(result & 32, 'ship moves on the first tick before the launch pose').toBe(32);
+    expect(result & 64, 'duplicate launch confirmation preserves coasting velocity').toBe(64);
     expectNoFatalErrors(logs);
   });
 
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
+    const frame = await wasmNumber(page, 'get_net_motion_render_frame');
+    expect(frame).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'get_net_motion_render_frame')).toBeGreaterThan(frame!);
+    for (const field of ['render_x', 'render_y', 'camera_x', 'camera_y']) {
+      expect(Number.isFinite(await wasmNumber(page, `get_net_motion_${field}`))).toBe(true);
+    }
     expect(await wasmNumber(page, 'signal_smoke_nonfinite_motion_recovery_check')).toBe(63);
     const player = await playerStateSnapshot(page);
     expect(player).not.toBeNull();
