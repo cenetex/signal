@@ -1630,6 +1630,7 @@ _Static_assert(NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT < 256,
 #define PLAYER_MOTION_MSG_HEADER 2  /* type + count */
 #define PLAYER_MOTION_RECORD_SIZE 21 /* id + pos/vel/angle floats */
 #define MOTION_TICK_SUFFIX 4 /* optional little-endian server tick after records */
+#define ASTEROID_IMPULSE_SPEED_SQ (50.0f * 50.0f)
 #define PLAYER_MOTION_Q_MSG_HEADER 2  /* type + count */
 #define PLAYER_MOTION_Q_RECORD_SIZE 10 /* id + pos/vel i16 + angle u8 */
 #define PLAYER_MOTION_Q_POS_SCALE 4.0f

@@ -8387,6 +8387,37 @@ static void send_sim_events_to_recipients(const sim_events_t *events) {
     }
 }
 
+static void broadcast_asteroid_impulses(uint64_t now) {
+    static asteroid_impulse_reference_t refs[MAX_ASTEROIDS];
+    uint16_t indices[MAX_ASTEROIDS];
+    int count = asteroid_collect_impulses(refs, world.asteroids, indices);
+    if (!count) return;
+    for (int p = 0; p < MAX_PLAYERS; p++) {
+        server_player_t *sp = &world.players[p];
+        if (!server_player_is_gameplay_ready(sp) || sp->docked ||
+            !sp->connection || !sp->connection->conn || !sp->replication) continue;
+        struct mg_connection *c = sp->connection->conn;
+        ws_outbox_t *outbox = &ws_clients[p].outbox;
+        if (ws_outbox_should_suppress(outbox, c->send.len)) continue;
+        static uint8_t buf[ASTEROID_Q_MSG_HEADER +
+            MAX_ASTEROIDS * ASTEROID_Q_RECORD_SIZE + MOTION_TICK_SUFFIX];
+        size_t len = (size_t)asteroid_serialize_nearby_impulses(
+            buf, world.asteroids, indices, count, sp->ship->pos, world.tick);
+        const uint8_t *packet = buf;
+        if (!len || !ws_outbox_can_admit_reliable_batch(
+                outbox, &packet, &len, 1, c->send.len) || !ws_send(c, buf, len))
+            continue;
+        asteroid_commit_impulses(sp->replication, world.asteroids, buf, world.tick);
+        /* Drain in FIFO order before the higher-priority owner state. */
+        for (int i = 0; i < 3 && outbox->frame_count; i++) {
+            if (!ws_outbox_pump(outbox, c->send.len,
+                    WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
+                    ws_pump_scratch, sizeof(ws_pump_scratch),
+                    ws_transport_send, c)) break;
+        }
+    }
+}
+
 /* Run as many fixed-step sim ticks as `sim_accum` covers, up to
  * MAX_SIM_STEPS, broadcasting per-event side effects after each tick.
  * Caller passes the running accumulator + the elapsed-since-last-call
@@ -8410,6 +8441,7 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
             before_velocity[p] = ship ? ship->vel : v2(0.0f, 0.0f);
         }
         world_sim_step(&world, SIM_DT);
+        broadcast_asteroid_impulses(now);
         for (int i = 0; i < world.events.count; i++) {
             const sim_event_t *ev = &world.events.events[i];
             int pid = ev->player_id;

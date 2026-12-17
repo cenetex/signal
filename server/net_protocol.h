@@ -2079,6 +2079,82 @@ static inline void server_player_invalidate_asteroid_stream_caches(
            sizeof(sp->replication->asteroid_state_sent_semantic_sig));
 }
 
+typedef struct {
+    bool active;
+    uint32_t identity;
+    vec2 velocity;
+    vec2 last_velocity;
+    vec2 pos;
+} asteroid_impulse_reference_t;
+
+/* One scan per tick, shared by all pilots. Pair collisions can change a
+ * velocity without setting net_dirty. Include newly fractured slots too. */
+static inline int asteroid_collect_impulses(
+    asteroid_impulse_reference_t *refs, const asteroid_t *rocks,
+    uint16_t *indices) {
+    int count = 0;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        const asteroid_t *a = &rocks[i];
+        asteroid_impulse_reference_t *ref = &refs[i];
+        if (!a->active) {
+            ref->active = false;
+            continue;
+        }
+        uint32_t identity = asteroid_identity_signature(a);
+        if (!ref->active || ref->identity != identity ||
+            v2_dist_sq(ref->velocity, a->vel) >= ASTEROID_IMPULSE_SPEED_SQ ||
+            v2_dist_sq(ref->last_velocity, a->vel) >= ASTEROID_IMPULSE_SPEED_SQ ||
+            v2_dist_sq(ref->pos, a->pos) > 12.0f * 12.0f) {
+            indices[count++] = (uint16_t)i;
+            ref->active = true;
+            ref->identity = identity;
+            ref->velocity = a->vel;
+        }
+        ref->last_velocity = a->vel;
+        ref->pos = a->pos;
+    }
+    return count;
+}
+
+static inline int asteroid_serialize_nearby_impulses(
+    uint8_t *buf, const asteroid_t *rocks, const uint16_t *indices,
+    int count, vec2 pilot_pos, uint32_t tick) {
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        uint16_t idx = indices[i];
+        const asteroid_t *a = &rocks[idx];
+        if (v2_dist_sq(a->pos, pilot_pos) > ASTEROID_NET_INTERACTION_RADIUS_SQ)
+            continue;
+        serialize_one_asteroid_q(buf + ASTEROID_Q_MSG_HEADER +
+                                 n * ASTEROID_Q_RECORD_SIZE, idx, a, false);
+        n++;
+    }
+    if (!n) return 0;
+    buf[0] = NET_MSG_WORLD_ASTEROIDS_Q;
+    write_u16_le(buf + 1, (uint16_t)n);
+    int len = ASTEROID_Q_MSG_HEADER + n * ASTEROID_Q_RECORD_SIZE;
+    write_u32_le(buf + len, tick);
+    return len + MOTION_TICK_SUFFIX;
+}
+
+static inline void asteroid_commit_impulses(
+    server_replication_t *r, const asteroid_t *rocks,
+    const uint8_t *buf, uint32_t tick) {
+    int count = read_u16_le(buf + 1);
+    for (int i = 0; i < count; i++) {
+        int idx = read_u16_le(buf + ASTEROID_Q_MSG_HEADER + i * ASTEROID_Q_RECORD_SIZE);
+        const asteroid_t *a = &rocks[idx];
+        r->asteroid_sent[idx] = true;
+        r->asteroid_identity_sent_sig[idx] = asteroid_identity_signature(a);
+        r->asteroid_motion_sent_tick[idx] =
+            v2_len_sq(a->vel) > ASTEROID_NET_MOVING_SPEED_SQ ? tick : 0;
+        r->asteroid_motion_sent_pos[idx] = a->pos;
+        r->asteroid_motion_sent_vel[idx] = a->vel;
+        asteroid_state_q_note_sent(a, idx, r->asteroid_state_sent_tick,
+            r->asteroid_state_sent_sig, r->asteroid_state_sent_semantic_sig, tick);
+    }
+}
+
 static inline bool asteroid_net_motion_should_send(
     const asteroid_t *a,
     float dist_sq,
