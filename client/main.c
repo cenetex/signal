@@ -3787,6 +3787,7 @@ const char *signal_smoke_tow_report_json(void) {
         "\"angle\":%.5f,\"docked\":%s,\"range\":%.3f,\"capacity\":%d,"
         "\"rocks\":%d,\"pods\":%d,\"scaffold\":%d,\"tractor\":%s,"
         "\"beam\":%s,\"beamVisible\":%s,\"tractorVisible\":%s,"
+        "\"hitVisible\":%s,\"ack\":%u,"
         "\"keyHeld\":%s,\"sentFlags\":%u,\"autopilot\":%d,"
         "\"serverLinks\":%d,\"towSnapshot\":%s,\"towRevision\":%u,"
         "\"fragment\":{\"index\":%d,\"x\":%.3f,\"y\":%.3f,\"distance\":%.3f,\"radius\":%.3f},"
@@ -3802,6 +3803,7 @@ const char *signal_smoke_tow_report_json(void) {
         LOCAL_PLAYER.beam_active ? "true" : "false",
         local_beam_visible() ? "true" : "false",
         local_tractor_visible() ? "true" : "false",
+        local_beam_hit_visible() ? "true" : "false", (unsigned)g.net_last_server_ack,
         is_key_down(SAPP_KEYCODE_SPACE) ? "true" : "false",
         (unsigned)g.net_last_sent_flags, LOCAL_PLAYER.autopilot_mode,
         links, g.tow_snapshot_received ? "true" : "false", g.tow_snapshot_revision,

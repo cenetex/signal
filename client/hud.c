@@ -688,7 +688,8 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     }
     /* Scan results take precedence over towing/fragments — the player
      * actively pointed the beam at a thing they want info about. */
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 1) {
+    bool scan_active = LOCAL_PLAYER.scan_active && local_beam_contact_current();
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 1) {
         const station_t *st = &g.world.stations[LOCAL_PLAYER.scan_target_index];
         out.kind = HUD_ACTION_SCAN_MODULE;
         out.str_a = st->name;
@@ -698,7 +699,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         }
         return out;
     }
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 2) {
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 2) {
         const npc_ship_t *npc = &g.world.npc_ships[LOCAL_PLAYER.scan_target_index];
         out.kind = HUD_ACTION_SCAN_NPC;
         out.str_a = hud_npc_role_label(npc->role);
@@ -708,7 +709,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         out.int_a = total;
         return out;
     }
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 3) {
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 3) {
         const NetPlayerState *np = hud_net_player_state(LOCAL_PLAYER.scan_target_index);
         out.kind = HUD_ACTION_SCAN_PILOT;
         out.int_a = LOCAL_PLAYER.scan_target_index;
@@ -719,7 +720,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
             out.int_b = (int)lroundf(g.world.players[LOCAL_PLAYER.scan_target_index].ship->hull);
         return out;
     }
-    if (LOCAL_PLAYER.scan_active &&
+    if (scan_active &&
         LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD) {
         int idx = LOCAL_PLAYER.scan_target_index;
         if (idx >= 0 && idx < MAX_CARGO_PODS) {

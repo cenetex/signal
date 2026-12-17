@@ -715,7 +715,8 @@ static const asteroid_draw_frame_t *asteroid_draw_frame(void) {
         item->crystal_spikes = 0;
         item->crystal = a->commodity == COMMODITY_CRYSTAL_ORE;
         item->target = (i == LOCAL_PLAYER.hover_asteroid);
-        item->ineffective = item->target && LOCAL_PLAYER.beam_ineffective;
+        item->ineffective = item->target && LOCAL_PLAYER.beam_ineffective &&
+                            local_beam_contact_current();
         item->center = asteroid_fracture_render_center(a, &item->fracture_birth_t);
         if (!on_screen(item->center.x, item->center.y, a->radius + 32.0f)) {
             g_asteroid_draw_frame.count--;
@@ -2242,9 +2243,12 @@ bool local_beam_visible(void) {
     return local_tool_visible(NET_INPUT_FIRE, LOCAL_PLAYER.beam_active);
 }
 
+bool local_beam_contact_current(void) {
+    return !manual_remote_flight() || (local_beam_visible() && !g.net_pending_beam_seq);
+}
+
 bool local_beam_hit_visible(void) {
-    return local_beam_visible() && LOCAL_PLAYER.beam_active && LOCAL_PLAYER.beam_hit &&
-           (!manual_remote_flight() || !g.net_pending_beam_seq);
+    return LOCAL_PLAYER.beam_active && LOCAL_PLAYER.beam_hit && local_beam_contact_current();
 }
 
 void draw_ship_tractor_field(void) {
@@ -4920,7 +4924,7 @@ void draw_cargo_pods(void) {
 
         if (reserved) draw_reserved_frames(pod->pos, visual_radius);
         bool scan_reveal =
-            LOCAL_PLAYER.scan_active &&
+            LOCAL_PLAYER.scan_active && local_beam_contact_current() &&
             LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD &&
             LOCAL_PLAYER.scan_target_index == i;
         uint8_t grade = (uint8_t)cargo_pod_display_grade(pod);
