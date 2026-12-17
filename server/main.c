@@ -2291,10 +2291,20 @@ static bool ws_sync_asteroids(struct mg_connection *c,
                               ws_client_runtime_t *runtime,
                               server_player_t *sp,
                               uint64_t now_ms,
-                              int background_budget) {
+                              int background_budget, bool refresh_motion) {
     ws_asteroid_sync_baseline_scratch_t *baseline =
         &ws_asteroid_sync_baseline_scratch;
     ws_asteroid_sync_baseline_copy_from_player(baseline, sp);
+    if (refresh_motion) {
+        /* During catch-up the client has much less wall time to extrapolate
+         * than the simulation advances. Refresh closing rocks every batch. */
+        for (int i = 0; i < MAX_ASTEROIDS; ++i) {
+            const asteroid_t *a = &world.asteroids[i];
+            if (a->active && v2_len_sq(a->vel) > ASTEROID_NET_MOVING_SPEED_SQ &&
+                v2_dist_sq(a->pos, sp->ship->pos) <= ASTEROID_NET_INTERACTION_RADIUS_SQ)
+                baseline->motion_sent_tick[i] = 0u;
+        }
+    }
     int asteroids_q_len = 0;
     int asteroids8_q_len = 0;
     int sync_len =
@@ -2367,11 +2377,11 @@ static bool ws_sync_asteroids(struct mg_connection *c,
 
 /* A pilot can launch as soon as the docked state arrives. Send the
  * nearby field first, including after a move to a respawn station. */
-static void ws_prime_launch_area(struct mg_connection *c,
+static void ws_prime_nearby_rocks(struct mg_connection *c,
                                  ws_client_runtime_t *runtime,
                                  server_player_t *sp, uint64_t now) {
     if (ws_outbox_should_suppress(&runtime->outbox, c->send.len) ||
-        !ws_sync_asteroids(c, runtime, sp, now, 0)) return;
+        !ws_sync_asteroids(c, runtime, sp, now, 0, true)) return;
     /* Each pump drains at most one of the three bulk rock encodings. */
     for (int i = 0; i < 3 && runtime->outbox.frame_count; i++) {
         if (!ws_outbox_pump(
@@ -2402,7 +2412,7 @@ static void ws_service_initial_sync(struct mg_connection *c,
     /* Collision simulation continues while the station pages drain. */
     if (!sp->docked && step != WS_INITIAL_SYNC_ASTEROIDS &&
         now_ms >= runtime->initial_sync.next_asteroid_ms) {
-        if (!ws_sync_asteroids(c, runtime, sp, now_ms, 0) ||
+        if (!ws_sync_asteroids(c, runtime, sp, now_ms, 0, false) ||
             ws_outbox_should_suppress(&runtime->outbox, c->send.len))
             return;
     }
@@ -2505,7 +2515,7 @@ static void ws_service_initial_sync(struct mg_connection *c,
     } else if (step == WS_INITIAL_SYNC_ASTEROIDS) {
         if (!sp->docked &&
             !ws_sync_asteroids(c, runtime, sp, now_ms,
-                asteroid_net_background_identity_budget_at_tick(world.tick)))
+                asteroid_net_background_identity_budget_at_tick(world.tick), false))
             return;
         ws_initial_sync_commit_for_player(runtime, pid, now_ms);
         return;
@@ -4260,7 +4270,7 @@ static bool complete_ws_session_bootstrap_if_ready(
     invalidate_player_authoritative_caches(sp);
     ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
     runtime->initial_started_ms = now;
-    ws_prime_launch_area(c, runtime, sp, now);
+    ws_prime_nearby_rocks(c, runtime, sp, now);
     (void)server_emit_authoritative_player_state_snapshot(
         sp, (uint8_t)pid, world.tick, ws_packet_sink, c);
     sp->replication->force_authoritative_resync = false;
@@ -8407,7 +8417,7 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
                 continue;
             server_player_t *sp = &world.players[pid];
             if (server_player_is_gameplay_ready(sp) && sp->connection->conn)
-                ws_prime_launch_area(sp->connection->conn, &ws_clients[pid], sp, now);
+                ws_prime_nearby_rocks(sp->connection->conn, &ws_clients[pid], sp, now);
         }
         mark_station_identity_dirty_for_hull_inventory_changes();
         for (int p = 0; p < MAX_PLAYERS; p++) {
@@ -8987,6 +8997,14 @@ int main(void) {
             last_sim = now;
             if (run_sim_ticks(&sim_accum, elapsed, now))
                 last_state = now;
+            if (catching_up || sim_accum >= SIM_DT) {
+                for (int pid = 0; pid < MAX_PLAYERS; ++pid) {
+                    server_player_t *sp = &world.players[pid];
+                    if (server_player_is_gameplay_ready(sp) && !sp->docked &&
+                        sp->connection->conn)
+                        ws_prime_nearby_rocks(sp->connection->conn, &ws_clients[pid], sp, now);
+                }
+            }
             tick_session_timers(elapsed);
             /* Mark econ dirty every ~1s as fallback for production changes. */
             if (now - last_econ_dirty >= 1000) {

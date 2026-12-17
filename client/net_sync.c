@@ -1660,6 +1660,16 @@ static bool towable_pose_continuous(vec2 presented, vec2 received) {
     return v2_dist_sq(presented, received) <= 128.0f * 128.0f;
 }
 
+static bool rock_pose_continuous(vec2 presented, vec2 received, vec2 velocity) {
+    /* A close, moving hazard must not glide through an outdated pose
+     * while the server drains a backlog of simulation ticks. */
+    if (g.local_player_slot >= 0 && g.local_player_slot < MAX_PLAYERS &&
+        LOCAL_PLAYER.ship && v2_len_sq(velocity) > 30.0f * 30.0f &&
+        v2_dist_sq(LOCAL_PLAYER.ship->pos, received) <= 300.0f * 300.0f)
+        return v2_dist_sq(presented, received) <= 16.0f * 16.0f;
+    return towable_pose_continuous(presented, received);
+}
+
 static void pod_playback_update(int idx, uint32_t tick) {
     const cargo_pod_t *pod = &g.cargo_pod_interp.curr[idx];
     cargo_pod_t *prev = &g.cargo_pod_interp.prev[idx];
@@ -1902,6 +1912,11 @@ void net_adopt_local_tow_prediction(float dt) {
 }
 
 void net_advance_asteroid_interpolation(float dt) {
+    /* Sparse rock updates are normal. Silence from the entire server is not. */
+    if (g.net_authority_enabled && !g.local_server.active && !net_is_loopback() &&
+        g.net_local_state_ready && g.net_last_server_tick &&
+        g.net_time - g.net_last_server_tick_time > ASTEROID_RENDER_CORRECTION_SEC)
+        return;
     if (!isfinite(dt) || dt <= 0.0f) return;
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         asteroid_t *curr = &g.asteroid_interp.curr[i];
@@ -2277,7 +2292,7 @@ void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32
             was_child == a->fracture_child &&
             was_tier == a->tier &&
             was_commodity == a->commodity &&
-            towable_pose_continuous(visual.pos, a->pos);
+            rock_pose_continuous(visual.pos, a->pos, a->vel);
         if (a->active) {
             gameplay_observability_record_entity_correction(
                 GAMEPLAY_ENTITY_ASTEROID,
@@ -2361,8 +2376,6 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
         g.asteroid_interp.elapsed[idx] = 0.0f;
 
         vec2 received = v2(asteroids[i].x, asteroids[i].y);
-        bool continuous = towable_pose_continuous(visual.pos, received);
-        if (!continuous) g.asteroid_interp.prev[idx].active = false;
         bool keep_velocity =
             !isfinite(asteroids[i].vx) || !isfinite(asteroids[i].vy);
         vec2 velocity = v2(asteroids[i].vx, asteroids[i].vy);
@@ -2373,6 +2386,8 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
             asteroid_presentation_predict_motion(
                 a, elapsed, asteroid_towed[idx], &ignored, &velocity);
         }
+        bool continuous = rock_pose_continuous(visual.pos, received, velocity);
+        if (!continuous) g.asteroid_interp.prev[idx].active = false;
         float next_vx = velocity.x;
         float next_vy = velocity.y;
         if (net_reconcile_motion_changed(
