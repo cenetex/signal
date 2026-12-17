@@ -282,12 +282,14 @@ async function readCanvasStats(canvas: Locator): Promise<CanvasStats> {
 async function waitForRuntime(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      const mod = (window as unknown as {
+      const runtime = window as unknown as {
         Module?: { ccall?: unknown; calledRun?: boolean; _get_signal_strength?: unknown };
-      }).Module;
+        SignalGameWasmReady?: boolean;
+      };
+      const mod = runtime.Module;
       return (
         !!mod &&
-        mod.calledRun === true &&
+        (runtime.SignalGameWasmReady === true || mod.calledRun === true) &&
         typeof mod.ccall === 'function' &&
         typeof mod._get_signal_strength === 'function'
       );
@@ -4366,6 +4368,51 @@ test.describe('Browser smoke tests', () => {
     ['high-latency', 'SMOKE_LATENCY_ASSERT'],
     ['low-ping high-ack', 'SMOKE_ACK_LAG_ASSERT'],
   ]) {
+    test(`${profile} manual beam and tractor follow the pilot before confirmation`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      const logs = installFatalCollectors(page);
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await expect.poll(async () => (await netMotionSnapshot(page)).inputAcks).toBeGreaterThan(0);
+
+      const sample = (ms: number) => page.evaluate(async duration => {
+        const mod = (window as any).Module;
+        const start = performance.now();
+        const frames = [];
+        do {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const state = JSON.parse(mod.ccall('signal_smoke_tow_report_json', 'string', [], []));
+          frames.push({ t: Math.round(performance.now() - start), beam: state.beamVisible,
+            tractor: state.tractorVisible, serverBeam: state.beam, serverTractor: state.tractor });
+        } while (performance.now() - start < duration);
+        return frames;
+      }, ms);
+
+      await page.keyboard.down('m');
+      await page.keyboard.down('Space');
+      const held = await sample(320);
+      await page.keyboard.up('m');
+      await page.keyboard.up('Space');
+      const released = await sample(2000);
+      const firstOn = held.findIndex(f => f.beam && f.tractor);
+      const firstOff = released.findIndex(f => !f.beam && !f.tractor);
+      const trace = [...held, ...released];
+      const report = JSON.stringify({ firstOn, firstOff, on: held[firstOn], off: released[firstOff],
+        authority: trace.find(f => f.serverBeam && f.serverTractor) });
+      console.log(profile, report);
+      expect(trace.some(f => f.serverBeam && f.serverTractor), report).toBe(true);
+      expect(firstOn, report).toBeGreaterThanOrEqual(0);
+      expect(firstOn, report).toBeLessThan(3);
+      expect(firstOff, report).toBeGreaterThanOrEqual(0);
+      expect(firstOff, report).toBeLessThan(3);
+      expect(held.slice(firstOn).every(f => f.beam && f.tractor), report).toBe(true);
+      expect(released.slice(firstOff).every(f => !f.beam && !f.tractor), report).toBe(true);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+
     test(`${profile} held steering follows input and settles on release`, async ({ page }) => {
       test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
       test.setTimeout(70_000);

@@ -3786,6 +3786,7 @@ const char *signal_smoke_tow_report_json(void) {
         "{\"finite\":%s,\"x\":%.3f,\"y\":%.3f,\"vx\":%.3f,\"vy\":%.3f,"
         "\"angle\":%.5f,\"docked\":%s,\"range\":%.3f,\"capacity\":%d,"
         "\"rocks\":%d,\"pods\":%d,\"scaffold\":%d,\"tractor\":%s,"
+        "\"beam\":%s,\"beamVisible\":%s,\"tractorVisible\":%s,"
         "\"keyHeld\":%s,\"sentFlags\":%u,\"autopilot\":%d,"
         "\"serverLinks\":%d,\"towSnapshot\":%s,\"towRevision\":%u,"
         "\"fragment\":{\"index\":%d,\"x\":%.3f,\"y\":%.3f,\"distance\":%.3f,\"radius\":%.3f},"
@@ -3797,6 +3798,9 @@ const char *signal_smoke_tow_report_json(void) {
         LOCAL_PLAYER.docked ? "true" : "false", ship_tractor_range(ship),
         ship_tow_body_capacity(ship), ship_towed_fragment_count(ship),
         ship_towed_pod_count(ship), ship->towed_scaffold,
+        ship->tractor_active ? "true" : "false",
+        LOCAL_PLAYER.beam_active ? "true" : "false",
+        LOCAL_PLAYER.beam_active ? "true" : "false",
         ship->tractor_active ? "true" : "false",
         is_key_down(SAPP_KEYCODE_SPACE) ? "true" : "false",
         (unsigned)g.net_last_sent_flags, LOCAL_PLAYER.autopilot_mode,
