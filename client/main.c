@@ -1813,7 +1813,7 @@ static void sim_step(float dt) {
 
     /* Detect state transitions for music/episode triggers (works in both modes).
      * Must run BEFORE was_docked is updated to detect the transition. */
-    if (g.was_docked && !LOCAL_PLAYER.docked) {
+    if (g.was_docked && !LOCAL_PLAYER.docked && !net_launch_unconfirmed()) {
         /* Just launched */
         LOCAL_PLAYER.in_dock_range = false;
         LOCAL_PLAYER.docking_approach = false;
@@ -1853,7 +1853,7 @@ static void sim_step(float dt) {
      * scoreboard/kill attribution. */
 
     /* Update was_docked AFTER transition checks */
-    g.was_docked = LOCAL_PLAYER.docked;
+    g.was_docked = LOCAL_PLAYER.docked || net_launch_unconfirmed();
 
     onboarding_per_frame();
     episode_per_frame(dt);
@@ -5186,6 +5186,48 @@ int signal_smoke_heading_rebase_check(void) {
     return result;
 }
 
+static bool smoke_predicted_launch(void) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState berth = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = g.world.stations[0].pos.x + 230.0f, .y = g.world.stations[0].pos.y,
+        .has_input_tick_ack = true, .flags = 4, .server_tick = 100
+    };
+    NetPlayerShipState ship = {.player_id = berth.player_id, .hull = 100.0f, .docked = true};
+    net_reset_local_input_stream();
+    apply_remote_player_state(&berth);
+    apply_remote_player_ship(&ship);
+    net_predict_launch(10);
+    if (sp->docked || !net_launch_unconfirmed() ||
+        fabsf(v2_len(sp->ship->vel) - 95.0f) > 0.01f) return false;
+    sp->ship->vel.x = 30.0f;
+    berth.server_tick++;
+    berth.x += 1.0f;
+    apply_remote_player_state(&berth);
+    apply_remote_player_ship(&ship);
+    on_remote_action_result(9, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 101);
+    if (sp->docked || !net_launch_unconfirmed() || sp->ship->vel.x != 30.0f) return false;
+    on_remote_action_result(10, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 102);
+    if (!sp->docked || net_launch_unconfirmed() || g.net_launch_pose_pending ||
+        sp->ship->pos.x != berth.x || sp->ship->vel.x != 0.0f) return false;
+    net_predict_launch(11);
+    on_remote_action_ack(11, 0, NET_ACTION_ACK_REJECTED, NET_ACTION_LAUNCH);
+    if (!sp->docked || net_launch_unconfirmed()) return false;
+    net_predict_launch(12);
+    float time = g.net_time;
+    g.net_time += 11.0f;
+    net_expire_launch();
+    g.net_time = time;
+    if (!sp->docked || net_launch_unconfirmed()) return false;
+    net_predict_launch(13);
+    sp->ship->vel.x = 32.0f;
+    on_remote_action_result(13, 0, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 110);
+    ship.docked = false;
+    apply_remote_player_ship(&ship);
+    apply_remote_player_state(&berth);
+    return !sp->docked && !net_launch_unconfirmed() && sp->ship->vel.x == 32.0f;
+}
+
 static int smoke_run_dock_state_ordering(void) {
     server_player_t *sp = &LOCAL_PLAYER;
     NetPlayerState pose = {
@@ -5258,7 +5300,8 @@ int signal_smoke_dock_state_ordering_check(void) {
         g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
         return 0;
     g.local_server.active = false;
-    int result = smoke_run_dock_state_ordering();
+    bool predicted = smoke_predicted_launch();
+    int result = smoke_run_dock_state_ordering() && predicted;
     g.local_server.active = true;
     return result;
 }
@@ -5522,6 +5565,8 @@ static void on_remote_action_ack(uint16_t action_id, uint16_t input_seq,
             g.action_predict_timer,
             LOCAL_PLAYER.docked ? 1 : 0,
             g.station_balance);
+    if (action == NET_ACTION_LAUNCH && status == NET_ACTION_ACK_REJECTED)
+        net_finish_launch(action_id, false);
     if (status == NET_ACTION_ACK_REJECTED && action != NET_ACTION_NONE)
         g.action_predict_timer = 0.0f;
 }
@@ -5549,6 +5594,8 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_anchor_prediction_tick(g.net_last_server_tick, false);
         }
     }
+    if (action == NET_ACTION_LAUNCH)
+        net_finish_launch(action_id, status == NET_ACTION_RESULT_OK);
     if (net_commission_hull(action) != HULL_CLASS_COUNT) {
         if (status == NET_ACTION_RESULT_OK)
             set_notice("Commissioned %s.", ship_loadout_name(
@@ -5813,6 +5860,8 @@ static void net_queue_pending_action_if_any(void) {
         net_present_receipt_chains_for_action(action, buy_grade);
         if (net_send_signed_action(SIGNED_ACTION_INPUT_ACTION,
                                    payload, sizeof(payload))) {
+            if (action == NET_ACTION_LAUNCH && !net_is_loopback())
+                net_predict_launch(action_id);
             return;
         }
 
@@ -5990,6 +6039,7 @@ static void frame(void) {
         bool was_connected = net_is_connected();
         net_advance_docked_clock();
         net_poll();
+        net_expire_launch();
         handle_net_protocol_mismatch();
         legacy_recovery_ui_update_adapter();
         gameplay_ready =

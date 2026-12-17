@@ -1830,6 +1830,67 @@ void net_advance_cargo_pod_interpolation(float dt) {
 static uint32_t last_local_pose_tick;
 static uint32_t dock_transition_tick;
 static bool awaiting_berth_pose;
+static struct {
+    uint16_t id;
+    float expires;
+    NetPlayerState berth;
+} pending_launch;
+
+bool net_launch_unconfirmed(void) {
+    return pending_launch.id != 0;
+}
+
+static bool start_launch_motion(server_player_t *sp) {
+    int station = sp->current_station;
+    if (!sp->docked || !g.net_local_state_ready || !net_replay_enabled() ||
+        station < 0 || station >= MAX_STATIONS) return false;
+    const station_t *st = &g.world.stations[station];
+    if (!station_exists(st) || !(v2_dist_sq(sp->ship->pos, st->pos) > 1.0f))
+        return false;
+    if (dock_transition_tick &&
+        (!g.net_prediction_tick_valid ||
+         replay_tick_after(dock_transition_tick, g.net_prediction_tick)))
+        net_anchor_prediction_tick(dock_transition_tick, true);
+    player_apply_launch_impulse(sp, st, g.local_player_slot, true);
+    g.net_launch_heading = sp->ship->angle;
+    g.net_launch_pose_pending = true;
+    return true;
+}
+
+void net_predict_launch(uint16_t action_id) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    if (!action_id || pending_launch.id || !sp->docked || sp->autopilot_mode ||
+        !sp->ship || !(sp->ship->hull > 0.0f) || !g.net_prediction_tick_valid)
+        return;
+    net_advance_docked_clock();
+    pending_launch.berth = (NetPlayerState){
+        .flags = 4, .server_tick = g.net_prediction_tick,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .vx = sp->ship->vel.x, .vy = sp->ship->vel.y,
+        .angle = sp->ship->angle
+    };
+    if (!start_launch_motion(sp)) return;
+    pending_launch.id = action_id;
+    float rtt = fmaxf(g.net_last_ping_rtt, g.net_last_ack_rtt);
+    pending_launch.expires = g.net_time + clampf(3.0f * rtt, 2.5f, 10.0f);
+    sp->docked = false;
+    sp->docking_approach = false;
+    sync_local_undocked_dock_proximity(sp);
+    net_frame_camera_on_undock(sp);
+}
+
+void net_finish_launch(uint16_t action_id, bool accepted) {
+    if (!action_id || action_id != pending_launch.id) return;
+    pending_launch.id = 0;
+    if (accepted) return;
+    g.action_predict_timer = 0.0f;
+    accept_docked_local_player_state(&pending_launch.berth, &LOCAL_PLAYER);
+}
+
+void net_expire_launch(void) {
+    if (pending_launch.id && g.net_time >= pending_launch.expires)
+        net_finish_launch(pending_launch.id, false);
+}
 
 void net_note_dock_transition(uint32_t server_tick) {
     if (server_tick && (!dock_transition_tick ||
@@ -1840,6 +1901,7 @@ void net_note_dock_transition(uint32_t server_tick) {
 }
 
 void net_reset_local_input_stream(void) {
+    pending_launch.id = 0;
     last_local_pose_tick = 0;
     dock_transition_tick = 0;
     awaiting_berth_pose = false;
@@ -3866,6 +3928,13 @@ void apply_remote_player_state(const NetPlayerState* state) {
         }
 
         bool state_docked = (state->flags & 4) != 0;
+        if (pending_launch.id) {
+            if (state_docked) {
+                pending_launch.berth = *state;
+                return;
+            }
+            pending_launch.id = 0;
+        }
         if (state_docked && (sp->docked || state->has_input_tick_ack ||
                              g.action_predict_timer <= 0.0f)) {
             accept_docked_local_player_state(state, sp);
@@ -4116,25 +4185,12 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
     if (!state->docked) {
         awaiting_berth_pose = false;
         /* PLAYER_SHIP may confirm launch before the first flight pose. */
-        if (sp->docked && g.net_local_state_ready && net_replay_enabled() &&
-            sp->current_station >= 0 && sp->current_station < MAX_STATIONS) {
-            const station_t *st = &g.world.stations[sp->current_station];
-            vec2 radial = v2_sub(sp->ship->pos, st->pos);
-            if (station_exists(st) && v2_len_sq(radial) > 1.0f) {
-                player_apply_launch_impulse(sp, st, g.local_player_slot, true);
-                if (dock_transition_tick &&
-                    (!g.net_prediction_tick_valid ||
-                     replay_tick_after(dock_transition_tick, g.net_prediction_tick))) {
-                    net_anchor_prediction_tick(dock_transition_tick, true);
-                }
-                g.net_launch_heading = sp->ship->angle;
-                g.net_launch_pose_pending = true;
-            }
-        }
+        pending_launch.id = 0;
+        start_launch_motion(sp);
         sp->docked = false;
         sp->docking_approach = false;
         sync_local_undocked_dock_proximity(sp);
-    } else if (sp->docked || g.action_predict_timer <= 0.0f) {
+    } else if (!pending_launch.id && (sp->docked || g.action_predict_timer <= 0.0f)) {
         if (!sp->docked && dock_transition_tick) awaiting_berth_pose = true;
         sp->docked = true;
         sp->current_station = (int)state->current_station;
@@ -4353,6 +4409,7 @@ void on_remote_death(uint8_t player_id, float pos_x, float pos_y,
                      int asteroids_fractured,
                      uint8_t respawn_station, float respawn_fee) {
     if ((int)player_id != g.local_player_slot) return;
+    pending_launch.id = 0;
     net_replay_reset();
     g.net_reconcile.death_respawn_events++;
     const world_t *authority =
