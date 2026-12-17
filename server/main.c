@@ -1627,7 +1627,7 @@ static void force_player_authoritative_resync(server_player_t *sp) {
 }
 
 /*
- * The paced sync commits asteroid visibility late and must preserve that
+ * The paced sync commits asteroid visibility and must preserve that
  * baseline. Private state is emitted first and can age while the remaining
  * phases drain, so only those early recipient-local caches are invalidated
  * for the one normal reconciliation pass after completion.
@@ -2287,6 +2287,84 @@ static void ws_service_initial_station_catchup(
     }
 }
 
+static bool ws_sync_asteroids(struct mg_connection *c,
+                              ws_client_runtime_t *runtime,
+                              server_player_t *sp,
+                              uint64_t now_ms,
+                              int background_budget) {
+    ws_asteroid_sync_baseline_scratch_t *baseline =
+        &ws_asteroid_sync_baseline_scratch;
+    ws_asteroid_sync_baseline_copy_from_player(baseline, sp);
+    int asteroids_q_len = 0;
+    int asteroids8_q_len = 0;
+    int sync_len =
+        serialize_asteroids_for_player_split_ext_state_budget_at_tick(
+            world_snapshot_scratch.asteroids,
+            world_snapshot_scratch.asteroids_q, &asteroids_q_len,
+            world_snapshot_scratch.asteroids8_q, &asteroids8_q_len,
+            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+            world.asteroids, sp->ship->pos,
+            baseline->sent,
+            baseline->motion_sent_tick,
+            baseline->motion_sent_pos,
+            baseline->motion_sent_vel,
+            baseline->identity_sent_sig,
+            NULL, NULL, NULL, world.tick,
+            background_budget);
+    const uint8_t *payloads[3];
+    size_t payload_lengths[3];
+    size_t payload_count = 0u;
+    if (sync_len > ASTEROID_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids;
+        payload_lengths[payload_count++] = (size_t)sync_len;
+    }
+    if (asteroids8_q_len > ASTEROID8_Q_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids8_q;
+        payload_lengths[payload_count++] =
+            (size_t)asteroids8_q_len;
+    }
+    if (asteroids_q_len > ASTEROID_Q_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids_q;
+        payload_lengths[payload_count++] =
+            (size_t)asteroids_q_len;
+    }
+    size_t aggregate_wire = 0u;
+    for (size_t i = 0u; i < payload_count; i++) {
+        size_t wire = ws_outbox_wire_bytes(payload_lengths[i]);
+        if (wire == SIZE_MAX ||
+            aggregate_wire > SIZE_MAX - wire) {
+            return false;
+        }
+        aggregate_wire += wire;
+    }
+    if (payload_count > 0u) {
+        if (!ws_sync_pacer_can_send(
+                &runtime->initial_sync.pacer, now_ms,
+                aggregate_wire) ||
+            !ws_outbox_can_admit_reliable_batch(
+                &runtime->outbox, payloads, payload_lengths,
+                payload_count, c->send.len)) {
+            return false;
+        }
+        for (size_t i = 0u; i < payload_count; i++) {
+            if (!ws_send(c, payloads[i], payload_lengths[i]))
+                return false;
+        }
+        if (!ws_sync_pacer_charge(
+                &runtime->initial_sync.pacer, now_ms,
+                aggregate_wire)) {
+            return false;
+        }
+    }
+    ws_asteroid_sync_baseline_commit_to_player(sp, baseline);
+    runtime->initial_sync.next_asteroid_ms = now_ms + WORLD_TICK_MS;
+    return true;
+}
+
 static void ws_service_initial_sync(struct mg_connection *c,
                                     int pid,
                                     uint64_t now_ms) {
@@ -2304,16 +2382,23 @@ static void ws_service_initial_sync(struct mg_connection *c,
     uint16_t station_index = 0u;
     ws_initial_sync_step_t step = ws_initial_sync_current(
         &runtime->initial_sync, &station_index);
+    /* Collision simulation continues while the station pages drain. */
+    if (!sp->docked && step != WS_INITIAL_SYNC_ASTEROIDS &&
+        now_ms >= runtime->initial_sync.next_asteroid_ms) {
+        if (!ws_sync_asteroids(c, runtime, sp, now_ms, 0) ||
+            ws_outbox_should_suppress(&runtime->outbox, c->send.len))
+            return;
+    }
     if (step == WS_INITIAL_SYNC_CATCHUP) {
         ws_service_initial_station_catchup(c, runtime, pid, now_ms);
         return;
     }
-    if (step >= WS_INITIAL_SYNC_STATION_IDENTITY &&
-        step <= WS_INITIAL_SYNC_STATION_MANIFEST &&
-        (station_index >= MAX_STATIONS ||
-         !station_exists(&world.stations[station_index]))) {
+    while (step >= WS_INITIAL_SYNC_STATION_IDENTITY &&
+           step <= WS_INITIAL_SYNC_STATION_MANIFEST &&
+           (station_index >= MAX_STATIONS ||
+            !station_exists(&world.stations[station_index]))) {
         ws_initial_sync_skip_station(&runtime->initial_sync);
-        return;
+        step = ws_initial_sync_current(&runtime->initial_sync, &station_index);
     }
 
     if (step == WS_INITIAL_SYNC_PRIVATE) {
@@ -2401,79 +2486,10 @@ static void ws_service_initial_sync(struct mg_connection *c,
         payload = compact_len > 0 ? compact_contracts : contracts;
         payload_len = (size_t)(compact_len > 0 ? compact_len : full_len);
     } else if (step == WS_INITIAL_SYNC_ASTEROIDS) {
-        if (sp->docked) {
-            ws_initial_sync_commit_for_player(runtime, pid, now_ms);
+        if (!sp->docked &&
+            !ws_sync_asteroids(c, runtime, sp, now_ms,
+                asteroid_net_background_identity_budget_at_tick(world.tick)))
             return;
-        }
-        ws_asteroid_sync_baseline_scratch_t *baseline =
-            &ws_asteroid_sync_baseline_scratch;
-        ws_asteroid_sync_baseline_copy_from_player(baseline, sp);
-        int asteroids_q_len = 0;
-        int asteroids8_q_len = 0;
-        int sync_len =
-            serialize_asteroids_for_player_split_ext_state_budget_at_tick(
-                world_snapshot_scratch.asteroids,
-                world_snapshot_scratch.asteroids_q, &asteroids_q_len,
-                world_snapshot_scratch.asteroids8_q, &asteroids8_q_len,
-                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                world.asteroids, sp->ship->pos,
-                baseline->sent,
-                baseline->motion_sent_tick,
-                baseline->motion_sent_pos,
-                baseline->motion_sent_vel,
-                baseline->identity_sent_sig,
-                NULL, NULL, NULL, world.tick,
-                asteroid_net_background_identity_budget_at_tick(world.tick));
-        const uint8_t *payloads[3];
-        size_t payload_lengths[3];
-        size_t payload_count = 0u;
-        if (sync_len > ASTEROID_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids;
-            payload_lengths[payload_count++] = (size_t)sync_len;
-        }
-        if (asteroids8_q_len > ASTEROID8_Q_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids8_q;
-            payload_lengths[payload_count++] =
-                (size_t)asteroids8_q_len;
-        }
-        if (asteroids_q_len > ASTEROID_Q_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids_q;
-            payload_lengths[payload_count++] =
-                (size_t)asteroids_q_len;
-        }
-        size_t aggregate_wire = 0u;
-        for (size_t i = 0u; i < payload_count; i++) {
-            size_t wire = ws_outbox_wire_bytes(payload_lengths[i]);
-            if (wire == SIZE_MAX ||
-                aggregate_wire > SIZE_MAX - wire) {
-                return;
-            }
-            aggregate_wire += wire;
-        }
-        if (payload_count > 0u) {
-            if (!ws_sync_pacer_can_send(
-                    &runtime->initial_sync.pacer, now_ms,
-                    aggregate_wire) ||
-                !ws_outbox_can_admit_reliable_batch(
-                    &runtime->outbox, payloads, payload_lengths,
-                    payload_count, c->send.len)) {
-                return;
-            }
-            for (size_t i = 0u; i < payload_count; i++) {
-                if (!ws_send(c, payloads[i], payload_lengths[i]))
-                    return;
-            }
-            if (!ws_sync_pacer_charge(
-                    &runtime->initial_sync.pacer, now_ms,
-                    aggregate_wire)) {
-                return;
-            }
-        }
-        ws_asteroid_sync_baseline_commit_to_player(sp, baseline);
         ws_initial_sync_commit_for_player(runtime, pid, now_ms);
         return;
     } else if (step == WS_INITIAL_SYNC_HIGHSCORES) {

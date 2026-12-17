@@ -188,6 +188,7 @@ typedef enum {
 
 typedef struct {
     ws_sync_pacer_t pacer;
+    uint64_t next_asteroid_ms;
     uint64_t started_ms;
     uint64_t completed_ms;
     uint64_t catchup_suppressed_packets;
