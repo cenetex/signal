@@ -138,9 +138,23 @@ static uint32_t net_one_way_latency_ticks(void) {
     return ticks;
 }
 
+static uint32_t pace_tick;
+static float pace_time, authority_rate = 1.0f;
+
 void net_observe_server_tick(uint32_t server_tick) {
     if (!server_tick || (g.net_last_server_tick &&
         !replay_tick_after(server_tick, g.net_last_server_tick))) return;
+    float span = g.net_time - pace_time;
+    if (!pace_tick || span < 0.0f || span >= NET_LATENCY_STALE_SEC) {
+        authority_rate = 1.0f;
+        pace_time = g.net_time;
+        pace_tick = server_tick;
+    } else if (span >= 0.35f) {
+        float measured = (server_tick - pace_tick) * SIM_DT / span;
+        authority_rate = lerpf(authority_rate, clampf(measured, 0.35f, 1.25f), 0.65f);
+        pace_time = g.net_time;
+        pace_tick = server_tick;
+    }
     g.net_last_server_tick = server_tick;
     g.net_last_server_tick_time = g.net_time;
 }
@@ -228,6 +242,26 @@ static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
     int32_t skew = (int32_t)(g.net_prediction_tick - estimated_tick);
     if (skew_out) *skew_out = skew;
     return true;
+}
+
+float net_prediction_frame_time(float frame_dt) {
+    if (!g.net_authority_enabled || g.local_server.active || !g.net_local_state_ready ||
+        !g.net_prediction_tick_valid || !g.net_last_server_tick ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS ||
+        LOCAL_PLAYER.docked || g.net_launch_pose_pending)
+        return frame_dt;
+    float age = g.net_time - g.net_last_server_tick_time;
+    if (age < 0 || age >= NET_LATENCY_STALE_SEC) return frame_dt;
+    float lead = (int32_t)(g.net_prediction_tick - g.net_last_server_tick) -
+                 age / SIM_DT;
+    float direct_age = g.net_time - direct_tick_time;
+    if (direct_tick && direct_age >= 0 && direct_age < NET_LATENCY_STALE_SEC) {
+        float direct_lead = (int32_t)(g.net_prediction_tick - direct_tick) -
+                            direct_age * authority_rate / SIM_DT;
+        lead = fminf(lead, direct_lead);
+    }
+    lead -= snapshot_transit_ticks();
+    return frame_dt * (1.0f - clampf((lead - 2.0f) / 14.0f, 0.0f, 0.65f));
 }
 
 static void net_record_prediction_tick_skew(uint32_t server_tick) {
@@ -2040,7 +2074,8 @@ void net_reset_local_input_stream(void) {
     pending_launch.id = 0;
     pending_launch.awaiting_flight_pose = false;
     last_local_pose_tick = 0;
-    direct_tick = 0;
+    direct_tick = pace_tick = 0;
+    authority_rate = 1.0f;
     dock_transition_tick = 0;
     awaiting_berth_pose = false;
     g.pending_net_action = NET_ACTION_NONE;
