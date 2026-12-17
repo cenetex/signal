@@ -68,6 +68,7 @@ static bool local_asteroid_presentation_feed_active;
 
 static void net_clear_tow_projections(void);
 static void net_reproject_tow_snapshot(void);
+static bool smoke_remote_release(int pod);
 static bool net_local_player_towing_asteroid(int idx);
 
 bool net_local_prediction_enabled(void) {
@@ -1088,6 +1089,7 @@ int net_smoke_local_tow_replay_stability_check(void) {
         isfinite(sp->ship->pos.x) && isfinite(sp->ship->pos.y) &&
         isfinite(sp->ship->vel.x) && isfinite(sp->ship->vel.y);
 
+    ok &= smoke_remote_release(pod_idx);
     g.net_authority_enabled = saved_net_authority_enabled;
     g.net_input_tick_protocol = saved_net_input_tick_protocol;
     g.local_player_slot = saved_local_player_slot;
@@ -1234,13 +1236,13 @@ static void presentation_apply_critical_motion_correction(
     *presented_vel = v2_add(*presented_vel, offset_vel);
 }
 
-static void bind_tow_path(const tow_link_t *link) {
+static void mark_tow_path(const tow_link_t *link, const tow_link_t **next) {
     if (link->profile != TOW_PROFILE_SHIP_FRAGMENT ||
         link->source.index == WORLD_PLAYER_SHIP_BASE + g.local_player_slot) return;
     int i = link->source.index < WORLD_NPC_SHIP_BASE
         ? (link->source.index - WORLD_PLAYER_SHIP_BASE) * PILOT_TOW_SLOTS + link->slot
         : PILOT_TOW_CAP + link->source.index - WORLD_NPC_SHIP_BASE;
-    remote_tow_bind(&tow_paths[i], link);
+    next[i] = link;
     tow_path_id[link->target.index] = (uint16_t)(i + 1);
 }
 
@@ -3389,7 +3391,92 @@ static void net_project_tow_source(const tow_link_t *link) {
     }
 }
 
+static void finish_asteroid_tow(int slot, const remote_path_t *path) {
+    asteroid_t *curr = &g.asteroid_interp.curr[slot];
+    if (!curr->active || asteroid_has_tractor(curr)) return;
+    float elapsed = clampf(g.asteroid_interp.elapsed[slot], 0.0f,
+                           ASTEROID_RENDER_PREDICT_MAX_SEC);
+    asteroid_t visual = asteroid_render_state_at(slot, elapsed, true);
+    remote_pose_t pose = remote_path_sample(
+        path, &playback_clock, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
+    visual.pos = pose.pos;
+    visual.vel = pose.vel;
+    g.asteroid_interp.prev[slot] = visual;
+    g.asteroid_interp.elapsed[slot] = 0.0f;
+    vec2 pos, vel;
+    float horizon = fminf(elapsed, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
+    asteroid_presentation_predict_motion(curr, horizon, true, &pos, &vel);
+    curr->pos = pos;
+    curr->vel = vel;
+    curr->age += elapsed;
+    curr->rotation = wrap_angle(curr->rotation + curr->spin * elapsed);
+    g.asteroid_interp.acceleration_valid[slot] = false;
+}
+
+static void finish_pod_trajectory(int i, tractor_binding_t old) {
+    cargo_pod_t *curr = &g.cargo_pod_interp.curr[i];
+    tractor_binding_t binding = curr->tractor;
+    if (old.kind == binding.kind && old.source_index == binding.source_index) return;
+    float elapsed = g.cargo_pod_interp.elapsed[i];
+    if (curr->active && (pod_paths[i].count ||
+                         (elapsed > 0.0f && old.kind != binding.kind))) {
+        curr->tractor = old;
+        cargo_pod_interp_begin_update(i);
+        cargo_pod_predict_motion(curr, elapsed, cargo_pod_free_motion(curr));
+        curr->tractor = binding;
+        g.cargo_pod_interp.prev[i].tractor = binding;
+    }
+    pod_paths[i].count = 0;
+}
+
+static bool smoke_remote_release(int pod) {
+    const int rock = MAX_ASTEROIDS - 1;
+    asteroid_t prev = g.asteroid_interp.prev[rock];
+    asteroid_t curr = g.asteroid_interp.curr[rock];
+    float elapsed = g.asteroid_interp.elapsed[rock];
+    bool valid = g.asteroid_interp.acceleration_valid[rock];
+    uint16_t id = tow_path_id[rock];
+    remote_path_t saved = pod_paths[pod];
+    remote_clock_t clock = playback_clock;
+    playback_clock = (remote_clock_t){.tick = 100, .offset = -REMOTE_BUFFER_SEC};
+    remote_pose_t shown = {100, v2(85, 5), v2(90, 4), 0};
+    remote_path_t path = {.samples = {shown}, .count = 1};
+
+    tow_path_id[rock] = 0;
+    g.asteroid_interp.curr[rock] = (asteroid_t){
+        .active = true, .pos = v2(100, 5), .vel = v2(100, 4)};
+    g.asteroid_interp.prev[rock] = g.asteroid_interp.curr[rock];
+    g.asteroid_interp.elapsed[rock] = 0.05f;
+    finish_asteroid_tow(rock, &path);
+    asteroid_t a = asteroid_render_state_at(rock, g.asteroid_interp.elapsed[rock], false);
+
+    cargo_pod_t *p = &g.cargo_pod_interp.curr[pod];
+    cargo_pod_set_player_tractor(p, 1);
+    tractor_binding_t old = p->tractor;
+    cargo_pod_clear_tractor(p);
+    p->pos = v2(100, 5);
+    p->vel = v2(100, 4);
+    pod_paths[pod] = path;
+    g.cargo_pod_interp.elapsed[pod] = 0.0f;
+    finish_pod_trajectory(pod, old);
+    cargo_pod_t b = cargo_pod_render_state_at(pod, g.cargo_pod_interp.elapsed[pod]);
+    bool ok = !pod_paths[pod].count && !cargo_pod_has_player_tractor(p) &&
+        fabsf(g.asteroid_interp.curr[rock].pos.x - 105.0f) < 0.001f &&
+        fabsf(p->pos.x - 100.0f) < 0.001f &&
+        v2_dist_sq(a.pos, shown.pos) < 0.0001f && v2_dist_sq(a.vel, shown.vel) < 0.0001f &&
+        v2_dist_sq(b.pos, shown.pos) < 0.0001f && v2_dist_sq(b.vel, shown.vel) < 0.0001f;
+    playback_clock = clock;
+    pod_paths[pod] = saved;
+    tow_path_id[rock] = id;
+    g.asteroid_interp.prev[rock] = prev;
+    g.asteroid_interp.curr[rock] = curr;
+    g.asteroid_interp.elapsed[rock] = elapsed;
+    g.asteroid_interp.acceleration_valid[rock] = valid;
+    return ok;
+}
+
 static void net_reproject_tow_snapshot(void) {
+    const tow_link_t *next[PILOT_TOW_CAP + MAX_NPC_SHIPS] = {0};
     tractor_binding_t old_binding[MAX_CARGO_PODS];
     for (int i = 0; i < MAX_CARGO_PODS; i++)
         old_binding[i] = g.cargo_pod_interp.curr[i].tractor;
@@ -3402,33 +3489,23 @@ static void net_reproject_tow_snapshot(void) {
             !net_tow_target_is_relevant(link->target)) {
             continue;
         }
-        bind_tow_path(link);
+        mark_tow_path(link, next);
         net_project_tow_source(link);
         net_project_tow_target(
             link->target,
             net_tow_binding_for_source(link->source));
     }
+    /* Finish buffered movement before clearing or reusing a tow slot. */
     for (int i = 0; i < PILOT_TOW_CAP + MAX_NPC_SHIPS; i++) {
-        if (tow_paths[i].path.count && tow_path_id[tow_paths[i].target.index] != i + 1)
-            tow_paths[i].path.count = 0;
+        remote_tow_path_t *tow = &tow_paths[i];
+        if (tow->path.count && tow_path_id[tow->target.index] != i + 1) {
+            finish_asteroid_tow(tow->target.index, &tow->path);
+            tow->path.count = 0;
+        }
+        if (next[i]) remote_tow_bind(tow, next[i]);
     }
-    /* A binding can change between pose packets. Finish the previous
-     * trajectory first, so a release never applies drag retroactively. */
-    for (int i = 0; i < MAX_CARGO_PODS; i++) {
-        cargo_pod_t *curr = &g.cargo_pod_interp.curr[i];
-        float elapsed = g.cargo_pod_interp.elapsed[i];
-        if (old_binding[i].kind != curr->tractor.kind ||
-            old_binding[i].source_index != curr->tractor.source_index)
-            pod_paths[i].count = 0;
-        if (!curr->active || elapsed <= 0.0f || old_binding[i].kind == curr->tractor.kind)
-            continue;
-        tractor_binding_t binding = curr->tractor;
-        curr->tractor = old_binding[i];
-        cargo_pod_interp_begin_update(i);
-        cargo_pod_predict_motion(curr, elapsed, cargo_pod_free_motion(curr));
-        curr->tractor = binding;
-        g.cargo_pod_interp.prev[i].tractor = binding;
-    }
+    for (int i = 0; i < MAX_CARGO_PODS; i++)
+        finish_pod_trajectory(i, old_binding[i]);
 }
 
 void apply_remote_tow_links(const tow_link_t *links, int count,
