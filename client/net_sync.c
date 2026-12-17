@@ -1654,13 +1654,22 @@ static bool remote_pod_tow(const cargo_pod_t *pod) {
          cargo_pod_player_tractor(pod) != g.local_player_slot);
 }
 
+/* Slots can be recycled between snapshots. Beyond the largest server
+ * prediction tolerance, blending turns a replacement into a projectile. */
+static bool towable_pose_continuous(vec2 presented, vec2 received) {
+    return v2_dist_sq(presented, received) <= 128.0f * 128.0f;
+}
+
 static void pod_playback_update(int idx, uint32_t tick) {
     const cargo_pod_t *pod = &g.cargo_pod_interp.curr[idx];
-    const cargo_pod_t *prev = &g.cargo_pod_interp.prev[idx];
+    cargo_pod_t *prev = &g.cargo_pod_interp.prev[idx];
     remote_path_t *path = &pod_paths[idx];
     if (!prev->active || prev->kind != pod->kind ||
-        prev->commodity != pod->commodity || prev->shipment_id != pod->shipment_id)
+        prev->commodity != pod->commodity || prev->shipment_id != pod->shipment_id ||
+        !towable_pose_continuous(prev->pos, pod->pos)) {
+        prev->active = false;
         path->count = 0;
+    }
     if (!tick || !remote_pod_tow(pod)) {
         path->count = 0;
         return;
@@ -2267,7 +2276,8 @@ void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32
         bool same_identity = was_active && a->active &&
             was_child == a->fracture_child &&
             was_tier == a->tier &&
-            was_commodity == a->commodity;
+            was_commodity == a->commodity &&
+            towable_pose_continuous(visual.pos, a->pos);
         if (a->active) {
             gameplay_observability_record_entity_correction(
                 GAMEPLAY_ENTITY_ASTEROID,
@@ -2350,7 +2360,9 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
         g.asteroid_interp.prev[idx] = visual;
         g.asteroid_interp.elapsed[idx] = 0.0f;
 
-        float carried_age = visual.age;
+        vec2 received = v2(asteroids[i].x, asteroids[i].y);
+        bool continuous = towable_pose_continuous(visual.pos, received);
+        if (!continuous) g.asteroid_interp.prev[idx].active = false;
         bool keep_velocity =
             !isfinite(asteroids[i].vx) || !isfinite(asteroids[i].vy);
         vec2 velocity = v2(asteroids[i].vx, asteroids[i].vy);
@@ -2371,21 +2383,19 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
         }
         gameplay_observability_record_entity_correction(
             GAMEPLAY_ENTITY_ASTEROID,
-            v2_len(v2_sub(visual.pos,
-                          v2(asteroids[i].x, asteroids[i].y))),
+            v2_len(v2_sub(visual.pos, received)),
             v2_len(v2_sub(visual.vel, v2(next_vx, next_vy))),
             g.asteroid_interp.snapshot_elapsed[idx]);
-        if (keep_velocity)
+        if (keep_velocity && continuous)
             g.asteroid_interp.acceleration_valid[idx] = false;
         else
             asteroid_note_authoritative_motion(
-                (int)idx, velocity, asteroid_towed[idx], true);
-        a->pos.x = asteroids[i].x;
-        a->pos.y = asteroids[i].y;
+                (int)idx, velocity, asteroid_towed[idx], continuous);
+        a->pos = received;
         a->vel.x = next_vx;
         a->vel.y = next_vy;
-        a->age = carried_age;
-        update_tow_path(idx, tick, true);
+        a->age = visual.age;
+        update_tow_path(idx, tick, continuous);
         net_preserve_local_towed_asteroid_prediction((int)idx);
     }
 }

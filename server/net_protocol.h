@@ -1981,7 +1981,9 @@ static inline uint32_t asteroid_state_q_semantic_signature(
 static inline uint32_t asteroid_identity_signature(const asteroid_t *a) {
     uint32_t h = 2166136261u;
     h = asteroid_state_q_hash_u32(h, (uint32_t)asteroid_wire_flags(a));
-    return h;
+    if (!a) return h;
+    const uint8_t *birth = a->fracture_child ? a->fracture_seed : a->rock_pub;
+    return asteroid_state_q_hash_u32(h, read_u32_le(birth));
 }
 
 static inline uint32_t asteroid_state_q_numeric_signature(
@@ -2211,6 +2213,12 @@ static inline int serialize_asteroids_for_player_split_ext_state_budget_at_tick(
             float speed_sq = v2_len_sq(a->vel);
             bool moving = speed_sq > ASTEROID_NET_MOVING_SPEED_SQ;
             bool was_sent_moving = motion_sent_tick && motion_sent_tick[i] != 0u;
+            /* State-only records omit position, including on rocks without
+             * provenance. Refresh the full record if a resting slot moved. */
+            if (sent[i] && !moving && !was_sent_moving && motion_sent_tick &&
+                motion_sent_pos && v2_dist_sq(motion_sent_pos[i], a->pos) >
+                    ASTEROID_NET_TOWED_PREDICT_ERROR_SQ)
+                identity_matches = false;
             bool motion_only = false;
             bool settling_motion_only = false;
             bool state_q_only = false;
