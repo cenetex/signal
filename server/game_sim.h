@@ -411,6 +411,7 @@ typedef struct {
     entity_ref_t ship_ref;
     ship_t *ship; /* non-owning view of the authoritative world.ships slot */
     input_intent_t input;
+    uint16_t sold_pod_generation[MAX_CARGO_PODS];
     float boost_hold_timer;    /* seconds SHIFT has been held — drives "takeoff" burst */
     int current_station;
     int nearby_station;

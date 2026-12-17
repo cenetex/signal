@@ -45,6 +45,7 @@ uint32_t net_estimated_server_tick_now(uint32_t server_tick);
 void net_observe_direct_tick(uint32_t tick);
 void net_observe_server_tick(uint32_t server_tick);
 void net_advance_docked_clock(void);
+float net_prediction_frame_time(float frame_dt);
 void net_predict_launch(uint16_t action_id);
 bool net_launch_unconfirmed(void);
 void net_finish_launch(uint16_t action_id, uint8_t action, bool accepted);

@@ -1276,6 +1276,8 @@ export {
   SIGNED_ACTION_DELIVER,
   createClientIdentity,
   makeDisposableServerEnv,
+  makeInput,
+  reservePort,
   makePubkeyProof,
   makeRegisterPubkey,
   makeSession,

@@ -3324,6 +3324,7 @@ test.describe('Browser smoke tests', () => {
     expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
     expect(result & 32768, 'prediction error compares positions at the same tick').toBe(32768);
     expect(result & 65536, 'loopback clocks advance together through a 900 ms stall').toBe(65536);
+    expect(result & 131072, 'sustained thrust stays in sync with 84, 104 and 120 Hz authority').toBe(131072);
     expectNoFatalErrors(logs);
   });
 
