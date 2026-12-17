@@ -817,9 +817,11 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
 
     players[0].actual_thrusting = false;
     players[0].ship->pos.x = 10.0f;
+    uint64_t in_flight = ahash;
     players[0].docked = true;
     alen = serialize_all_player_states(a, players, 1000u);
     ahash = net_world_players_semantic_hash(a, alen);
+    ASSERT(in_flight != ahash);
 
     players[0].ship->pos.x += 100.0f;
     players[0].ship->pos.y -= 25.0f;
@@ -832,7 +834,9 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
     players[0].docked = false;
     blen = serialize_all_player_states(b, players, 1001u);
     bhash = net_world_players_semantic_hash(b, blen);
-    ASSERT(ahash == bhash);
+    ASSERT(ahash != bhash);
+    ASSERT(in_flight == bhash);
+    ahash = bhash;
 
     players[0].beam_active = true;
     blen = serialize_all_player_states(b, players, 1001u);

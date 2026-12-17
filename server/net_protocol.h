@@ -1633,11 +1633,8 @@ static inline uint64_t net_world_players_semantic_hash(const uint8_t *data,
             bool pose_byte = record_off >= 1 && record_off < 21;
             ignored_byte = input_ack_tail_byte || pose_byte;
             if (record_off == 21) {
-                h = net_fnv1a64_update(
-                    h,
-                    (uint8_t)(data[i] &
-                              (uint8_t)(UINT8_MAX ^
-                                        PLAYER_DOCK_STATUS_FLAGS_MASK)));
+                /* Thrust has a status packet. Berth transitions need a full pose. */
+                h = net_fnv1a64_update(h, (uint8_t)(data[i] & ~1u));
                 continue;
             }
         }
