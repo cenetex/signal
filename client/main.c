@@ -1818,11 +1818,8 @@ static void sim_step(float dt) {
         LOCAL_PLAYER.in_dock_range = false;
         LOCAL_PLAYER.docking_approach = false;
         LOCAL_PLAYER.nearby_station = -1;
-        net_frame_camera_on_undock(&LOCAL_PLAYER);
-        g.camera_station_index = -1;
-        g.camera_station_side = 0;
-        g.camera_station_v_side = 0;
-        g.camera_drift_timer = 0.0f;
+        if (!g.net_authority_enabled)
+            net_frame_camera_on_undock(&LOCAL_PLAYER);
         if (g.onboarding.complete)
             episode_trigger(&g.episode, 0);
         else
@@ -5267,7 +5264,20 @@ static bool smoke_predicted_launch(void) {
     on_remote_action_result(14, 0, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 111);
     ship.docked = true;
     apply_remote_player_ship(&ship);
-    return sp->docked && !g.net_launch_pose_pending;
+    if (!sp->docked || g.net_launch_pose_pending) return false;
+
+    berth.server_tick = 112;
+    apply_remote_player_state(&berth);
+    g.camera_pos = v2(berth.x + 160.0f, berth.y);
+    net_predict_launch(15);
+    if (sp->docked || g.camera_pos.x != sp->ship->pos.x) return false;
+    vec2 tracking = v2(berth.x + 145.0f, berth.y);
+    g.camera_pos = tracking;
+    berth.flags = 0;
+    berth.server_tick = 113;
+    berth.vx = 95.0f;
+    apply_remote_player_state(&berth);
+    return !net_launch_unconfirmed() && v2_dist_sq(g.camera_pos, tracking) < 0.001f;
 }
 
 static int smoke_run_dock_state_ordering(void) {

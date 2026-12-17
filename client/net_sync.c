@@ -830,6 +830,10 @@ static void accept_authoritative_local_launch_state(const NetPlayerState *state,
 }
 
 void net_frame_camera_on_undock(const server_player_t *sp) {
+    g.camera_station_index = -1;
+    g.camera_station_side = 0;
+    g.camera_station_v_side = 0;
+    g.camera_drift_timer = 0.0f;
     if (!g.camera_initialized ||
         v2_dist_sq(sp->ship->pos, g.camera_pos) >= 140.0f * 140.0f)
         frame_camera_on_authoritative_baseline(sp);
@@ -4145,7 +4149,6 @@ void apply_remote_player_state(const NetPlayerState* state) {
                 sp->docking_approach = false;
                 sync_local_undocked_dock_proximity(sp);
             }
-            if (g.was_docked && !state_docked) net_frame_camera_on_undock(sp);
             return;
         }
 
@@ -4233,7 +4236,6 @@ void apply_remote_player_state(const NetPlayerState* state) {
             sp->docking_approach = false;
             sync_local_undocked_dock_proximity(sp);
         }
-        if (g.was_docked && !state_docked) net_frame_camera_on_undock(sp);
         /* A/D changes often have tiny position error, so stale snapshots can
          * look "safe" to accept while still carrying an older angle. Ack
          * timing can also outrun replay pruning, so key this to active local
@@ -4374,7 +4376,10 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
         awaiting_berth_pose = false;
         /* PLAYER_SHIP may confirm launch before the first flight pose. */
         pending_launch.id = 0;
-        start_launch_motion(sp);
+        if (sp->docked) {
+            start_launch_motion(sp);
+            net_frame_camera_on_undock(sp);
+        }
         sp->docked = false;
         sp->docking_approach = false;
         sync_local_undocked_dock_proximity(sp);
