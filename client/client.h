@@ -292,6 +292,7 @@ typedef struct {
     float boost_hold_timer;
     replay_movement_t intent;
     vec2 position_before;
+    vec2 velocity_before;
 } input_replay_frame_t;
 
 typedef struct {

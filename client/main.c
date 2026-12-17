@@ -5248,7 +5248,13 @@ static bool smoke_launch_drift(NetPlayerState pose, NetPlayerShipState ship) {
             v2_len(v2_sub(body->vel, velocity)) > (pass ? 12.0f : 0.1f) ||
             g.net_replay_count != (pass ? 99 : 105)) return false;
     }
-    return !g.net_motion.total_snap_samples;
+    /* A sudden contact changes velocity at the snapshot, after the outbound leg. */
+    float y = body->pos.y, vy = body->vel.y;
+    pose.vy += 113.0f;
+    apply_remote_player_state(&pose);
+    float travel = body->pos.y - y;
+    return !g.net_motion.total_snap_samples && body->vel.y - vy > 65.0f &&
+        travel > 25.0f && travel < 113.0f * 60.0f * SIM_DT;
 }
 
 static bool smoke_predicted_launch(void) {

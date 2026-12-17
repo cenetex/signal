@@ -346,6 +346,7 @@ void net_replay_record_prediction(const input_intent_t *intent, float dt) {
         .dt = dt,
         .intent = replay_movement_intent(intent),
         .position_before = LOCAL_PLAYER.ship->pos,
+        .velocity_before = LOCAL_PLAYER.ship->vel,
     };
     net_replay_append(&frame);
 }
@@ -995,10 +996,10 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
     if (first_after < 0 && replay_tick_after(g.net_prediction_tick, server_tick))
         return false;
     if (net_replay_missing_prefix(server_tick, first_after)) return false;
-    int first_tick = first_after;
     uint32_t drift_tick = replay_drift_tick(server_tick);
     if (drift_tick != server_tick) first_after = net_replay_first_after(drift_tick);
     else confirmed_launch_tick = 0;
+    int first_tick = first_after;
     if (use_input_clock && state->input_seq_ack && state->input_tick_ack &&
         !replay_tick_after(state->input_tick_ack, server_tick) &&
         !sp->autopilot_mode && !sp->docking_approach &&
@@ -1015,6 +1016,10 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
     uint32_t last_tick = drift_tick;
     int replay_count = (int)g.net_replay_count;
     vec2 coast = sp->ship->vel;
+    uint32_t transit = confirmed_launch_tick ? snapshot_transit_ticks() : 0;
+    if (!transit && confirmed_launch_tick)
+        transit = (confirmed_launch_tick - predicted_launch_tick + 1u) / 2;
+    uint32_t capture_tick = g.net_prediction_tick - transit;
     float live_boost_timer = sp->boost_hold_timer;
     for (int i = first_after; i >= 0 && i < replay_count; i++) {
         input_replay_frame_t *frame = net_replay_frame_at(i);
@@ -1029,6 +1034,11 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
             coast = v2_scale(coast, 1.0f / (1.0f + drag * frame->dt));
             vec2 drift = v2_scale(v2_add(coast, sp->ship->vel), frame->dt * 0.5f);
             sp->ship->pos = v2_sub(sp->ship->pos, drift);
+        } else if (confirmed_launch_tick && !replay_tick_after(frame->tick, capture_tick)) {
+            /* The launch lead predates this snapshot. Keep its recorded travel
+             * so a new contact impulse acts only over the return journey. */
+            vec2 change = v2_sub(sp->ship->vel, frame->velocity_before);
+            sp->ship->pos = v2_sub(sp->ship->pos, v2_scale(change, frame->dt));
         }
         world_sim_step_player_only(&g.world, g.local_player_slot, frame->dt);
         if (replay_tick_after(frame->tick, last_tick)) last_tick = frame->tick;
