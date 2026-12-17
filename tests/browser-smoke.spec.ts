@@ -3312,6 +3312,9 @@ test.describe('Browser smoke tests', () => {
     expect(result & 256, 'latest pose behind ACK replays inputs without a skew snap').toBe(256);
     expect(result & 512, 'older pose leaves motion and replay intact').toBe(512);
     expect(result & 1024, 'clock and motion resume after reconnect and tick wrap').toBe(1024);
+    expect(result & 2048, '900ms RTT covers 54 flight ticks without raising input lead').toBe(2048);
+    expect(result & 4096, 'excess drift beyond transit time still forces a rebase').toBe(4096);
+    expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
     expectNoFatalErrors(logs);
   });
 

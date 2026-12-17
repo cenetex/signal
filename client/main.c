@@ -5051,6 +5051,42 @@ static int smoke_delayed_clock_updates(void) {
     net_observe_server_tick(UINT32_MAX);
     if (g.net_last_server_tick == 3 && g.net_motion.authority_angle == pose.angle)
         result |= 1024;
+
+    net_reset_local_input_stream();
+    net_latency_stats_t saved_ping = g.net_ping_latency;
+    float saved_rtt = g.net_last_ping_rtt;
+    net_latency_stats_reset(&g.net_ping_latency);
+    pose.server_tick = 1000;
+    apply_remote_player_state(&pose);
+    net_latency_stats_observe(&g.net_ping_latency, 0.9f, time);
+    net_latency_stats_observe(&g.net_ping_latency, 0.9f, time);
+    net_latency_stats_observe(&g.net_ping_latency, 2.0f, time);
+    g.net_last_ping_rtt = 0.9f;
+    for (int i = 0; i < 55; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    ++pose.server_tick;
+    apply_remote_player_state(&pose);
+    if (!g.net_motion.total_snap_samples && g.net_motion.tick_skew == 0 &&
+        g.net_replay_count == 54 &&
+        net_estimated_server_tick_now(pose.server_tick) == pose.server_tick +
+            NET_INPUT_APPLY_FUTURE_MAX_TICKS + 1)
+        result |= 2048;
+    for (unsigned i = 0; i <= NET_REPLAY_REBASE_SKEW_TICKS; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    apply_remote_player_state(&pose);
+    if (g.net_motion.total_snap_samples == 1 && !g.net_replay_count &&
+        g.net_prediction_tick == pose.server_tick)
+        result |= 4096;
+    g.net_time = time + NET_LATENCY_STALE_SEC + 1.0f;
+    net_record_input_ack(1, 1002, 1002);
+    bool stale = g.net_motion.tick_skew == -1;
+    net_latency_stats_observe(&g.net_ping_latency, 0.04f, g.net_time);
+    net_latency_stats_observe(&g.net_ack_latency, 0.95f, g.net_time);
+    net_record_input_ack(2, 1003, 1003);
+    if (stale && g.net_motion.tick_skew == -4) result |= 8192;
+    g.net_time = time;
+    g.net_ping_latency = saved_ping;
+    g.net_last_ping_rtt = saved_rtt;
     return result;
 }
 

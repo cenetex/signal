@@ -144,13 +144,8 @@ void net_observe_server_tick(uint32_t server_tick) {
     g.net_last_server_tick_time = g.net_time;
 }
 
-uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
-    if (server_tick == 0) return 0;
-
-    uint32_t tick = server_tick + net_one_way_latency_ticks();
-    if (g.net_last_ping_rtt > 0.0f || g.net_last_ack_rtt > 0.0f)
-        tick += NET_INPUT_JITTER_BUFFER_TICKS;
-
+static uint32_t server_tick_with_elapsed_time(uint32_t server_tick) {
+    uint32_t tick = server_tick;
     if (g.net_last_server_tick == server_tick &&
         g.net_time >= g.net_last_server_tick_time) {
         uint32_t elapsed_ticks =
@@ -161,14 +156,46 @@ uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
     return tick;
 }
 
+uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
+    if (server_tick == 0) return 0;
+    uint32_t tick = server_tick_with_elapsed_time(server_tick) +
+                    net_one_way_latency_ticks();
+    if (g.net_last_ping_rtt > 0.0f || g.net_last_ack_rtt > 0.0f)
+        tick += NET_INPUT_JITTER_BUFFER_TICKS;
+    return tick;
+}
+
+/* Snapshot age follows transport time, independent of the input lead cap. */
+static uint32_t snapshot_transit_ticks(void) {
+    const net_latency_stats_t *ping = &g.net_ping_latency;
+    float window[5];
+    int count = 0;
+    for (int i = 0; i < ping->count && count < 5; ++i) {
+        int slot = (ping->next + NET_LATENCY_SAMPLE_CAP - 1 - i) %
+                   NET_LATENCY_SAMPLE_CAP;
+        float age = g.net_time - ping->sample_at[slot];
+        float rtt = ping->samples[slot];
+        if (age < 0 || age > NET_LATENCY_STALE_SEC || rtt > NET_LATENCY_STALE_SEC)
+            continue;
+        int j = count++;
+        while (j > 0 && window[j - 1] > rtt) {
+            window[j] = window[j - 1];
+            --j;
+        }
+        window[j] = rtt;
+    }
+    if (!count) return 0;
+    return (uint32_t)lroundf(window[(count - 1) / 2] * 0.5f / SIM_DT);
+}
+
 static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
                                                 int32_t *skew_out) {
     if (server_tick == 0 || !g.net_prediction_tick_valid) return false;
     if (g.net_last_server_tick &&
         replay_tick_after(g.net_last_server_tick, server_tick))
         server_tick = g.net_last_server_tick;
-    uint32_t estimated_tick = net_estimated_server_tick_now(server_tick);
-    if (estimated_tick == 0) estimated_tick = server_tick;
+    uint32_t estimated_tick = server_tick_with_elapsed_time(server_tick) +
+                              snapshot_transit_ticks();
     int32_t skew = (int32_t)(g.net_prediction_tick - estimated_tick);
     if (skew_out) *skew_out = skew;
     return true;
