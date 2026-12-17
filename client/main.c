@@ -5066,14 +5066,16 @@ static int smoke_delayed_clock_updates(void) {
     net_record_input_ack(7, 972, 971);
     int result = g.net_last_server_tick == 1048 &&
         g.net_last_server_tick_time == time && g.net_last_server_ack == 8 ? 128 : 0;
-    g.net_time = time;
+    g.net_time = time + 0.3f;
     pose.server_tick = 1001;
     pose.angle = 1.25f;
     apply_remote_player_state(&pose);
     if (g.net_motion.authority_angle == pose.angle &&
         g.net_last_server_tick == 1048 && g.net_prediction_tick == 1048 &&
-        g.net_replay_count == 47 && !g.net_motion.total_snap_samples)
+        g.net_replay_count == 47 && !g.net_motion.total_snap_samples &&
+        net_prediction_frame_time(SIM_DT) > 0.0f)
         result |= 256;
+    g.net_time = time;
     pose.server_tick = 999;
     pose.angle = 2.75f;
     pose.x += 512.0f;

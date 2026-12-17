@@ -139,6 +139,7 @@ static uint32_t net_one_way_latency_ticks(void) {
 }
 
 static uint32_t pace_tick;
+static float local_pose_time;
 static float pace_time, authority_rate = 1.0f;
 
 void net_observe_server_tick(uint32_t server_tick) {
@@ -247,7 +248,8 @@ static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
 static bool server_motion_stalled(void) {
     return g.net_authority_enabled && !g.local_server.active &&
            g.net_local_state_ready && g.net_last_server_tick &&
-           g.net_time - g.net_last_server_tick_time >= ASTEROID_RENDER_CORRECTION_SEC;
+           g.net_time - fmaxf(local_pose_time, g.net_last_server_tick_time) >=
+               ASTEROID_RENDER_CORRECTION_SEC;
 }
 
 float net_prediction_frame_time(float frame_dt) {
@@ -2121,6 +2123,7 @@ void net_reset_local_input_stream(void) {
     pending_launch.id = 0;
     pending_launch.awaiting_flight_pose = false;
     last_local_pose_tick = 0;
+    local_pose_time = 0.0f;
     direct_tick = pace_tick = 0;
     authority_rate = 1.0f;
     dock_transition_tick = 0;
@@ -4198,7 +4201,10 @@ void apply_remote_player_state(const NetPlayerState* state) {
             awaiting_berth_pose = false;
             net_note_dock_transition(state->server_tick);
         }
-        if (state->server_tick) last_local_pose_tick = state->server_tick;
+        if (state->server_tick && state->server_tick != last_local_pose_tick) {
+            last_local_pose_tick = state->server_tick;
+            local_pose_time = g.net_time;
+        }
         /* Reconcile local prediction with server-authoritative position. */
         server_player_t* sp = &g.world.players[state->player_id];
         net_reconcile_pose_bits_t predicted_pose =
