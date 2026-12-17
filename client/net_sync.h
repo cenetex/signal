@@ -39,6 +39,7 @@ void on_player_leave(uint8_t player_id);
 bool net_local_prediction_enabled(void);
 float net_prediction_control_rtt_sec(void);
 float net_prediction_latency_blend(void);
+void net_step_local_render_offset(float dt, float ahead);
 void net_replay_reset(void);
 void net_replay_record_prediction(const input_intent_t *intent, float dt);
 uint32_t net_estimated_server_tick_now(uint32_t server_tick);

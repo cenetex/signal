@@ -155,8 +155,6 @@ static void mix_external_audio(float *buffer, int frames, int channels, void *us
 #define NET_PING_MAX_WINDOW_SEC 5.0f
 #define NET_CONTROL_LANE_STABLE_GAP_SEC 0.125f
 #define NET_CONTROL_LANE_QUIET_MAX_UNACKED 1u
-#define LOCAL_PLAYER_RENDER_CORRECTION_SEC 0.06f
-#define LOCAL_PLAYER_RENDER_CORRECTION_LATENCY_SEC 0.10f
 
 static const char *net_action_ack_status_name(uint8_t status) {
     switch (status) {
@@ -2568,29 +2566,6 @@ static void render_ui(void) {
 
 /* interpolate_world_for_render: see net_sync.h/c */
 
-static void step_local_player_render_offset(float dt) {
-    if (!g.net_authority_enabled || g.death_cinematic.active ||
-        LOCAL_PLAYER.docked) {
-        g.local_player_render_offset = v2(0.0f, 0.0f);
-        return;
-    }
-
-    float len_sq = v2_len_sq(g.local_player_render_offset);
-    if (len_sq < 0.01f) {
-        g.local_player_render_offset = v2(0.0f, 0.0f);
-        return;
-    }
-
-    /* Decay the visual correction over a few frames. Simulation state stays
-     * corrected; only the rendered ship/camera eases out the packet snap. */
-    float correction_sec = lerpf(LOCAL_PLAYER_RENDER_CORRECTION_SEC,
-                                 LOCAL_PLAYER_RENDER_CORRECTION_LATENCY_SEC,
-                                 net_prediction_latency_blend());
-    float keep = expf(-dt / correction_sec);
-    g.local_player_render_offset =
-        v2_scale(g.local_player_render_offset, keep);
-}
-
 static float local_player_render_extrapolation_dt(void) {
     if (g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
         return 0.0f;
@@ -2830,7 +2805,6 @@ static void render_frame(void) {
     if (frame_dt > 0.1f) frame_dt = 0.1f;
     interpolate_world_for_render_frame(frame_dt);
     g_render_frame_duration_ms = frame_dt * 1000.0f;
-    step_local_player_render_offset(frame_dt);
 
     /* Damage vignette back wave — sgl-queued before world geometry so
      * world content draws on top. Front wave is queued later by the HUD
@@ -2852,8 +2826,9 @@ static void render_frame(void) {
     int saved_pod_count = 0;
     bool saved_scaffold_active = false;
     float render_ahead = local_player_render_extrapolation_dt();
+    net_step_local_render_offset(frame_dt, render_ahead);
     bool apply_visual_pose =
-        render_ahead > 0.0f || v2_len_sq(g.local_player_render_offset) > 0.01f;
+        render_ahead > 0.0f || v2_len_sq(g.local_player_render_offset) > 0.0f;
     if (apply_visual_pose) {
         vec2 render_pos = v2_add(saved_ship_pos, g.local_player_render_offset);
         render_pos = v2_add(render_pos,
@@ -5206,6 +5181,55 @@ static bool smoke_paced_flight(unsigned hz) {
            (hz != 120 || lead == 0);
 }
 
+static bool smoke_corrected_forward_flight(void) {
+    net_reset_local_input_stream();
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = 300.0f, .vx = 120.0f,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    sp->input = (input_intent_t){.thrust = 1.0f};
+    net_step_local_render_offset(SIM_DT, 0);
+    g.net_motion.render_pos = sp->ship->pos;
+    pose.server_tick++;
+    for (int i = 0; i < 120; ++i) {
+        net_step_local_render_offset(SIM_DT, 0);
+        if (v2_len_sq(g.local_player_render_offset) != 0.0f) return false;
+    }
+    float start = g.net_time;
+    g.net_time += 0.625f;
+    bool held = net_prediction_frame_time(SIM_DT) == 0.0f;
+    net_observe_server_tick(pose.server_tick);
+    bool resumed = net_prediction_frame_time(SIM_DT) > 0.0f;
+    g.net_time = start;
+    if (!held || !resumed) return false;
+    pose.x -= 20.0f;
+    pose.y += 5.0f;
+    apply_remote_player_state(&pose);
+    if (sp->ship->pos.x != pose.x) return false;
+    for (int i = 0; i < 72; ++i) {
+        sp->ship->pos.x += i == 32 ? -1.5f : 1.0f;
+        float ahead = (i & 1) ? 0.5f * SIM_DT : 0.0f;
+        net_step_local_render_offset(SIM_DT, ahead);
+        vec2 render = v2_add(sp->ship->pos, g.local_player_render_offset);
+        render.x += sp->ship->vel.x * ahead;
+        if (render.x < g.net_motion.render_pos.x ||
+            v2_len(g.local_player_render_offset) > 21.0f) return false;
+        g.net_motion.render_pos = render;
+    }
+    if (v2_len(g.local_player_render_offset) > 0.1f) return false;
+    sp->ship->vel.x = -100.0f;
+    sp->ship->pos.x -= 3.0f;
+    net_step_local_render_offset(SIM_DT, 0);
+    if (g.local_player_render_offset.x != 0.0f) return false;
+    sp->ship->vel.x = 100.0f;
+    sp->input.thrust = -1.0f;
+    net_step_local_render_offset(SIM_DT, 0);
+    return g.local_player_render_offset.x == 0.0f;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_heading_rebase_check(void) {
     if (!emscripten_run_script_int(
@@ -5304,6 +5328,7 @@ int signal_smoke_heading_rebase_check(void) {
     result |= smoke_delayed_clock_updates();
     if (smoke_paced_flight(84) && smoke_paced_flight(104) &&
         smoke_paced_flight(120)) result |= 131072;
+    if (smoke_corrected_forward_flight()) result |= 262144;
     g.local_server.active = true;
     net_reset_local_input_stream();
     return result;
