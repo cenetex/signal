@@ -1664,6 +1664,7 @@ static void handle_message(const uint8_t* data, int len) {
                     ps->input_seq_ack = 0;
                     ps->server_tick = 0;
                 }
+                ps->beam_input_seq = ps->input_seq_ack;
                 ps->input_tick_ack =
                     (record_size >= 77) ? read_u32_le(&p[73]) : 0;
                 ps->has_input_tick_ack = record_size >= 77;

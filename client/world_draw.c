@@ -2221,8 +2221,35 @@ static void draw_tractor_field_spirals(vec2 center, float radius,
     }
 }
 
+static bool manual_remote_flight(void) {
+    return g.net_authority_enabled && !net_is_loopback() &&
+           g.net_input_tick_protocol && !LOCAL_PLAYER.autopilot_mode;
+}
+
+static bool local_tool_visible(uint8_t flag, bool active) {
+    if (LOCAL_PLAYER.docked || g.death_cinematic.active || g.death_screen_timer > 0.0f)
+        return false;
+    if (!manual_remote_flight()) return active;
+    return net_is_gameplay_ready() && g.net_local_state_ready &&
+           g.net_input_have_last && (g.net_last_sent_flags & flag) != 0;
+}
+
+bool local_tractor_visible(void) {
+    return local_tool_visible(NET_INPUT_TRACTOR, LOCAL_PLAYER.ship->tractor_active);
+}
+
+bool local_beam_visible(void) {
+    return local_tool_visible(NET_INPUT_FIRE, LOCAL_PLAYER.beam_active);
+}
+
+bool local_beam_hit_visible(void) {
+    return local_beam_visible() && LOCAL_PLAYER.beam_active && LOCAL_PLAYER.beam_hit &&
+           (!manual_remote_flight() || !g.net_pending_beam_seq);
+}
+
 void draw_ship_tractor_field(void) {
     if (g.death_cinematic.active) return;
+    bool active = local_tractor_visible();
     float tr = ship_tractor_range(LOCAL_PLAYER.ship);
 
     float now = (float)g.world.time;
@@ -2231,7 +2258,7 @@ void draw_ship_tractor_field(void) {
         field_dt = now - g.tractor_field_last_time;
     if (field_dt > 0.05f) field_dt = 0.05f;
     g.tractor_field_last_time = now;
-    if (LOCAL_PLAYER.ship->tractor_active) {
+    if (active) {
         g.tractor_field_expand = clampf(g.tractor_field_expand +
                                         field_dt / 0.30f, 0.0f, 1.0f);
     } else {
@@ -2240,7 +2267,7 @@ void draw_ship_tractor_field(void) {
     }
 
     float cue_prev = world_signal_visual_enter_cue();
-    if (LOCAL_PLAYER.ship->tractor_active) {
+    if (active) {
         float expand = g.tractor_field_expand;
         float ease = expand * expand * (3.0f - 2.0f * expand);
         float radius = 20.0f + (tr - 20.0f) * ease;
@@ -3278,7 +3305,7 @@ void draw_spark_burst(vec2 pos, float intensity, bool red, float seed) {
     }
 }
 
-static void local_player_beam_render_line(vec2 *beam_start, vec2 *beam_end) {
+static void local_player_beam_render_line(vec2 *beam_start, vec2 *beam_end, bool hit) {
     *beam_start = LOCAL_PLAYER.beam_start;
     *beam_end = LOCAL_PLAYER.beam_end;
 
@@ -3292,35 +3319,29 @@ static void local_player_beam_render_line(vec2 *beam_start, vec2 *beam_end) {
     *beam_start = ship_muzzle(LOCAL_PLAYER.ship->pos,
                               LOCAL_PLAYER.ship->angle,
                               LOCAL_PLAYER.ship);
-    if (!LOCAL_PLAYER.beam_hit) {
-        float beam_len = v2_len(v2_sub(LOCAL_PLAYER.beam_end,
-                                       LOCAL_PLAYER.beam_start));
-        if (beam_len < 1.0f) beam_len = MINING_RANGE;
-        vec2 forward = v2_from_angle(LOCAL_PLAYER.ship->angle);
-        *beam_end = v2_add(*beam_start, v2_scale(forward, beam_len));
+    if (!hit) {
+        vec2 forward = ship_forward(LOCAL_PLAYER.ship->angle);
+        *beam_end = v2_add(*beam_start, v2_scale(forward, MINING_RANGE));
     }
 }
 
 void draw_beam(void) {
-    if (g.death_cinematic.active) return;
-    if (!LOCAL_PLAYER.beam_active) {
-        return;
-    }
-
+    if (!local_beam_visible()) return;
+    bool hit = local_beam_hit_visible();
     vec2 beam_start;
     vec2 beam_end;
-    local_player_beam_render_line(&beam_start, &beam_end);
+    local_player_beam_render_line(&beam_start, &beam_end, hit);
 
     float cue_prev = world_signal_visual_enter_cue();
-    if (LOCAL_PLAYER.scan_active) {
+    if (hit && LOCAL_PLAYER.scan_active) {
         /* Scan beam: cyan/blue — information, not damage */
         draw_segment(beam_start, beam_end, 0.30f, 0.70f, 1.0f, 0.90f);
         draw_segment(beam_start, beam_end, 0.15f, 0.50f, 0.90f, 0.35f);
-    } else if (LOCAL_PLAYER.beam_hit && LOCAL_PLAYER.beam_ineffective) {
+    } else if (hit && LOCAL_PLAYER.beam_ineffective) {
         /* Red beam: hitting a rock too tough for current laser */
         draw_segment(beam_start, beam_end, 1.0f, 0.2f, 0.15f, 0.85f);
         draw_segment(beam_start, beam_end, 0.8f, 0.1f, 0.05f, 0.30f);
-    } else if (LOCAL_PLAYER.beam_hit) {
+    } else if (hit) {
         /* Normal mining beam: teal */
         draw_segment(beam_start, beam_end, 0.45f, 1.0f, 0.92f, 0.95f);
         draw_segment(beam_start, beam_end, 0.12f, 0.78f, 1.0f, 0.35f);
@@ -3330,7 +3351,7 @@ void draw_beam(void) {
     }
 
     /* Impact sparks at the beam contact point. */
-    if (LOCAL_PLAYER.beam_hit) {
+    if (hit) {
         bool is_station = LOCAL_PLAYER.scan_active &&
             LOCAL_PLAYER.scan_target_type == 1;
         bool is_asteroid = !LOCAL_PLAYER.scan_active;

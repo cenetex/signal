@@ -629,7 +629,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     out.kind = HUD_ACTION_IDLE;
     out.grade = (int)MINING_GRADE_COMMON;
     if (LOCAL_PLAYER.docked) { out.kind = HUD_ACTION_DOCKED; return out; }
-    if (LOCAL_PLAYER.ship->tractor_active) {
+    if (local_tractor_visible()) {
         tractor_feedback_t feedback = player_tractor_feedback(&g.world, &LOCAL_PLAYER);
         if (feedback.kind == TRACTOR_FEEDBACK_FULL ||
             (ship_towed_body_count(LOCAL_PLAYER.ship) == 0 &&
@@ -743,7 +743,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     if (towed_fragments > 0 || towed_pods > 0) {
         out.kind = HUD_ACTION_TOWING;
         out.int_a = towed_fragments + towed_pods;
-        out.int_b = LOCAL_PLAYER.ship->tractor_active ? 1 : 0;
+        out.int_b = local_tractor_visible() ? 1 : 0;
         out.tier = towed_fragments;
         out.commodity = towed_pods;
         out.grade = (int)hud_best_towed_fragment_grade();
@@ -766,13 +766,13 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     }
     if (LOCAL_PLAYER.nearby_fragments > 0) {
         out.grade = (int)hud_best_nearby_fragment_grade();
-        if (LOCAL_PLAYER.ship->tractor_active && LOCAL_PLAYER.tractor_fragments > 0) {
+        if (local_tractor_visible() && LOCAL_PLAYER.tractor_fragments > 0) {
             out.kind = HUD_ACTION_TRACTOR_LOCK;
             out.int_a = LOCAL_PLAYER.tractor_fragments;
             out.int_b = LOCAL_PLAYER.nearby_fragments;
             return out;
         }
-        if (LOCAL_PLAYER.ship->tractor_active) {
+        if (local_tractor_visible()) {
             out.kind = HUD_ACTION_TRACTOR_REACHING;
             out.int_b = LOCAL_PLAYER.nearby_fragments;
             return out;
@@ -3900,7 +3900,7 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
 
     /* Active pickup feedback also belongs in the subtitle: the guide panel
      * hides the action row on both desktop and touch layouts. */
-    if (!LOCAL_PLAYER.docked && LOCAL_PLAYER.ship->tractor_active) {
+    if (!LOCAL_PLAYER.docked && local_tractor_visible()) {
         hud_action_t action = hud_classify_action(0, 0, 0.0f);
         if (action.kind == HUD_ACTION_TRACTOR_FEEDBACK) {
             snprintf(label, label_size, "TRACTOR");

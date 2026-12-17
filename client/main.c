@@ -6015,6 +6015,10 @@ static void frame(void) {
                     g.net_motion.turn_release_seq = 0;
                 else if (g.net_last_sent_flags & turn_flags)
                     g.net_motion.turn_release_seq = g.net_input_seq;
+                if (!(flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = 0;
+                else if (!g.net_input_have_last || !(g.net_last_sent_flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = g.net_input_seq;
                 g.net_input_have_last = true;
                 g.net_last_sent_flags = flags;
                 g.net_last_sent_mining_target = mining_target;
