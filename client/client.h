@@ -492,6 +492,7 @@ typedef struct {
     bool net_input_have_last;
     uint8_t net_last_sent_flags;
     uint16_t net_last_sent_mining_target;
+    uint16_t net_pending_beam_seq;
     uint16_t net_input_seq;
     uint16_t net_last_server_ack;
     uint32_t net_last_server_tick;

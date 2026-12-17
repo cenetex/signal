@@ -15811,6 +15811,8 @@ static void apply_movement_intent(server_player_t *sp,
     if (sp->replication && sp->input.turn != 0.0f &&
         sp->input.turn != intent->turn)
         sp->replication->input_ack_state_valid = false;
+    if (sp->replication && !sp->input.mine && intent->mine)
+        sp->replication->world_players_cache.valid = false;
     sp->input.turn = intent->turn;
     sp->input.thrust = intent->thrust;
     sp->input.mine = intent->mine;

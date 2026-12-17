@@ -282,12 +282,14 @@ async function readCanvasStats(canvas: Locator): Promise<CanvasStats> {
 async function waitForRuntime(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      const mod = (window as unknown as {
+      const runtime = window as unknown as {
         Module?: { ccall?: unknown; calledRun?: boolean; _get_signal_strength?: unknown };
-      }).Module;
+        SignalGameWasmReady?: boolean;
+      };
+      const mod = runtime.Module;
       return (
         !!mod &&
-        mod.calledRun === true &&
+        (runtime.SignalGameWasmReady === true || mod.calledRun === true) &&
         typeof mod.ccall === 'function' &&
         typeof mod._get_signal_strength === 'function'
       );
@@ -3495,6 +3497,63 @@ test.describe('Browser smoke tests', () => {
     });
   }
 
+  test('a second mining press waits for its own hit coordinates', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'isolated delayed beam packets');
+    await installAuthFixture(page);
+    const remoteUrl = 'ws://signal-beam.invalid/ws';
+    const presses: number[] = [];
+    let firing = false;
+    let send!: (packet: Buffer) => void;
+    await page.routeWebSocket(remoteUrl, ws => {
+      send = packet => ws.send(packet);
+      ws.onMessage(message => {
+        const packet = Buffer.from(message);
+        if (packet[0] === 0x20) send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+        if (packet[0] === 0x3f) send(authoritativeLocalStatePacket());
+        if (packet[0] !== 0x04) return;
+        const active = !!(packet[1] & 8);
+        if (active && !firing) presses.push(packet.readUInt16LE(8));
+        firing = active;
+      });
+      send(Buffer.from([0x01, 0x00]));
+      send(protocolInfoPacket(currentProtocolVersion));
+    });
+    const hit = (seq: number, tick: number) => {
+      const record = Buffer.alloc(2 + 77);
+      record.set([0x18, 1, 0]);
+      record[2 + 21] = 0x42;
+      record.writeFloatLE(90, 2 + 59);
+      record.writeUInt16LE(seq, 2 + 67);
+      record.writeUInt32LE(tick, 2 + 69);
+      record.writeUInt32LE(tick, 2 + 73);
+      send(record);
+    };
+    const view = () => page.evaluate(() => JSON.parse(
+      (window as any).Module.ccall('signal_smoke_tow_report_json', 'string', [], [])));
+    await page.goto(`/play.html?smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    await page.locator('canvas').focus();
+    await page.keyboard.down('m');
+    await expect.poll(() => presses.length).toBe(1);
+    hit(presses[0], 1);
+    await expect.poll(view).toMatchObject({ beamVisible: true, hitVisible: true });
+    await page.keyboard.up('m');
+    await expect.poll(() => firing).toBe(false);
+    await expect.poll(view).toMatchObject({ beamVisible: false, hitVisible: false });
+    await page.keyboard.down('m');
+    await expect.poll(() => presses.length).toBe(2);
+    const pose = authoritativeLocalStatePacket();
+    pose[22] = 0x42;
+    pose.writeUInt16LE(presses[1], 45);
+    pose.writeUInt32LE(2, 47);
+    pose.writeUInt32LE(2, 51);
+    send(pose);
+    await expect.poll(view).toMatchObject({ ack: presses[1], beamVisible: true, hitVisible: false });
+    hit(presses[1], 3);
+    await expect.poll(view).toMatchObject({ beamVisible: true, hitVisible: true });
+    await page.keyboard.up('m');
+  });
+
   test('remote empty tractor tap sends pickup input through the websocket', async ({ page }) => {
     test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
     await installAuthFixture(page);
@@ -4366,6 +4425,51 @@ test.describe('Browser smoke tests', () => {
     ['high-latency', 'SMOKE_LATENCY_ASSERT'],
     ['low-ping high-ack', 'SMOKE_ACK_LAG_ASSERT'],
   ]) {
+    test(`${profile} manual beam and tractor follow the pilot before confirmation`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      const logs = installFatalCollectors(page);
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await expect.poll(async () => (await netMotionSnapshot(page)).inputAcks).toBeGreaterThan(0);
+
+      const sample = (ms: number) => page.evaluate(async duration => {
+        const mod = (window as any).Module;
+        const start = performance.now();
+        const frames = [];
+        do {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const state = JSON.parse(mod.ccall('signal_smoke_tow_report_json', 'string', [], []));
+          frames.push({ t: Math.round(performance.now() - start), beam: state.beamVisible,
+            tractor: state.tractorVisible, serverBeam: state.beam, serverTractor: state.tractor });
+        } while (performance.now() - start < duration);
+        return frames;
+      }, ms);
+
+      await page.keyboard.down('m');
+      await page.keyboard.down('Space');
+      const held = await sample(320);
+      await page.keyboard.up('m');
+      await page.keyboard.up('Space');
+      const released = await sample(2000);
+      const firstOn = held.findIndex(f => f.beam && f.tractor);
+      const firstOff = released.findIndex(f => !f.beam && !f.tractor);
+      const trace = [...held, ...released];
+      const report = JSON.stringify({ firstOn, firstOff, on: held[firstOn], off: released[firstOff],
+        authority: trace.find(f => f.serverBeam && f.serverTractor) });
+      console.log(profile, report);
+      expect(trace.some(f => f.serverBeam && f.serverTractor), report).toBe(true);
+      expect(firstOn, report).toBeGreaterThanOrEqual(0);
+      expect(firstOn, report).toBeLessThan(3);
+      expect(firstOff, report).toBeGreaterThanOrEqual(0);
+      expect(firstOff, report).toBeLessThan(3);
+      expect(held.slice(firstOn).every(f => f.beam && f.tractor), report).toBe(true);
+      expect(released.slice(firstOff).every(f => !f.beam && !f.tractor), report).toBe(true);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+
     test(`${profile} held steering follows input and settles on release`, async ({ page }) => {
       test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
       test.setTimeout(70_000);
