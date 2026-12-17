@@ -485,8 +485,8 @@ static bool cargo_receipt_origin_transfer_insert_sorted(
 
 /*
  * A canonical transfer append adds one spent identity without changing the
- * origin-producing rows. Under the chain log's synchronous single-writer
- * model, preserve that proof only when
+ * origin-producing rows. Mining events change neither. In the synchronous
+ * single-writer model, preserve that proof only when
  * this exact process owns an uninterrupted, exact append from the cached file
  * and station heads. Arbitrary file growth never enters this path; any
  * mismatch drops the entry so the next lookup performs a full cryptographic
@@ -503,6 +503,7 @@ typedef struct {
     uint8_t authority[32];
     uint8_t registry_fingerprint[32];
     uint8_t station_chain_last_hash[32];
+    bool records_transfer;
     uint8_t transferred_cargo_pub[32];
     cargo_receipt_origin_file_state_t file_before;
     char path[256];
@@ -515,7 +516,7 @@ cargo_receipt_origin_cache_begin_trusted_append(
     uint64_t expected_file_growth,
     const uint8_t transferred_cargo_pub[32]) {
     cargo_receipt_origin_trusted_append_t token = {0};
-    if (!station || !transferred_cargo_pub || expected_event_count == 0 ||
+    if (!station || expected_event_count == 0 ||
         expected_file_growth == 0 || !chain_log_disk_enabled() ||
         !station_authority_registry_validate(station)) {
         return token;
@@ -590,8 +591,9 @@ cargo_receipt_origin_cache_begin_trusted_append(
            registry_fingerprint, 32);
     memcpy(token.station_chain_last_hash,
            station->chain_last_hash, 32);
-    memcpy(token.transferred_cargo_pub,
-           transferred_cargo_pub, 32);
+    token.records_transfer = transferred_cargo_pub != NULL;
+    if (token.records_transfer)
+        memcpy(token.transferred_cargo_pub, transferred_cargo_pub, 32);
     token.file_before = opened;
     return token;
 }
@@ -678,8 +680,8 @@ static void cargo_receipt_origin_cache_finish_trusted_append(
     same_entry =
         cargo_receipt_origin_trusted_append_entry_is_same(token);
     if (accepted && same_entry &&
-        cargo_receipt_origin_transfer_insert_sorted(
-            token->entry, token->transferred_cargo_pub)) {
+        (!token->records_transfer || cargo_receipt_origin_transfer_insert_sorted(
+            token->entry, token->transferred_cargo_pub))) {
         token->entry->file = opened_after;
         token->entry->station_chain_event_count =
             append->last_event_id;
@@ -692,6 +694,25 @@ static void cargo_receipt_origin_cache_finish_trusted_append(
             token->entry);
     }
     memset(token, 0, sizeof(*token));
+}
+
+uint64_t cargo_receipt_append_mining_event(
+    world_t *w, station_t *station, chain_event_type_t type,
+    const void *payload, uint16_t len) {
+    bool mining =
+        (type == CHAIN_EVT_ROCK_DESTROY && len == sizeof(chain_payload_rock_destroy_t)) ||
+        (type == CHAIN_EVT_CLAIM_FRAGMENT && len == sizeof(chain_payload_claim_fragment_t)) ||
+        (type == CHAIN_EVT_FRAGMENT_TOW && len == sizeof(chain_payload_fragment_tow_t)) ||
+        (type == CHAIN_EVT_FRAGMENT_RELEASE && len == sizeof(chain_payload_fragment_release_t));
+    if (!mining || !payload) return 0;
+
+    const chain_log_batch_event_t event = {type, payload, len};
+    cargo_receipt_origin_trusted_append_t token =
+        cargo_receipt_origin_cache_begin_trusted_append(
+            station, 1, CHAIN_EVENT_HEADER_SIZE + sizeof(len) + len, NULL);
+    chain_log_append_result_t result = chain_log_emit_batch(w, station, &event, 1);
+    cargo_receipt_origin_cache_finish_trusted_append(&token, station, &result);
+    return result.status == CHAIN_LOG_APPEND_OK ? result.last_event_id : 0;
 }
 
 static cargo_receipt_origin_authority_cache_entry_t *
