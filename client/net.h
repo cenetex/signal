@@ -159,9 +159,9 @@ typedef void (*net_on_input_applied_fn)(uint16_t input_seq,
                                         uint32_t client_sent_ms,
                                         uint32_t server_recv_ms,
                                         uint32_t server_send_ms);
-typedef void (*net_on_asteroids_fn)(const NetAsteroidState* asteroids, int count);
+typedef void (*net_on_asteroids_fn)(const NetAsteroidState* asteroids, int count, uint32_t tick);
 typedef void (*net_on_asteroid_motion_fn)(
-    const NetAsteroidMotionState* asteroids, int count);
+    const NetAsteroidMotionState* asteroids, int count, uint32_t tick);
 typedef void (*net_on_asteroid_state_q_fn)(
     const NetAsteroidStateQ* asteroids, int count);
 typedef void (*net_on_npcs_fn)(const NetNpcState* npcs, int count);

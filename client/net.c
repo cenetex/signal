@@ -1980,7 +1980,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2024,7 +2024,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2067,7 +2067,7 @@ static void handle_message(const uint8_t* data, int len) {
                     else
                         net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, count);
+                net_state.callbacks.on_asteroids(arr, count, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2089,7 +2089,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].flags = 0;
                     net_asteroid_pos_q_clear(arr[i].index);
                 }
-                net_state.callbacks.on_asteroids(arr, decoded);
+                net_state.callbacks.on_asteroids(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2114,7 +2114,7 @@ static void handle_message(const uint8_t* data, int len) {
                     net_asteroid_pos_q_note_float(
                         arr[i].index, arr[i].x, arr[i].y);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2142,7 +2142,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = (float)qvy * ASTEROID_MOTION_Q_VEL_SCALE;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2168,7 +2168,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = NAN;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2196,7 +2196,7 @@ static void handle_message(const uint8_t* data, int len) {
                     arr[i].vy    = NAN;
                     net_asteroid_pos_q_note(arr[i].index, qx, qy);
                 }
-                net_state.callbacks.on_asteroid_motion(arr, decoded);
+                net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2240,7 +2240,7 @@ static void handle_message(const uint8_t* data, int len) {
                     decoded++;
                 }
                 if (decoded > 0)
-                    net_state.callbacks.on_asteroid_motion(arr, decoded);
+                    net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;
@@ -2282,7 +2282,7 @@ static void handle_message(const uint8_t* data, int len) {
                     decoded++;
                 }
                 if (decoded > 0)
-                    net_state.callbacks.on_asteroid_motion(arr, decoded);
+                    net_state.callbacks.on_asteroid_motion(arr, decoded, motion_tick(data, len, expected));
             }
         }
         break;

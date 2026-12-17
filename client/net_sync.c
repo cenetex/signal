@@ -55,6 +55,9 @@
 static remote_clock_t playback_clock;
 static remote_path_t pilot_paths[NET_MAX_PLAYERS];
 static remote_path_t npc_paths[MAX_NPC_SHIPS];
+enum { PILOT_TOW_SLOTS = 10, PILOT_TOW_CAP = MAX_PLAYERS * PILOT_TOW_SLOTS };
+static remote_tow_path_t tow_paths[PILOT_TOW_CAP + MAX_NPC_SHIPS];
+static uint16_t tow_path_id[MAX_ASTEROIDS];
 static remote_path_t pod_paths[MAX_CARGO_PODS];
 static float station_ring_correction[MAX_STATIONS][MAX_ARMS];
 static bool station_ring_have_snapshot[MAX_STATIONS];
@@ -1180,6 +1183,33 @@ static void presentation_apply_critical_motion_correction(
     *presented_vel = v2_add(*presented_vel, offset_vel);
 }
 
+static void bind_tow_path(const tow_link_t *link) {
+    if (link->profile != TOW_PROFILE_SHIP_FRAGMENT ||
+        link->source.index == WORLD_PLAYER_SHIP_BASE + g.local_player_slot) return;
+    int i = link->source.index < WORLD_NPC_SHIP_BASE
+        ? (link->source.index - WORLD_PLAYER_SHIP_BASE) * PILOT_TOW_SLOTS + link->slot
+        : PILOT_TOW_CAP + link->source.index - WORLD_NPC_SHIP_BASE;
+    remote_tow_bind(&tow_paths[i], link);
+    tow_path_id[link->target.index] = (uint16_t)(i + 1);
+}
+
+static void update_tow_path(int slot, uint32_t tick, bool same_identity) {
+    if (!tow_path_id[slot]) return;
+    int i = tow_path_id[slot] - 1;
+    const asteroid_t *rock = &g.asteroid_interp.curr[slot];
+    remote_path_t *path = &tow_paths[i].path;
+    if (!rock->active || !same_identity) path->count = 0;
+    if (!rock->active || !tick || g.local_player_slot < 0 ||
+        g.local_player_slot >= MAX_PLAYERS || !LOCAL_PLAYER.ship ||
+        v2_dist_sq(rock->pos, LOCAL_PLAYER.ship->pos) > 1200.0f * 1200.0f) {
+        path->count = 0;
+        return;
+    }
+    if (tow_paths[i].attached && (int32_t)(tick - tow_paths[i].attached) < 0) return;
+    remote_pose_t pose = {tick, rock->pos, rock->vel, 0};
+    remote_path_push(path, &playback_clock, pose, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC, false);
+}
+
 static asteroid_t asteroid_render_state_at(int slot, float elapsed,
                                            bool towed) {
     const asteroid_t *prev = &g.asteroid_interp.prev[slot];
@@ -1217,6 +1247,15 @@ static asteroid_t asteroid_render_state_at(int slot, float elapsed,
             (rotation_error + rotation_c * elapsed) * decay;
         out.rotation = wrap_angle(out.rotation + rotation_offset);
         out.spin += (spin_error - omega * rotation_c * elapsed) * decay;
+    }
+    if (tow_path_id[slot] && !net_local_player_towing_asteroid(slot)) {
+        const remote_path_t *path = &tow_paths[tow_path_id[slot] - 1].path;
+        if (path->count) {
+            remote_pose_t pose = remote_path_sample(
+                path, &playback_clock, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
+            out.pos = pose.pos;
+            out.vel = pose.vel;
+        }
     }
     return out;
 }
@@ -1657,6 +1696,8 @@ void net_advance_asteroid_interpolation(float dt) {
             g.asteroid_interp.acceleration_valid[i] = false;
             continue;
         }
+        if (tow_path_id[i])
+            remote_path_advance(&tow_paths[tow_path_id[i] - 1].path, dt);
         g.asteroid_interp.snapshot_elapsed[i] = fminf(
             g.asteroid_interp.snapshot_elapsed[i] + dt,
             ASTEROID_RENDER_PREDICT_MAX_SEC);
@@ -1798,6 +1839,8 @@ void net_reset_local_input_stream(void) {
 void reset_remote_dynamic_sync(void) {
     playback_clock = (remote_clock_t){0};
     memset(pilot_paths, 0, sizeof(pilot_paths));
+    memset(tow_paths, 0, sizeof(tow_paths));
+    memset(tow_path_id, 0, sizeof(tow_path_id));
     memset(npc_paths, 0, sizeof(npc_paths));
     memset(pod_paths, 0, sizeof(pod_paths));
     memset(&g.player_interp, 0, sizeof(g.player_interp));
@@ -1885,7 +1928,7 @@ void net_update_remote_player_scans(const NetPlayerState *players) {
     }
 }
 
-void apply_remote_asteroids(const NetAsteroidState* asteroids, int count) {
+void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32_t tick) {
     bool asteroid_towed[MAX_ASTEROIDS];
     net_collect_towed_asteroids(asteroid_towed);
     bool tow_relevance_changed = false;
@@ -1970,6 +2013,7 @@ void apply_remote_asteroids(const NetAsteroidState* asteroids, int count) {
         if (a->max_ore < a->ore) a->max_ore = a->ore;
         if (motion_changed)
             g.net_reconcile.asteroid_motion_samples++;
+        update_tow_path(idx, tick, same_identity);
         net_preserve_local_towed_asteroid_prediction((int)idx);
     }
 
@@ -2002,7 +2046,7 @@ void apply_remote_asteroids(const NetAsteroidState* asteroids, int count) {
 }
 
 void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
-                                  int count) {
+                                  int count, uint32_t tick) {
     if (!asteroids || count <= 0) return;
     bool asteroid_towed[MAX_ASTEROIDS];
     net_collect_towed_asteroids(asteroid_towed);
@@ -2054,6 +2098,7 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
         a->vel.x = next_vx;
         a->vel.y = next_vy;
         a->age = carried_age;
+        update_tow_path(idx, tick, true);
         net_preserve_local_towed_asteroid_prediction((int)idx);
     }
 }
@@ -3234,6 +3279,7 @@ static void net_reproject_tow_snapshot(void) {
     tractor_binding_t old_binding[MAX_CARGO_PODS];
     for (int i = 0; i < MAX_CARGO_PODS; i++)
         old_binding[i] = g.cargo_pod_interp.curr[i].tractor;
+    memset(tow_path_id, 0, sizeof(tow_path_id));
     net_clear_tow_projections();
     for (int i = 0; i < MAX_TOW_LINKS; i++) {
         const tow_link_t *link = &g.world.tow_links[i];
@@ -3242,10 +3288,15 @@ static void net_reproject_tow_snapshot(void) {
             !net_tow_target_is_relevant(link->target)) {
             continue;
         }
+        bind_tow_path(link);
         net_project_tow_source(link);
         net_project_tow_target(
             link->target,
             net_tow_binding_for_source(link->source));
+    }
+    for (int i = 0; i < PILOT_TOW_CAP + MAX_NPC_SHIPS; i++) {
+        if (tow_paths[i].path.count && tow_path_id[tow_paths[i].target.index] != i + 1)
+            tow_paths[i].path.count = 0;
     }
     /* A binding can change between pose packets. Finish the previous
      * trajectory first, so a release never applies drag retroactively. */
@@ -3942,6 +3993,13 @@ void apply_remote_player_state(const NetPlayerState* state) {
                                   REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC,
                                   !was_active || (before.flags & 4u))) return;
         }
+        if (gameplay_observability_enabled() && was_active && next.active) {
+            gameplay_observability_record_entity_correction(
+                GAMEPLAY_ENTITY_REMOTE_PLAYER,
+                v2_len(v2(before.x - next.x, before.y - next.y)),
+                v2_len(v2(before.vx - next.vx, before.vy - next.vy)),
+                g.player_interp.elapsed[slot]);
+        }
         g.player_interp.prev[slot] = before;
         g.player_interp.curr[slot] = next;
         g.player_interp.elapsed[slot] = 0.0f;
@@ -4232,25 +4290,6 @@ const NetPlayerState* net_get_interpolated_players(void) {
     static NetPlayerState result[NET_MAX_PLAYERS];
 
     for (int i = 0; i < NET_MAX_PLAYERS; i++) {
-        float elapsed = g.player_interp.elapsed[i];
-        if (gameplay_observability_enabled() &&
-            i != g.local_player_slot &&
-            g.player_interp.curr[i].active &&
-            g.player_interp.prev[i].active) {
-            float dx = g.player_interp.prev[i].x -
-                       g.player_interp.curr[i].x;
-            float dy = g.player_interp.prev[i].y -
-                       g.player_interp.curr[i].y;
-            float dvx = g.player_interp.prev[i].vx -
-                        g.player_interp.curr[i].vx;
-            float dvy = g.player_interp.prev[i].vy -
-                        g.player_interp.curr[i].vy;
-            gameplay_observability_record_entity_correction(
-                GAMEPLAY_ENTITY_REMOTE_PLAYER,
-                sqrtf(dx * dx + dy * dy),
-                sqrtf(dvx * dvx + dvy * dvy),
-                fmaxf(elapsed, g.player_interp.interval));
-        }
         result[i] = net_get_interpolated_player(i);
     }
     return result;

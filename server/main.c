@@ -2590,10 +2590,11 @@ static void server_note_npc_identity_packet_sent(server_player_t *sp,
 
 static bool ws_send_actor_snapshot(struct mg_connection *c, const uint8_t *data,
                                    size_t len, uint32_t tick) {
-    enum { max_len = 2 + MAX_CARGO_PODS * CARGO_POD_RECORD_SIZE };
+    enum { max_len = ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE };
     _Static_assert(max_len >= 2 + MAX_NPC_SHIPS * NPC_RECORD_SIZE, "NPC snapshot");
+    _Static_assert(max_len >= 2 + MAX_CARGO_PODS * CARGO_POD_RECORD_SIZE, "pod snapshot");
     if (len > max_len) return false;
-    uint8_t stamped[max_len + MOTION_TICK_SUFFIX];
+    static uint8_t stamped[max_len + MOTION_TICK_SUFFIX];
     memcpy(stamped, data, len);
     write_u32_le(stamped + len, tick);
     return ws_send(c, stamped, len + MOTION_TICK_SUFFIX);
@@ -3613,6 +3614,19 @@ static void ws_world_packet_sink(void *user, const uint8_t *data, int len) {
     }
     net_payload_cache_t *cache = NULL;
     switch (data[0]) {
+    case NET_MSG_WORLD_ASTEROIDS:
+    case NET_MSG_WORLD_ASTEROIDS_Q:
+    case NET_MSG_WORLD_ASTEROIDS8_Q:
+    case NET_MSG_WORLD_ASTEROID_MOTION:
+    case NET_MSG_WORLD_ASTEROID_MOTION_Q:
+    case NET_MSG_WORLD_ASTEROID_POS_Q:
+    case NET_MSG_WORLD_ASTEROID_POS8_Q:
+    case NET_MSG_WORLD_ASTEROID_POSD_Q:
+    case NET_MSG_WORLD_ASTEROID_POSD8_Q:
+        if (!ws_defer_snapshot_if_backpressured(sink->conn, data,
+                                                (size_t)len + MOTION_TICK_SUFFIX))
+            ws_send_actor_snapshot(sink->conn, data, (size_t)len, sink->world_tick);
+        return;
     case NET_MSG_WORLD_SCAFFOLDS:
         cache = &sink->player->replication->world_scaffolds_cache;
         break;

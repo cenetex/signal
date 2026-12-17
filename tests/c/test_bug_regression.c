@@ -37,6 +37,31 @@ TEST(test_remote_playback_nearby_drone_priority) {
     ASSERT(!npc_near_motion_due(&sp, 3, v2(700, 0), vel, 0, 220));
 }
 
+TEST(test_remote_playback_tow_generation) {
+    remote_tow_path_t tow = {0};
+    tow_link_t link = {
+        .source = {.kind = ENTITY_KIND_SHIP, .index = 2, .generation = 1},
+        .target = {.kind = ENTITY_KIND_ASTEROID, .index = 5, .generation = 1},
+        .attached_tick = 120
+    };
+    remote_tow_bind(&tow, &link);
+    tow.path.count = 2;
+    link.revision++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 2);
+    link.target.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.source.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.attached_tick++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+}
+
 TEST(test_remote_playback_tow_sparse_coast) {
     remote_clock_t clock = {0};
     remote_path_t ship = {0}, pod = {0};
@@ -2964,6 +2989,7 @@ TEST(test_bug90_station_bounce_no_extra_energy) {
 
 void register_bug_regression_batch1_tests(void) {
     TEST_SECTION("\nBug regression tests:\n");
+    RUN(test_remote_playback_tow_generation);
     RUN(test_remote_playback_tow_sparse_coast);
     RUN(test_remote_playback_nearby_drone_priority);
     RUN(test_remote_playback_jitter_and_burst);

@@ -4634,13 +4634,13 @@ int signal_smoke_remote_towable_interp_check(void) {
         .crystal_stage = 0,
         .phase = 0,
     };
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.1f;
     interpolate_world_for_render();
     float asteroid_first_x = g.world.asteroids[7].pos.x;
     asteroid.x = 100.0f;
     asteroid.vx = 0.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.05f;
     interpolate_world_for_render();
     float asteroid_blended_x = g.world.asteroids[7].pos.x;
@@ -4652,7 +4652,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     asteroid.y = 0.0f;
     asteroid.vx = 100.0f;
     asteroid.vy = 0.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.1f;
     interpolate_world_for_render();
     float loose_asteroid_before_unrelated_x = g.world.asteroids[7].pos.x;
@@ -4662,7 +4662,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     unrelated_loose_asteroid.y = 90.0f;
     unrelated_loose_asteroid.vx = 0.0f;
     unrelated_loose_asteroid.vy = 0.0f;
-    apply_remote_asteroids(&unrelated_loose_asteroid, 1);
+    apply_remote_asteroids(&unrelated_loose_asteroid, 1, 0);
     net_advance_asteroid_interpolation(0.05f);
     interpolate_world_for_render();
     float loose_asteroid_after_unrelated_x = g.world.asteroids[7].pos.x;
@@ -4673,7 +4673,7 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&unrelated_loose_motion, 1);
+    apply_remote_asteroid_motion(&unrelated_loose_motion, 1, 0);
     net_advance_asteroid_interpolation(0.05f);
     interpolate_world_for_render();
     float loose_asteroid_after_unrelated_motion_x =
@@ -4710,8 +4710,8 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&correction_a, 1);
-    apply_remote_asteroid_motion(&correction_b, 1);
+    apply_remote_asteroid_motion(&correction_a, 1, 0);
+    apply_remote_asteroid_motion(&correction_b, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.18f;
 
     /* Free-motion prediction must continue across a multi-second quiet
@@ -4725,7 +4725,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     interpolate_world_for_render();
     float same_tick_correction_x = g.world.asteroids[7].pos.x;
     correction_a.vx = correction_a.vy = NAN;
-    apply_remote_asteroid_motion(&correction_a, 1);
+    apply_remote_asteroid_motion(&correction_a, 1, 0);
     bool correction_velocity_ok = g.asteroid_interp.curr[7].vel.x == 0.0f;
     g.asteroid_interp.elapsed[7] = 0.18f;
     float long_gap_drag_x = g.world.asteroids[9].pos.x;
@@ -4797,7 +4797,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     asteroid.vy = 0.0f;
     asteroid.hp = 7.0f;
     asteroid.ore = 3.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_x = g.world.asteroids[7].pos.x;
     float local_towed_asteroid_vx = g.world.asteroids[7].vel.x;
@@ -4820,7 +4820,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     unrelated_asteroid.y = 80.0f;
     unrelated_asteroid.vx = 0.0f;
     unrelated_asteroid.vy = 0.0f;
-    apply_remote_asteroids(&unrelated_asteroid, 1);
+    apply_remote_asteroids(&unrelated_asteroid, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_unrelated_x =
         g.world.asteroids[7].pos.x;
@@ -4840,7 +4840,7 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&unrelated_motion, 1);
+    apply_remote_asteroid_motion(&unrelated_motion, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_unrelated_motion_x =
         g.world.asteroids[7].pos.x;

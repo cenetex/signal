@@ -70,9 +70,9 @@ bool net_remote_cargo_pod_presentation(
 
 /* Apply server-authoritative world state. */
 void reset_remote_dynamic_sync(void);
-void apply_remote_asteroids(const NetAsteroidState* asteroids, int count);
+void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32_t tick);
 void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
-                                  int count);
+                                  int count, uint32_t tick);
 void apply_remote_asteroid_state_q(const NetAsteroidStateQ* asteroids,
                                    int count);
 void apply_remote_npcs(const NetNpcState* npcs, int count);

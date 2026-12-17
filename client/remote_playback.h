@@ -25,6 +25,23 @@ typedef struct {
     float angle_error;
 } remote_path_t;
 
+typedef struct {
+    remote_path_t path;
+    entity_ref_t source, target;
+    uint32_t attached;
+} remote_tow_path_t;
+
+static inline void remote_tow_bind(remote_tow_path_t *tow, const tow_link_t *link) {
+    if (!entity_ref_equal(link->source, tow->source) ||
+        !entity_ref_equal(link->target, tow->target) ||
+        link->attached_tick != tow->attached) {
+        tow->path.count = 0;
+        tow->source = link->source;
+        tow->target = link->target;
+        tow->attached = link->attached_tick;
+    }
+}
+
 static inline float remote_clock_age(const remote_clock_t *clock, uint32_t tick) {
     return (int32_t)(clock->tick - tick) * SIM_DT + clock->offset;
 }
