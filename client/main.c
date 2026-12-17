@@ -5125,6 +5125,39 @@ static int smoke_delayed_clock_updates(void) {
     return result;
 }
 
+static bool smoke_paced_flight(unsigned hz) {
+    net_reset_local_input_stream();
+    float start = g.net_time, accumulator = 0;
+    net_latency_stats_t saved_ping = g.net_ping_latency;
+    net_latency_stats_reset(&g.net_ping_latency);
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = LOCAL_PLAYER.ship->pos.x, .y = LOCAL_PLAYER.ship->pos.y,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    net_observe_direct_tick(pose.server_tick);
+    input_intent_t forward = {.thrust = 1.0f};
+    g.net_input_seq = 1;
+    for (unsigned frame = 1; frame <= 720; ++frame) {
+        g.net_time = start + frame * SIM_DT;
+        accumulator += net_prediction_frame_time(SIM_DT);
+        while (accumulator >= SIM_DT) {
+            net_replay_record_prediction(&forward, SIM_DT);
+            accumulator -= SIM_DT;
+        }
+        if (frame % 12) continue;
+        pose.server_tick = 1000 + frame * hz / 120;
+        if (frame % 240 == 0) net_observe_direct_tick(pose.server_tick);
+        apply_remote_player_state(&pose);
+    }
+    g.net_time = start;
+    g.net_ping_latency = saved_ping;
+    int32_t lead = (int32_t)(g.net_prediction_tick - pose.server_tick);
+    return !g.net_motion.total_snap_samples && lead >= 0 && lead < 12 &&
+           (hz != 120 || lead == 0);
+}
+
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_heading_rebase_check(void) {
     if (!emscripten_run_script_int(
@@ -5221,6 +5254,8 @@ int signal_smoke_heading_rebase_check(void) {
     g.net_time = time;
     g.local_server.active = false;
     result |= smoke_delayed_clock_updates();
+    if (smoke_paced_flight(84) && smoke_paced_flight(104) &&
+        smoke_paced_flight(120)) result |= 131072;
     g.local_server.active = true;
     net_reset_local_input_stream();
     return result;
@@ -6344,7 +6379,7 @@ static void frame(void) {
 
     death_cinematic_update_clock();
     double simulation_started = gameplay_observability_phase_begin();
-    advance_simulation_frame(frame_dt);
+    advance_simulation_frame(net_prediction_frame_time(frame_dt));
     /* sim_step samples station interactions after this frame's input send. */
     if (gameplay_ready &&
         (g.pending_net_action == NET_ACTION_DOCK ||
