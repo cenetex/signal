@@ -3137,6 +3137,20 @@ float get_net_motion_max_correction(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+float get_net_motion_max_prediction_error(void) {
+    return g.net_motion.max_prediction_error;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_travel_at_max_correction(void) {
+    return g.net_motion.travel_at_max_correction;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 float get_net_motion_max_applied_correction(void) {
     return g.net_motion.max_applied_correction_run;
 }
@@ -5099,10 +5113,15 @@ static int smoke_delayed_clock_updates(void) {
     for (int i = 0; i < 66; ++i)
         net_replay_record_prediction(&coast, SIM_DT);
     net_record_input_ack(1, 1004, 1004);
+    LOCAL_PLAYER.ship->pos.x += 200.0f;
+    pose.x += 5.0f;
     pose.server_tick = 1005;
     apply_remote_player_state(&pose);
     if (!g.net_motion.total_snap_samples && g.net_replay_count == 61 &&
         g.net_prediction_tick == 1066) result |= 16384;
+    if (g.net_motion.max_correction_run == 195.0f &&
+        g.net_motion.travel_at_max_correction == 200.0f &&
+        g.net_motion.max_prediction_error == 5.0f) result |= 32768;
     g.net_time = time;
     g.net_ping_latency = saved_ping;
     g.net_last_ping_rtt = saved_rtt;

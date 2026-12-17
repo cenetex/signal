@@ -54,6 +54,8 @@ type NetMotionSnapshot = {
   replayedSamples: number;
   replayedFrames: number;
   maxCorrection: number;
+  maxPredictionError: number;
+  travelAtMaxCorrection: number;
   maxAppliedCorrection: number;
   maxVelocityError: number;
   lastAckRttMs: number;
@@ -420,6 +422,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
         replayedSamples: 0,
         replayedFrames: 0,
         maxCorrection: 0,
+        maxPredictionError: 0,
+        travelAtMaxCorrection: 0,
         maxAppliedCorrection: 0,
         maxVelocityError: 0,
         lastAckRttMs: 0,
@@ -472,6 +476,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
       replayedSamples: read('get_net_motion_total_replayed_samples'),
       replayedFrames: read('get_net_motion_total_replayed_frames'),
       maxCorrection: read('get_net_motion_max_correction'),
+      maxPredictionError: read('get_net_motion_max_prediction_error'),
+      travelAtMaxCorrection: read('get_net_motion_travel_at_max_correction'),
       maxAppliedCorrection: read('get_net_motion_max_applied_correction'),
       maxVelocityError: read('get_net_motion_max_velocity_error'),
       lastAckRttMs: read('get_net_motion_last_ack_rtt_ms'),
@@ -3316,6 +3322,7 @@ test.describe('Browser smoke tests', () => {
     expect(result & 4096, 'excess drift beyond transit time still forces a rebase').toBe(4096);
     expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
     expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
+    expect(result & 32768, 'prediction error compares positions at the same tick').toBe(32768);
     expectNoFatalErrors(logs);
   });
 
@@ -4432,7 +4439,8 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 
@@ -4488,7 +4496,8 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 

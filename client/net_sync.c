@@ -254,8 +254,8 @@ static bool net_latest_input_unacked(const NetPlayerState *state) {
     return net_input_seq_after(g.net_input_seq, ack);
 }
 
-static input_intent_t replay_movement_intent(const input_intent_t *intent) {
-    input_intent_t out = {0};
+static replay_movement_t replay_movement_intent(const input_intent_t *intent) {
+    replay_movement_t out = {0};
     if (!intent) return out;
     out.turn = intent->turn;
     out.thrust = intent->thrust;
@@ -265,6 +265,15 @@ static input_intent_t replay_movement_intent(const input_intent_t *intent) {
     out.boost = intent->boost;
     out.reverse_thrust = intent->reverse_thrust;
     return out;
+}
+
+static input_intent_t replay_player_input(const replay_movement_t *movement) {
+    return (input_intent_t){
+        .turn = movement->turn, .thrust = movement->thrust,
+        .mine = movement->mine, .mining_target_hint = movement->mining_target_hint,
+        .tractor_hold = movement->tractor_hold, .boost = movement->boost,
+        .reverse_thrust = movement->reverse_thrust,
+    };
 }
 
 static input_replay_frame_t *net_replay_frame_at(int offset) {
@@ -324,13 +333,14 @@ void net_replay_record_prediction(const input_intent_t *intent, float dt) {
         .boost_hold_timer = LOCAL_PLAYER.boost_hold_timer,
         .dt = dt,
         .intent = replay_movement_intent(intent),
+        .position_before = LOCAL_PLAYER.ship->pos,
     };
     net_replay_append(&frame);
 }
 
 static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
     if (!frame) return false;
-    const input_intent_t *intent = &frame->intent;
+    const replay_movement_t *intent = &frame->intent;
     return fabsf(intent->turn) > 0.01f ||
            fabsf(intent->thrust) > 0.01f ||
            intent->boost ||
@@ -436,7 +446,11 @@ static bool net_reconcile_loopback_intent_differs(
     const input_intent_t *predicted = &predicted_player->input;
     const input_replay_frame_t *frame =
         net_replay_frame_for_tick(state->server_tick);
-    if (frame) predicted = &frame->intent;
+    input_intent_t replay_input;
+    if (frame) {
+        replay_input = replay_player_input(&frame->intent);
+        predicted = &replay_input;
+    }
     const input_intent_t *authoritative =
         &authority->players[state->player_id].input;
     return !net_reconcile_movement_intent_equal(predicted, authoritative);
@@ -984,7 +998,8 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
     for (int i = first_after; i >= 0 && i < replay_count; i++) {
         input_replay_frame_t *frame = net_replay_frame_at(i);
         if (i < g.net_replay_applied) continue;
-        sp->input = frame->intent;
+        frame->position_before = sp->ship->pos;
+        sp->input = replay_player_input(&frame->intent);
         sp->boost_hold_timer = frame->boost_hold_timer;
         if (!replay_tick_after(frame->tick, server_tick)) {
             /* The snapshot includes base drift. Advance the additional input
@@ -4141,6 +4156,15 @@ void apply_remote_player_state(const NetPlayerState* state) {
         float dy = target_y - sp->ship->pos.y;
         float dist_sq = dx * dx + dy * dy;
         float correction_dist = sqrtf(dist_sq);
+        /* Compare both ships at the snapshot tick, before the next input. */
+        const input_replay_frame_t *next =
+            net_replay_frame_for_tick(state->server_tick + 1u);
+        vec2 predicted = next ? next->position_before : before_pos;
+        float prediction_error = v2_len(v2_sub(predicted, v2(target_x, target_y)));
+        if (prediction_error > g.net_motion.max_prediction_error)
+            g.net_motion.max_prediction_error = prediction_error;
+        if (correction_dist > g.net_motion.max_correction_run)
+            g.net_motion.travel_at_max_correction = v2_len(v2_sub(before_pos, predicted));
         float dvx = state->vx - sp->ship->vel.x;
         float dvy = state->vy - sp->ship->vel.y;
         float velocity_error = sqrtf(dvx * dvx + dvy * dvy);

@@ -1129,6 +1129,8 @@ if(EMSCRIPTEN)
         "'_get_camera_narrow_focus'"
         "'_reset_net_motion_telemetry'"
         "'_get_net_motion_max_correction'"
+        "'_get_net_motion_max_prediction_error'"
+        "'_get_net_motion_travel_at_max_correction'"
         "'_get_net_motion_max_applied_correction'"
         "'_get_net_motion_max_velocity_error'"
         "'_get_net_motion_last_ack_rtt_ms'"
