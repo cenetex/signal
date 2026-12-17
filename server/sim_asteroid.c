@@ -8,7 +8,7 @@
 #include "mining.h"  /* fracture_seed_compute */
 #include "protocol.h"
 #include "sha256.h"  /* rock_pub derivation (#285 slice 1) */
-#include "chain_log.h" /* signed event emission (#479 C) */
+#include "cargo_receipt_issue.h"
 #include "sim_physics.h"
 #include "ship_birth_reservation.h"
 
@@ -282,9 +282,9 @@ static void fracture_commit_resolution(world_t *w, int asteroid_idx,
             payload.burst_cap = state->burst_cap;
             payload.grade = (uint8_t)best_grade;
             payload.asteroid_slot = (uint8_t)asteroid_idx;
-            (void)chain_log_emit(w, &w->stations[witness],
-                                 CHAIN_EVT_CLAIM_FRAGMENT,
-                                 &payload, (uint16_t)sizeof(payload));
+            (void)cargo_receipt_append_mining_event(
+                w, &w->stations[witness], CHAIN_EVT_CLAIM_FRAGMENT,
+                &payload, (uint16_t)sizeof(payload));
         } else {
             SIM_LOG("[chain] fracture claim resolved out of signal range — "
                     "no witness, no claim event emitted\n");
@@ -566,9 +566,9 @@ void fracture_asteroid(world_t *w, int idx, vec2 outward_dir, int8_t fractured_b
                 memcpy(payload.fracturing_player_pub, player_pub, 32);
                 memcpy(payload.station_pubkey,
                        w->stations[witness].station_pubkey, 32);
-                (void)chain_log_emit(w, &w->stations[witness],
-                                     CHAIN_EVT_ROCK_DESTROY,
-                                     &payload, (uint16_t)sizeof(payload));
+                (void)cargo_receipt_append_mining_event(
+                    w, &w->stations[witness], CHAIN_EVT_ROCK_DESTROY,
+                    &payload, (uint16_t)sizeof(payload));
             } else {
                 SIM_LOG("[chain] rock destroyed out of signal range — "
                         "no witness, no event emitted\n");

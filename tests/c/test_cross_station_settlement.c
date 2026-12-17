@@ -1289,6 +1289,60 @@ TEST(test_local_origin_resolver_exact_proofs_and_structured_states) {
     crs_teardown();
 }
 
+TEST(test_origin_cache_survives_verified_mining_events) {
+    crs_setup("mining_history");
+    WORLD_HEAP w = calloc(1, sizeof(world_t)); ASSERT(w != NULL);
+    crs_world_init(w, 0xD116);
+    station_t *st = &w->stations[2];
+    uint8_t cargo_pub[32];
+    fill_test_pubkey(cargo_pub, 0x37);
+    chain_payload_smelt_t smelt = {0};
+    memcpy(smelt.ingot_pub, cargo_pub, sizeof(smelt.ingot_pub));
+    ASSERT(chain_log_emit(
+        w, st, CHAIN_EVT_SMELT, &smelt, sizeof(smelt)) == 1);
+
+    cargo_receipt_origin_cache_reset();
+    cargo_receipt_origin_proof_t proof = {0};
+    ASSERT_EQ_INT(
+        cargo_receipt_resolve_origin_for_authority(
+            st, st->station_pubkey, cargo_pub, &proof),
+        CARGO_RECEIPT_ORIGIN_RESOLVE_VERIFIED);
+    chain_payload_rock_destroy_t rock = {0};
+    chain_payload_claim_fragment_t claim = {0};
+    chain_payload_fragment_tow_t tow = {0};
+    chain_payload_fragment_release_t release = {0};
+    chain_log_batch_event_t events[] = {
+        { CHAIN_EVT_ROCK_DESTROY, &rock, sizeof(rock) },
+        { CHAIN_EVT_CLAIM_FRAGMENT, &claim, sizeof(claim) },
+        { CHAIN_EVT_FRAGMENT_TOW, &tow, sizeof(tow) },
+        { CHAIN_EVT_FRAGMENT_RELEASE, &release, sizeof(release) },
+    };
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
+        ASSERT(cargo_receipt_append_mining_event(
+            w, st, events[i].type, events[i].payload, events[i].payload_len) == i + 2);
+        ASSERT_EQ_INT(cargo_receipt_resolve_origin_for_authority(
+            st, st->station_pubkey, cargo_pub, &proof),
+            CARGO_RECEIPT_ORIGIN_RESOLVE_VERIFIED);
+        ASSERT(proof.event_id == 1);
+    }
+    ASSERT(cargo_receipt_origin_cache_stats().full_verifications == 1);
+    ASSERT(cargo_receipt_origin_cache_stats().index_builds == 1);
+    ASSERT(!cargo_receipt_append_mining_event(
+        w, st, CHAIN_EVT_SMELT, &smelt, sizeof(smelt)));
+    ASSERT(!cargo_receipt_append_mining_event(
+        w, st, CHAIN_EVT_FRAGMENT_TOW, &tow, sizeof(tow) - 1));
+    ASSERT(st->chain_event_count == 5);
+    ASSERT(chain_log_emit(w, st, CHAIN_EVT_LEDGER, "append", 6) == 6);
+    ASSERT(cargo_receipt_append_mining_event(
+        w, st, CHAIN_EVT_FRAGMENT_TOW, &tow, sizeof(tow)) == 7);
+    ASSERT_EQ_INT(cargo_receipt_resolve_origin_for_authority(
+        st, st->station_pubkey, cargo_pub, &proof),
+        CARGO_RECEIPT_ORIGIN_RESOLVE_VERIFIED);
+    ASSERT(cargo_receipt_origin_cache_stats().full_verifications == 2);
+    ASSERT(chain_log_verify(st, NULL, NULL));
+    crs_teardown();
+}
+
 TEST(test_origin_cache_is_bounded_by_verified_disk_and_registry_state) {
     crs_setup("origin_cache_invalidation");
     WORLD_HEAP w = calloc(1, sizeof(world_t)); ASSERT(w != NULL);
@@ -3826,6 +3880,7 @@ void register_cross_station_settlement_tests(void) {
     RUN(test_tolerant_station_applies_origin_author_distrust_semantically);
     RUN(test_tolerant_station_rejects_foreign_chainless_cargo);
     RUN(test_local_origin_resolver_exact_proofs_and_structured_states);
+    RUN(test_origin_cache_survives_verified_mining_events);
     RUN(test_origin_cache_is_bounded_by_verified_disk_and_registry_state);
     RUN(test_origin_index_resolves_240_distinct_outputs_with_one_verification);
     RUN(test_origin_index_grows_past_2048_without_fallback_scans);

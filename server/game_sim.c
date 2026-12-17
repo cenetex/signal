@@ -8288,8 +8288,9 @@ static void emit_fragment_tow_event(world_t *w, const asteroid_t *a,
             sp, payload.tower_player_pub);
     }
     payload.epoch_tick = chain_epoch_tick(w);
-    (void)chain_log_emit(w, &w->stations[witness], CHAIN_EVT_FRAGMENT_TOW,
-                         &payload, (uint16_t)sizeof(payload));
+    (void)cargo_receipt_append_mining_event(
+        w, &w->stations[witness], CHAIN_EVT_FRAGMENT_TOW,
+        &payload, (uint16_t)sizeof(payload));
 }
 
 /* Emit EVT_FRAGMENT_RELEASE — tow ended without a smelt. Reason
@@ -8309,8 +8310,9 @@ static void emit_fragment_release_event(world_t *w, const asteroid_t *a,
     }
     payload.epoch_tick = chain_epoch_tick(w);
     payload.reason = (uint8_t)reason;
-    (void)chain_log_emit(w, &w->stations[witness], CHAIN_EVT_FRAGMENT_RELEASE,
-                         &payload, (uint16_t)sizeof(payload));
+    (void)cargo_receipt_append_mining_event(
+        w, &w->stations[witness], CHAIN_EVT_FRAGMENT_RELEASE,
+        &payload, (uint16_t)sizeof(payload));
 }
 
 static bool tow_overstretched(const ship_t *ship, vec2 pos) {

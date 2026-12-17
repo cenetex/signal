@@ -112,6 +112,10 @@ typedef struct {
     uint64_t evictions;
 } cargo_receipt_origin_cache_stats_t;
 
+uint64_t cargo_receipt_append_mining_event(
+    world_t *w, station_t *station, chain_event_type_t type,
+    const void *payload, uint16_t len);
+
 /* Deterministic cache observability used by regression/soak tests. */
 void cargo_receipt_origin_cache_reset(void);
 cargo_receipt_origin_cache_stats_t
