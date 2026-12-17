@@ -2436,6 +2436,7 @@ TEST(test_asteroid_delta_uses_compact_state_stream_for_known_dirty) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +
@@ -2544,6 +2545,27 @@ TEST(test_asteroid_identity_change_forces_full_upsert) {
     ASSERT_EQ_INT((int)identity_sent_sig[7],
                   (int)asteroid_identity_signature(&asteroids[7]));
     ASSERT_EQ_INT((int)state_sent_tick[7], 101);
+
+    asteroids[7].fracture_seed[0] = 7;
+    ASSERT(asteroid_identity_signature(&asteroids[7]) != identity_sent_sig[7]);
+    asteroids[7].fracture_seed[0] = 0;
+    uint32_t motion_tick[MAX_ASTEROIDS] = {0};
+    vec2 motion_pos[MAX_ASTEROIDS] = {0};
+    motion_pos[7] = asteroids[7].pos;
+    asteroids[7].pos.x += 1000.0f;
+    asteroids[7].vel = v2(0.0f, 0.0f);
+    full_len = serialize_asteroids_for_player_split_ext_state_budget_at_tick(
+        full, NULL, NULL, NULL, NULL,
+        motion, &motion_len, motion_q, &motion_q_len,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        state_q, &state_q_len, NULL, NULL,
+        asteroids, v2(0.0f, 0.0f), sent,
+        motion_tick, motion_pos, NULL, identity_sent_sig,
+        state_sent_tick, state_sent_sig, state_sent_semantic_sig,
+        102u, -1);
+    ASSERT_EQ_INT(full_len, ASTEROID_MSG_HEADER + ASTEROID_RECORD_SIZE);
+    ASSERT_EQ_FLOAT(read_f32_le(&p[3]), 1080.0f, 0.01f);
+    ASSERT_EQ_FLOAT(motion_pos[7].x, 1080.0f, 0.01f);
 }
 
 TEST(test_asteroid_cache_invalidation_preserves_pending_removal) {
@@ -2621,6 +2643,7 @@ TEST(test_asteroid_delta_coalesces_dirty_state_stream_per_player) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +

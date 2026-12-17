@@ -131,6 +131,7 @@ void ship_release_body_tow(const ship_t *ship, vec2 body_pos, vec2 *body_vel) {
     float elastic = fixp_sqrtf(TRACTOR_TOW_BAND_SPRING_K) * stretch;
     float release_speed = SHIP_TOW_RELEASE_BASE_SPEED + elastic;
     *body_vel = v2_add(ship->vel, v2_scale(dir, release_speed));
+    sim_limit_tow_velocity(body_vel);
 }
 
 void step_ship_thrust(ship_t *s, float dt, float thrust_input,

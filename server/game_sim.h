@@ -286,6 +286,7 @@ typedef struct {
 typedef struct {
     void *conn;
     uint64_t client_addr_key;
+    uint64_t resume_deadline_ms;
     bool client_addr_key_valid;
     uint64_t analytics_connected_ms;
     uint64_t analytics_last_activity_ms;
@@ -1399,6 +1400,11 @@ bool server_dispatch_register_pubkey_message(
     const uint8_t *data,
     int len,
     server_pubkey_register_result_t *out);
+bool server_issue_player_challenge(
+    server_player_t *sp, uint8_t out[PUBKEY_PROOF_CHALLENGE_SIZE]);
+bool server_verify_player_proof(
+    server_player_t *sp, const uint8_t *data, int len,
+    server_pubkey_proof_result_t *out);
 bool server_dispatch_pubkey_proof_message(
     world_t *w,
     int player_idx,

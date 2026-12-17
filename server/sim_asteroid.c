@@ -813,19 +813,19 @@ void sim_step_asteroid_dynamics(world_t *w, float dt) {
         }
     }
 
-    /* Hard speed ceiling, applied after every force so tow and the
-     * intentional slingshot keep their feel below it. Instrumented: logs a
-     * capped tick at most every 2 s with the worst pre-clamp speed. */
+    sim_limit_asteroid_speeds(w);
+}
+
+void sim_limit_asteroid_speeds(world_t *w) {
     int clamped = 0;
     float max_pre = 0.0f;
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         asteroid_t *a = &w->asteroids[i];
         if (!a->active) continue;
-        float spd_sq = v2_len_sq(a->vel);
-        if (spd_sq <= ASTEROID_MAX_SPEED * ASTEROID_MAX_SPEED) continue;
-        float spd = fixp_sqrtf(spd_sq);
+        float spd = sim_limit_tow_velocity(&a->vel);
+        if (spd == 0.0f) continue;
+        a->net_dirty = true;
         if (spd > max_pre) max_pre = spd;
-        a->vel = v2_scale(a->vel, ASTEROID_MAX_SPEED / spd);
         clamped++;
     }
     if (clamped > 0) {

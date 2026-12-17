@@ -630,12 +630,14 @@ function healthTickSummary(samples, expectedSampleMs) {
     return { samples: samples.length, hz: 0, min_interval_hz: 0 };
   const first = samples[0];
   const last = samples[samples.length - 1];
-  const elapsed = (last.atMs - first.atMs) / 1000;
+  // The OS process sampler can finish much later than the tick snapshot.
+  const clock = samples.every(s => Number.isFinite(s.serverMs)) ? 'serverMs' : 'atMs';
+  const elapsed = (last[clock] - first[clock]) / 1000;
   const hz = elapsed > 0
     ? u32Delta(last.worldTick, first.worldTick) / elapsed : 0;
   let minIntervalHz = Number.POSITIVE_INFINITY;
   for (let i = 1; i < samples.length; i++) {
-    const dt = (samples[i].atMs - samples[i - 1].atMs) / 1000;
+    const dt = (samples[i][clock] - samples[i - 1][clock]) / 1000;
     if (dt <= 0) continue;
     /* Explicit phase-boundary samples can land immediately after the
      * interval sampler and observe the same sim tick. They are not a cadence
@@ -909,6 +911,7 @@ async function main() {
         targetHealthSamples.push({
           atMs: performance.now(),
           worldTick: health.world_tick >>> 0,
+          serverMs: health.sample_ms,
           liveConnections: health.live_connections,
           websocket: health.websocket_backpressure,
         });
@@ -1275,6 +1278,7 @@ export {
   SIGNED_ACTION_BUY_INGOT,
   SIGNED_ACTION_DELIVER,
   createClientIdentity,
+  healthTickSummary,
   makeDisposableServerEnv,
   makeInput,
   reservePort,
