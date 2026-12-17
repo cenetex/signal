@@ -2436,6 +2436,7 @@ TEST(test_asteroid_delta_uses_compact_state_stream_for_known_dirty) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +
@@ -2642,6 +2643,7 @@ TEST(test_asteroid_delta_coalesces_dirty_state_stream_per_player) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +
