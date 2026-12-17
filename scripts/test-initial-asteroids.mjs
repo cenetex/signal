@@ -27,6 +27,7 @@ async function fly(port, identity, token, launch) {
   let position;
   let station = false;
   let firstRock;
+  const pendingRocks = [];
   try {
     const ready = new Promise((accept, reject) => {
       socket.onopen = () => {
@@ -48,21 +49,30 @@ async function fly(port, identity, token, launch) {
             thrust[1] = 1;
             socket.send(thrust);
           }
-          if (!(b[22] & 4)) position = [b.readFloatLE(2), b.readFloatLE(6)];
+          if (!(b[22] & 4)) {
+            position = [b.readFloatLE(2), b.readFloatLE(6)];
+            if (!launch && firstRock === undefined) {
+              const nearby = pendingRocks.find(([x, y]) =>
+                Math.hypot(x - position[0], y - position[1]) <= 1204);
+              if (!nearby) return reject(new Error('state arrived before nearby rocks'));
+              firstRock = nearby[2];
+            }
+          }
         } else if (b[0] === STATION_MANIFEST) {
           station = true;
           if (!launch && firstRock === undefined)
             reject(new Error('station manifest arrived before nearby rocks'));
-        } else if (position && (b[0] === ASTEROIDS_Q || b[0] === ASTEROIDS8_Q)) {
+        } else if (b[0] === ASTEROIDS_Q || b[0] === ASTEROIDS8_Q) {
           const small = b[0] === ASTEROIDS8_Q;
           const size = small ? 18 : 19;
           for (let i = small ? 3 : 5; i + 5 <= b.length; i += size) {
             if (!(b[i] & 1)) continue;
-            const dx = b.readInt16LE(i + 1) * 4 - position[0];
-            const dy = b.readInt16LE(i + 3) * 4 - position[1];
-            if (Math.hypot(dx, dy) <= 1204) {
-              firstRock ??= Math.round(performance.now() - started);
-            }
+            const x = b.readInt16LE(i + 1) * 4;
+            const y = b.readInt16LE(i + 3) * 4;
+            const ms = Math.round(performance.now() - started);
+            if (!position) pendingRocks.push([x, y, ms]);
+            else if (Math.hypot(x - position[0], y - position[1]) <= 1204)
+              firstRock ??= ms;
           }
         }
         if (firstRock !== undefined && station) accept(firstRock);
@@ -160,6 +170,11 @@ test('full world restores only the proven airborne pilot and bounds the input wa
         });
         assert.deepEqual(types.slice(0, 3), [0x75, 0x41, PUBKEY_CHALLENGE]);
         assert.equal(slot, valid ? 31 : undefined);
+        if (valid) {
+          const rocks = types.findIndex(type =>
+            type === ASTEROIDS_Q || type === ASTEROIDS8_Q);
+          assert.ok(rocks >= 0 && rocks < types.indexOf(STATE));
+        }
       } finally {
         socket.close();
       }

@@ -4241,12 +4241,24 @@ static bool complete_ws_session_bootstrap_if_ready(
         sp->connection->resume_deadline_ms = now + 750;
     server_player_reset_input_stream(sp);
     invalidate_player_authoritative_caches(sp);
+    ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
+    runtime->initial_started_ms = now;
+    if (sp->connection->resume_deadline_ms &&
+        ws_sync_asteroids(c, runtime, sp, now, 0)) {
+        /* STATE unlocks client input and outranks bulk frames. Pump the
+         * three possible nearby asteroid encodings before queuing it. */
+        for (int i = 0; i < 3 && runtime->outbox.frame_count; i++) {
+            if (!ws_outbox_pump(
+                    &runtime->outbox, c->send.len,
+                    WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
+                    ws_pump_scratch, sizeof(ws_pump_scratch),
+                    ws_transport_send, c)) break;
+        }
+    }
     (void)server_emit_authoritative_player_state_snapshot(
         sp, (uint8_t)pid, world.tick, ws_packet_sink, c);
     sp->replication->force_authoritative_resync = false;
     sp->pending_action_result_valid = false;
-    ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
-    runtime->initial_started_ms = now;
     runtime->session_bootstrap_complete = true;
     uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
     broadcast_except(pid, join_msg, 2);
