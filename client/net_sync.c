@@ -270,12 +270,25 @@ void net_replay_record_prediction(const input_intent_t *intent, float dt) {
     net_replay_append(&frame);
 }
 
+static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
+    if (!frame) return false;
+    const input_intent_t *intent = &frame->intent;
+    return fabsf(intent->turn) > 0.01f ||
+           fabsf(intent->thrust) > 0.01f ||
+           intent->boost ||
+           intent->reverse_thrust;
+}
+
 static int net_replay_first_unapplied(const NetPlayerState *state) {
     uint32_t age = state->server_tick - state->input_tick_ack;
     for (int i = 0; i < g.net_replay_count; i++) {
         const input_replay_frame_t *frame = net_replay_frame_at(i);
-        if (net_input_step_pending(frame->input_seq, frame->input_age,
-                                   state->input_seq_ack, age))
+        if (!net_input_step_pending(frame->input_seq, frame->input_age,
+                                    state->input_seq_ack, age)) continue;
+        /* Coasting up to this snapshot already includes drag. */
+        if (replay_tick_after(frame->tick, state->server_tick) ||
+            replay_frame_has_motion(frame) || frame->intent.tractor_hold ||
+            frame->intent.mine)
             return i;
     }
     return -1;
@@ -547,15 +560,6 @@ static bool net_replay_has_turn_after(uint32_t server_tick) {
         if (fabsf(frame->intent.turn) > 0.01f) return true;
     }
     return false;
-}
-
-static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
-    if (!frame) return false;
-    const input_intent_t *intent = &frame->intent;
-    return fabsf(intent->turn) > 0.01f ||
-           fabsf(intent->thrust) > 0.01f ||
-           intent->boost ||
-           intent->reverse_thrust;
 }
 
 static bool net_replay_has_motion_after(uint32_t server_tick) {
@@ -1017,7 +1021,16 @@ int net_smoke_local_tow_replay_stability_check(void) {
     const cargo_pod_t *after = &g.world.cargo_pods[pod_idx];
     bool pod_preserved =
         memcmp(after, &replay_pod, sizeof(replay_pod)) == 0;
-    int ok = reconciled && replayed == 2 && pod_preserved &&
+    authority.input_seq_ack = 4;
+    authority.input_tick_ack = 100;
+    authority.server_tick = 101;
+    g.net_replay[0].input_seq = g.net_replay[1].input_seq = 5;
+    bool coast_once = net_replay_first_unapplied(&authority) == 1;
+    authority.server_tick = 102;
+    coast_once &= net_replay_first_unapplied(&authority) == -1;
+    g.net_replay[1].intent.thrust = 1.0f;
+    coast_once &= net_replay_first_unapplied(&authority) == 1;
+    int ok = coast_once && reconciled && replayed == 2 && pod_preserved &&
         isfinite(sp->ship->pos.x) && isfinite(sp->ship->pos.y) &&
         isfinite(sp->ship->vel.x) && isfinite(sp->ship->vel.y);
 
