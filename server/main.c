@@ -6966,9 +6966,9 @@ static void broadcast_player_states(uint64_t now) {
     uint8_t buf[2 + MAX_PLAYERS * PLAYER_RECORD_SIZE];
     uint8_t dock_buf[PLAYER_DOCK_MSG_HEADER +
                      MAX_PLAYERS * PLAYER_DOCK_RECORD_SIZE];
-    uint8_t motion_buf[PLAYER_MOTION_Q_MSG_HEADER +
+    uint8_t motion_buf[MOTION_TICK_SUFFIX + PLAYER_MOTION_Q_MSG_HEADER +
                        MAX_PLAYERS * PLAYER_MOTION_Q_RECORD_SIZE];
-    uint8_t motion_mixed_buf[PLAYER_MOTIONM_Q_MSG_HEADER +
+    uint8_t motion_mixed_buf[MOTION_TICK_SUFFIX + PLAYER_MOTIONM_Q_MSG_HEADER +
                              MAX_PLAYERS *
                              PLAYER_MOTIONM_Q_MAX_RECORD_SIZE];
     uint32_t server_tick = world.tick;
@@ -7003,6 +7003,14 @@ static void broadcast_player_states(uint64_t now) {
             bool empty_motion =
                 motion_len <= PLAYER_MOTION_Q_MSG_HEADER &&
                 motion_mixed_len <= PLAYER_MOTIONM_Q_MSG_HEADER;
+            if (motion_len > PLAYER_MOTION_Q_MSG_HEADER) {
+                write_u32_le(motion_buf + motion_len, server_tick);
+                motion_len += MOTION_TICK_SUFFIX;
+            }
+            if (motion_mixed_len > PLAYER_MOTIONM_Q_MSG_HEADER) {
+                write_u32_le(motion_mixed_buf + motion_mixed_len, server_tick);
+                motion_mixed_len += MOTION_TICK_SUFFIX;
+            }
             bool sent_motion = false;
             if (ws_send_player_motion_if_changed(
                     sp->connection->conn, sp, motion_buf, (size_t)motion_len)) {

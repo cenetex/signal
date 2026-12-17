@@ -1694,6 +1694,8 @@ static void handle_message(const uint8_t* data, int len) {
                     continue;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = len == expected + MOTION_TICK_SUFFIX
+                    ? read_u32_le(data + expected) : 0;
                 ps->x     = read_f32_le(&p[1]);
                 ps->y     = read_f32_le(&p[5]);
                 ps->vx    = read_f32_le(&p[9]);
@@ -1725,6 +1727,8 @@ static void handle_message(const uint8_t* data, int len) {
                     continue;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = len == expected + MOTION_TICK_SUFFIX
+                    ? read_u32_le(data + expected) : 0;
                 int16_t qx = (int16_t)read_u16_le(&p[1]);
                 int16_t qy = (int16_t)read_u16_le(&p[3]);
                 ps->x = (float)qx *
@@ -1775,6 +1779,8 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState* ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = len == expected + MOTION_TICK_SUFFIX
+                    ? read_u32_le(data + expected) : 0;
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 ps->vx = (float)(int8_t)p[3] *
@@ -1821,6 +1827,8 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState *ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = len == expected + MOTION_TICK_SUFFIX
+                    ? read_u32_le(data + expected) : 0;
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 ps->angle = ((float)p[3] / 256.0f) * 6.28318530718f;
@@ -1837,6 +1845,12 @@ static void handle_message(const uint8_t* data, int len) {
         if (len < PLAYER_MOTIONM_Q_MSG_HEADER) break;
         {
             int count = (int)data[1];
+            int expected = PLAYER_MOTIONM_Q_MSG_HEADER;
+            for (int i = 0; i < count && expected < len; i++) {
+                expected += (data[expected] & PLAYER_MOTIONM_Q_FLAG_VEL)
+                    ? PLAYER_MOTIONM_Q_VEL_RECORD_SIZE : PLAYER_MOTIONM_Q_POSE_RECORD_SIZE;
+            }
+            if (expected > len) break;
             int off = PLAYER_MOTIONM_Q_MSG_HEADER;
             if (net_state.callbacks.on_players_begin)
                 net_state.callbacks.on_players_begin();
@@ -1879,6 +1893,8 @@ static void handle_message(const uint8_t* data, int len) {
                 int16_t next_qy = (int16_t)qy;
                 NetPlayerState *ps = &net_state.players[id];
                 ps->player_id = id;
+                ps->server_tick = len == expected + MOTION_TICK_SUFFIX
+                    ? read_u32_le(data + expected) : 0;
                 ps->x = (float)next_qx * PLAYER_MOTION_Q_POS_SCALE;
                 ps->y = (float)next_qy * PLAYER_MOTION_Q_POS_SCALE;
                 if (has_velocity) {

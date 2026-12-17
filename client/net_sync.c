@@ -10,6 +10,7 @@
 #include "contract_objective.h"
 #include "net_input_lead.h"
 #include "net_clock.h"
+#include "remote_playback.h"
 #include "remote_receipt_cache.h"
 #include "state_digest.h"
 #include "sim_physics.h"
@@ -36,7 +37,6 @@
 #define NPC_RENDER_EXTRAPOLATE_MAX_SEC 2.20f
 #define NPC_RENDER_CORRECTION_CUTOFF_SEC \
     (NPC_RENDER_CORRECTION_SEC * 4.0f)
-#define REMOTE_PLAYER_RENDER_CORRECTION_SEC 0.10f
 #define REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC 2.25f
 #define SCAFFOLD_RENDER_CORRECTION_SEC 0.18f
 #define SCAFFOLD_RENDER_EXTRAPOLATE_MAX_SEC 0.60f
@@ -52,6 +52,8 @@
  * integer clock instead of racing packet-arrival time. */
 #define NET_REPLAY_ENABLED 1
 
+static remote_clock_t playback_clock;
+static remote_path_t pilot_paths[NET_MAX_PLAYERS];
 static float station_ring_correction[MAX_STATIONS][MAX_ARMS];
 static bool station_ring_have_snapshot[MAX_STATIONS];
 static remote_receipt_cache_t remote_pending_receipts;
@@ -1091,6 +1093,7 @@ void on_player_leave(uint8_t player_id) {
     memset(&g.player_interp.curr[player_id], 0,
            sizeof(g.player_interp.curr[player_id]));
     g.player_interp.elapsed[player_id] = 0.0f;
+    pilot_paths[player_id].count = 0;
     g.scanned_players[player_id] = false;
 }
 
@@ -1719,6 +1722,10 @@ void net_reset_local_input_stream(void) {
 }
 
 void reset_remote_dynamic_sync(void) {
+    playback_clock = (remote_clock_t){0};
+    memset(pilot_paths, 0, sizeof(pilot_paths));
+    memset(&g.player_interp, 0, sizeof(g.player_interp));
+    g.player_interp.interval = 0.1f;
     net_reset_local_input_stream();
     net_clear_tow_projections();
     g.tow_snapshot_received = false;
@@ -3372,9 +3379,11 @@ void apply_remote_hail_response(uint8_t station,
 
 void net_advance_player_interpolation(float dt) {
     if (!isfinite(dt) || dt <= 0.0f) return;
+    remote_clock_advance(&playback_clock, dt);
     g.player_interp.t += dt / fmaxf(g.player_interp.interval, 0.01f);
     for (int i = 0; i < NET_MAX_PLAYERS; i++) {
         if (!g.player_interp.curr[i].active) continue;
+        remote_path_advance(&pilot_paths[i], dt);
         g.player_interp.elapsed[i] = fminf(g.player_interp.elapsed[i] + dt,
                                            REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
     }
@@ -3383,29 +3392,20 @@ void net_advance_player_interpolation(float dt) {
 NetPlayerState net_get_interpolated_player(int slot) {
     if (slot < 0 || slot >= NET_MAX_PLAYERS) return (NetPlayerState){0};
     float elapsed = g.player_interp.elapsed[slot];
-    const NetPlayerState *prev = &g.player_interp.prev[slot];
-    const NetPlayerState *curr = &g.player_interp.curr[slot];
-    NetPlayerState out = *curr;
-    if (!curr->active) return out;
-
-    if ((curr->flags & 4u) == 0u) {
-        out.x += curr->vx * elapsed;
-        out.y += curr->vy * elapsed;
-    }
-    if (prev->active) {
-        float blend =
-            clampf(elapsed / REMOTE_PLAYER_RENDER_CORRECTION_SEC, 0.0f, 1.0f);
-        vec2 pos = v2(out.x, out.y);
-        vec2 vel = v2(out.vx, out.vy);
-        presentation_apply_critical_motion_correction(
-            v2(prev->x, prev->y), v2(prev->vx, prev->vy),
-            v2(curr->x, curr->y), vel, elapsed,
-            REMOTE_PLAYER_RENDER_CORRECTION_SEC, &pos, &vel);
-        out.x = pos.x;
-        out.y = pos.y;
-        out.vx = vel.x;
-        out.vy = vel.y;
-        out.angle = lerp_angle(prev->angle, out.angle, blend);
+    NetPlayerState out = g.player_interp.curr[slot];
+    if (!out.active || (out.flags & 4u)) return out;
+    const remote_path_t *path = &pilot_paths[slot];
+    if (path->count && out.server_tick) {
+        remote_pose_t pose = remote_path_sample(
+            path, &playback_clock, REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC);
+        out.x = pose.pos.x;
+        out.y = pose.pos.y;
+        out.vx = pose.vel.x;
+        out.vy = pose.vel.y;
+        out.angle = pose.angle;
+    } else {
+        out.x += out.vx * elapsed;
+        out.y += out.vy * elapsed;
     }
     return out;
 }
@@ -3828,7 +3828,22 @@ void apply_remote_player_state(const NetPlayerState* state) {
             memcpy(next.towed_fragments, tow->towed_fragments,
                    sizeof(next.towed_fragments));
         }
-        g.player_interp.prev[slot] = net_get_interpolated_player(slot);
+        NetPlayerState before = net_get_interpolated_player(slot);
+        remote_path_t *path = &pilot_paths[slot];
+        if (!was_active) path->count = 0;
+        if (next.server_tick && before.server_tick &&
+            (int32_t)(next.server_tick - before.server_tick) < 0) return;
+        if (!next.active || !next.server_tick || (next.flags & 4u) ||
+            (state->flags & NET_PLAYER_STATE_STATUS_ONLY)) {
+            path->count = 0;
+        } else {
+            remote_pose_t pose = {next.server_tick, v2(next.x, next.y),
+                                  v2(next.vx, next.vy), next.angle};
+            if (!remote_path_push(path, &playback_clock, pose,
+                                  REMOTE_PLAYER_RENDER_EXTRAPOLATE_MAX_SEC,
+                                  !was_active || (before.flags & 4u))) return;
+        }
+        g.player_interp.prev[slot] = before;
         g.player_interp.curr[slot] = next;
         g.player_interp.elapsed[slot] = 0.0f;
         /* First time we see this player with a callsign — show join notice */
