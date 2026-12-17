@@ -281,8 +281,20 @@ static input_replay_frame_t *net_replay_frame_at(int offset) {
     return &g.net_replay[index];
 }
 
+static uint32_t predicted_launch_tick, confirmed_launch_tick;
+
+/* An optimistic launch starts moving before the server leaves the berth.
+ * Compare equal flight ages first, then recover half a tick per server tick. */
+static uint32_t replay_drift_tick(uint32_t snapshot) {
+    if (!confirmed_launch_tick) return snapshot;
+    uint32_t delay = confirmed_launch_tick - predicted_launch_tick;
+    uint32_t recovered = (snapshot - confirmed_launch_tick) / 2;
+    return recovered >= delay ? snapshot : snapshot - (delay - recovered);
+}
+
 /* Steering is keyed by input sequence and survives a position clock rebase. */
 static void net_reset_position_replay(void) {
+    predicted_launch_tick = confirmed_launch_tick = 0;
     g.net_prediction_tick = 0;
     g.net_prediction_tick_valid = false;
     g.net_launch_pose_pending = false;
@@ -349,13 +361,14 @@ static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
 
 static int net_replay_first_unapplied(const NetPlayerState *state) {
     uint32_t age = state->server_tick - state->input_tick_ack;
+    uint32_t drift_tick = replay_drift_tick(state->server_tick);
     int coast = -1;
     for (int i = g.net_replay_applied; i < g.net_replay_count; i++) {
         const input_replay_frame_t *frame = net_replay_frame_at(i);
         /* Acknowledging an idle command cannot cover drift beyond the snapshot. */
         if (!replay_frame_has_motion(frame) && !frame->intent.tractor_hold &&
             !frame->intent.mine) {
-            if (coast < 0 && replay_tick_after(frame->tick, state->server_tick))
+            if (coast < 0 && replay_tick_after(frame->tick, drift_tick))
                 coast = i;
             continue;
         }
@@ -983,6 +996,9 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
         return false;
     if (net_replay_missing_prefix(server_tick, first_after)) return false;
     int first_tick = first_after;
+    uint32_t drift_tick = replay_drift_tick(server_tick);
+    if (drift_tick != server_tick) first_after = net_replay_first_after(drift_tick);
+    else confirmed_launch_tick = 0;
     if (use_input_clock && state->input_seq_ack && state->input_tick_ack &&
         !replay_tick_after(state->input_tick_ack, server_tick) &&
         !sp->autopilot_mode && !sp->docking_approach &&
@@ -995,7 +1011,8 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
     net_local_tow_replay_guard_t tow_guard;
     net_local_tow_replay_guard_capture(&tow_guard, sp);
     apply_authoritative_local_motion(state, sp);
-    uint32_t last_tick = server_tick;
+    /* Keep the next predicted step contiguous even if confirmation overtook it. */
+    uint32_t last_tick = drift_tick;
     int replay_count = (int)g.net_replay_count;
     vec2 coast = sp->ship->vel;
     float live_boost_timer = sp->boost_hold_timer;
@@ -1005,7 +1022,7 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
         frame->position_before = sp->ship->pos;
         sp->input = replay_player_input(&frame->intent);
         sp->boost_hold_timer = frame->boost_hold_timer;
-        if (!replay_tick_after(frame->tick, server_tick)) {
+        if (!replay_tick_after(frame->tick, drift_tick)) {
             /* The snapshot includes base drift. Advance the additional input
              * displacement over one way of the pending round trip. */
             float drag = ship_hull_def(sp->ship)->drag;
@@ -1026,7 +1043,7 @@ static bool net_replay_reconcile_player(const NetPlayerState *state,
     net_adopt_local_tow_prediction(0.0f);
     g.world.events = saved_events;
 
-    g.net_prediction_tick = last_tick;
+    g.net_prediction_tick = *out_replayed ? last_tick : server_tick;
     g.net_prediction_tick_valid = true;
     int consumed = replay_count - *out_replayed;
     /* Keep contiguous tick coverage when the input ACK advances faster
@@ -1966,6 +1983,7 @@ void net_predict_launch(uint16_t action_id) {
         .angle = sp->ship->angle
     };
     if (!start_launch_motion(sp)) return;
+    predicted_launch_tick = g.net_prediction_tick;
     pending_launch.id = action_id;
     pending_launch.awaiting_flight_pose = true;
     float rtt = fmaxf(g.net_last_ping_rtt, g.net_last_ack_rtt);
@@ -4117,6 +4135,11 @@ void apply_remote_player_state(const NetPlayerState* state) {
             }
             pending_launch.id = 0;
         }
+        if (!state_docked && pending_launch.awaiting_flight_pose &&
+            replay_tick_after(state->server_tick, predicted_launch_tick) &&
+            state->server_tick - predicted_launch_tick <= NET_REPLAY_FRAME_CAP &&
+            g.net_prediction_tick - predicted_launch_tick == g.net_replay_count)
+            confirmed_launch_tick = state->server_tick;
         pending_launch.awaiting_flight_pose = false;
         if (state_docked && (sp->docked || state->has_input_tick_ack ||
                              g.action_predict_timer <= 0.0f)) {
@@ -4159,9 +4182,9 @@ void apply_remote_player_state(const NetPlayerState* state) {
         float dy = target_y - sp->ship->pos.y;
         float dist_sq = dx * dx + dy * dy;
         float correction_dist = sqrtf(dist_sq);
-        /* Compare both ships at the snapshot tick, before the next input. */
+        /* Compare positions at the same flight age, before the next input. */
         const input_replay_frame_t *next =
-            net_replay_frame_for_tick(state->server_tick + 1u);
+            net_replay_frame_for_tick(replay_drift_tick(state->server_tick) + 1u);
         vec2 predicted = next ? next->position_before : before_pos;
         float prediction_error = v2_len(v2_sub(predicted, v2(target_x, target_y)));
         if (prediction_error > g.net_motion.max_prediction_error)

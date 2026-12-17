@@ -5215,6 +5215,42 @@ int signal_smoke_heading_rebase_check(void) {
     return result;
 }
 
+static bool smoke_launch_drift(NetPlayerState pose, NetPlayerShipState ship) {
+    net_reset_local_input_stream();
+    apply_remote_player_state(&pose);
+    apply_remote_player_ship(&ship);
+    net_predict_launch(15);
+    ship_t *body = LOCAL_PLAYER.ship;
+    if (LOCAL_PLAYER.docked) return false;
+    pose.flags = 0;
+    pose.vx = body->vel.x;
+    pose.vy = body->vel.y;
+    pose.angle = body->angle;
+    pose.x += 3.0f;
+    LOCAL_PLAYER.input = (input_intent_t){0};
+    for (int pass = 0; pass < 2; ++pass) {
+        int steps = pass ? 12 : 105;
+        for (int i = 0; i < steps; ++i) {
+            net_replay_record_prediction(&LOCAL_PLAYER.input, SIM_DT);
+            world_sim_step_player_only(&g.world, g.local_player_slot, SIM_DT);
+        }
+        vec2 expected = body->pos;
+        vec2 velocity = body->vel;
+        pose.server_tick += pass ? 12 : 120;
+        if (pass) {
+            pose.input_seq_ack = 1;
+            pose.input_tick_ack = 100;
+            pose.x += pose.vx * 12 * SIM_DT;
+            pose.y += pose.vy * 12 * SIM_DT;
+        } else expected.x += 3.0f;
+        apply_remote_player_state(&pose);
+        if (v2_len(v2_sub(body->pos, expected)) > (pass ? 8.0f : 0.1f) ||
+            v2_len(v2_sub(body->vel, velocity)) > (pass ? 12.0f : 0.1f) ||
+            g.net_replay_count != (pass ? 99 : 105)) return false;
+    }
+    return !g.net_motion.total_snap_samples;
+}
+
 static bool smoke_predicted_launch(void) {
     server_player_t *sp = &LOCAL_PLAYER;
     NetPlayerState berth = {
@@ -5266,6 +5302,7 @@ static bool smoke_predicted_launch(void) {
     apply_remote_player_ship(&ship);
     if (!sp->docked || g.net_launch_pose_pending) return false;
 
+    NetPlayerState docked_pose = berth;
     berth.server_tick = 112;
     apply_remote_player_state(&berth);
     g.camera_pos = v2(berth.x + 160.0f, berth.y);
@@ -5277,7 +5314,8 @@ static bool smoke_predicted_launch(void) {
     berth.server_tick = 113;
     berth.vx = 95.0f;
     apply_remote_player_state(&berth);
-    return !net_launch_unconfirmed() && v2_dist_sq(g.camera_pos, tracking) < 0.001f;
+    return !net_launch_unconfirmed() && v2_dist_sq(g.camera_pos, tracking) < 0.001f &&
+           smoke_launch_drift(docked_pose, ship);
 }
 
 static int smoke_run_dock_state_ordering(void) {
