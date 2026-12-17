@@ -2490,8 +2490,6 @@ TEST(test_chain_log_fragment_lifecycle_e2e) {
     w->players[0].ship->pos = v2(a->pos.x + 5000.0f, a->pos.y);
 
     uint64_t mid = w->stations[0].chain_event_count;
-    /* step_leashed_fragments runs when tractor_hold is off. The
-     * band-snap branch fires when fragment distance > 1.5 * tractor_range. */
     w->players[0].input.tractor_hold = false;
     world_sim_step(w, 1.0f / 120.0f);
 

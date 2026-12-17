@@ -431,6 +431,11 @@ TEST(test_ship_tow_release_is_body_agnostic) {
     ASSERT_EQ_FLOAT(fragment_vel.y, pod_vel.y, 0.001f);
     ASSERT_EQ_FLOAT(fragment_vel.x, 110.0f, 0.001f);
     ASSERT_EQ_FLOAT(fragment_vel.y, -5.0f, 0.001f);
+
+    ship.vel = v2(600.0f, 0.0f);
+    ship_release_body_tow(&ship, body_pos, &pod_vel);
+    ASSERT_EQ_FLOAT(pod_vel.x, ASTEROID_MAX_SPEED, 0.01f);
+    ASSERT_EQ_FLOAT(pod_vel.y, 0.0f, 0.001f);
 }
 
 TEST(test_hex_pod_mass_hardpoints_and_polygon_are_shape_aware) {

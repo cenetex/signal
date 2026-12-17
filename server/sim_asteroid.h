@@ -12,6 +12,7 @@
 
 /* Asteroid API — called from world_sim_step and NPC code */
 void sim_step_asteroid_dynamics(world_t *w, float dt);
+void sim_limit_asteroid_speeds(world_t *w);
 void maintain_asteroid_field(world_t *w, float dt);
 void step_fracture_claims(world_t *w);
 bool submit_fracture_claim(world_t *w, int player_id, uint32_t fracture_id,
