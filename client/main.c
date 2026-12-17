@@ -5073,7 +5073,7 @@ static int smoke_delayed_clock_updates(void) {
     if (g.net_motion.authority_angle == pose.angle &&
         g.net_last_server_tick == 1048 && g.net_prediction_tick == 1048 &&
         g.net_replay_count == 47 && !g.net_motion.total_snap_samples &&
-        net_prediction_frame_time(SIM_DT) > 0.0f)
+        net_prediction_frame_time(SIM_DT, false) > 0.0f)
         result |= 256;
     g.net_time = time;
     pose.server_tick = 999;
@@ -5166,7 +5166,7 @@ static bool smoke_paced_flight(unsigned hz) {
     g.net_input_seq = 1;
     for (unsigned frame = 1; frame <= 720; ++frame) {
         g.net_time = start + frame * SIM_DT;
-        accumulator += net_prediction_frame_time(SIM_DT);
+        accumulator += net_prediction_frame_time(SIM_DT, false);
         while (accumulator >= SIM_DT) {
             net_replay_record_prediction(&forward, SIM_DT);
             accumulator -= SIM_DT;
@@ -5202,9 +5202,10 @@ static bool smoke_corrected_forward_flight(void) {
     }
     float start = g.net_time;
     g.net_time += 0.625f;
-    bool held = net_prediction_frame_time(SIM_DT) == 0.0f;
+    bool held = net_prediction_frame_time(SIM_DT, false) == 0.0f &&
+                net_prediction_frame_time(SIM_DT, true) > 0.0f;
     net_observe_server_tick(pose.server_tick);
-    bool resumed = net_prediction_frame_time(SIM_DT) > 0.0f;
+    bool resumed = net_prediction_frame_time(SIM_DT, false) > 0.0f;
     g.net_time = start;
     if (!held || !resumed) return false;
     pose.x -= 20.0f;
@@ -6454,7 +6455,7 @@ static void frame(void) {
 
     death_cinematic_update_clock();
     double simulation_started = gameplay_observability_phase_begin();
-    advance_simulation_frame(net_prediction_frame_time(frame_dt));
+    advance_simulation_frame(net_prediction_frame_time(frame_dt, net_is_loopback()));
     /* sim_step samples station interactions after this frame's input send. */
     if (gameplay_ready &&
         (g.pending_net_action == NET_ACTION_DOCK ||

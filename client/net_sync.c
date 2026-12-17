@@ -245,14 +245,14 @@ static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
     return true;
 }
 
-static bool server_motion_stalled(void) {
-    return g.net_authority_enabled && !g.local_server.active &&
+static bool server_motion_stalled(bool loopback) {
+    return !loopback && g.net_authority_enabled && !g.local_server.active &&
            g.net_local_state_ready && g.net_last_server_tick &&
            g.net_time - fmaxf(local_pose_time, g.net_last_server_tick_time) >=
                ASTEROID_RENDER_CORRECTION_SEC;
 }
 
-float net_prediction_frame_time(float frame_dt) {
+float net_prediction_frame_time(float frame_dt, bool loopback) {
     if (!g.net_authority_enabled || g.local_server.active || !g.net_local_state_ready ||
         !g.net_prediction_tick_valid || !g.net_last_server_tick ||
         g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS ||
@@ -266,7 +266,7 @@ float net_prediction_frame_time(float frame_dt) {
             return frame_dt;
         return frame_dt * (1.0f - 0.5f * net_prediction_latency_blend());
     }
-    if (server_motion_stalled()) return 0.0f;
+    if (server_motion_stalled(loopback)) return 0.0f;
     float age = g.net_time - g.net_last_server_tick_time;
     if (age < 0) return frame_dt;
     float lead = (int32_t)(g.net_prediction_tick - g.net_last_server_tick) -
@@ -1941,7 +1941,7 @@ void net_adopt_local_tow_prediction(float dt) {
 
 void net_advance_asteroid_interpolation(float dt) {
     /* Sparse rock updates are normal. Silence from the entire server is not. */
-    if (server_motion_stalled()) return;
+    if (server_motion_stalled(net_is_loopback())) return;
     if (!isfinite(dt) || dt <= 0.0f) return;
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         asteroid_t *curr = &g.asteroid_interp.curr[i];
@@ -4114,7 +4114,7 @@ void net_step_local_render_offset(float dt, float ahead) {
         return;
     }
 
-    if (!g.net_launch_pose_pending && server_motion_stalled()) {
+    if (!g.net_launch_pose_pending && server_motion_stalled(net_is_loopback())) {
         g.net_motion.render_forward = previous;
         return;
     }
