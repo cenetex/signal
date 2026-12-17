@@ -47,7 +47,7 @@ void net_observe_server_tick(uint32_t server_tick);
 void net_advance_docked_clock(void);
 void net_predict_launch(uint16_t action_id);
 bool net_launch_unconfirmed(void);
-void net_finish_launch(uint16_t action_id, bool accepted);
+void net_finish_launch(uint16_t action_id, uint8_t action, bool accepted);
 void net_expire_launch(void);
 void net_note_dock_transition(uint32_t server_tick);
 void net_frame_camera_on_undock(const server_player_t *sp);

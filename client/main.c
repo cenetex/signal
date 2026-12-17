@@ -5220,8 +5220,11 @@ static bool smoke_predicted_launch(void) {
     apply_remote_player_ship(&ship);
     on_remote_action_result(9, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 101);
     if (sp->docked || !net_launch_unconfirmed() || sp->ship->vel.x != 30.0f) return false;
+    g.net_turn.edge_seq = 3;
+    g.net_replay_count = 1;
     on_remote_action_result(10, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 102);
     if (!sp->docked || net_launch_unconfirmed() || g.net_launch_pose_pending ||
+        g.net_turn.edge_seq || g.net_replay_count ||
         sp->ship->pos.x != berth.x || sp->ship->vel.x != 0.0f) return false;
     net_predict_launch(11);
     on_remote_action_ack(11, 0, NET_ACTION_ACK_REJECTED, NET_ACTION_LAUNCH);
@@ -5235,10 +5238,17 @@ static bool smoke_predicted_launch(void) {
     net_predict_launch(13);
     sp->ship->vel.x = 32.0f;
     on_remote_action_result(13, 0, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 110);
+    apply_remote_player_ship(&ship);
+    if (sp->docked) return false;
     ship.docked = false;
     apply_remote_player_ship(&ship);
     apply_remote_player_state(&berth);
-    return !sp->docked && !net_launch_unconfirmed() && sp->ship->vel.x == 32.0f;
+    if (sp->docked || net_launch_unconfirmed() || sp->ship->vel.x != 32.0f)
+        return false;
+    on_remote_action_result(14, 0, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 111);
+    ship.docked = true;
+    apply_remote_player_ship(&ship);
+    return sp->docked && !g.net_launch_pose_pending;
 }
 
 static int smoke_run_dock_state_ordering(void) {
@@ -5579,7 +5589,7 @@ static void on_remote_action_ack(uint16_t action_id, uint16_t input_seq,
             LOCAL_PLAYER.docked ? 1 : 0,
             g.station_balance);
     if (action == NET_ACTION_LAUNCH && status == NET_ACTION_ACK_REJECTED)
-        net_finish_launch(action_id, false);
+        net_finish_launch(action_id, action, false);
     if (status == NET_ACTION_ACK_REJECTED && action != NET_ACTION_NONE)
         g.action_predict_timer = 0.0f;
 }
@@ -5607,8 +5617,7 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_anchor_prediction_tick(g.net_last_server_tick, false);
         }
     }
-    if (action == NET_ACTION_LAUNCH)
-        net_finish_launch(action_id, status == NET_ACTION_RESULT_OK);
+    net_finish_launch(action_id, action, status == NET_ACTION_RESULT_OK);
     if (net_commission_hull(action) != HULL_CLASS_COUNT) {
         if (status == NET_ACTION_RESULT_OK)
             set_notice("Commissioned %s.", ship_loadout_name(

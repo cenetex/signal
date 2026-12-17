@@ -1909,6 +1909,7 @@ static bool awaiting_berth_pose;
 static struct {
     uint16_t id;
     float expires;
+    bool awaiting_flight_pose;
     NetPlayerState berth;
 } pending_launch;
 
@@ -1947,6 +1948,7 @@ void net_predict_launch(uint16_t action_id) {
     };
     if (!start_launch_motion(sp)) return;
     pending_launch.id = action_id;
+    pending_launch.awaiting_flight_pose = true;
     float rtt = fmaxf(g.net_last_ping_rtt, g.net_last_ack_rtt);
     pending_launch.expires = g.net_time + clampf(3.0f * rtt, 2.5f, 10.0f);
     sp->docked = false;
@@ -1955,17 +1957,25 @@ void net_predict_launch(uint16_t action_id) {
     net_frame_camera_on_undock(sp);
 }
 
-void net_finish_launch(uint16_t action_id, bool accepted) {
-    if (!action_id || action_id != pending_launch.id) return;
+void net_finish_launch(uint16_t action_id, uint8_t action, bool accepted) {
+    if (action == NET_ACTION_DOCK && accepted && pending_launch.awaiting_flight_pose) {
+        pending_launch.id = 0;
+        pending_launch.awaiting_flight_pose = false;
+        g.net_launch_pose_pending = false;
+        return;
+    }
+    if (action != NET_ACTION_LAUNCH || !action_id || action_id != pending_launch.id)
+        return;
     pending_launch.id = 0;
     if (accepted) return;
+    pending_launch.awaiting_flight_pose = false;
     g.action_predict_timer = 0.0f;
     accept_docked_local_player_state(&pending_launch.berth, &LOCAL_PLAYER);
 }
 
 void net_expire_launch(void) {
     if (pending_launch.id && g.net_time >= pending_launch.expires)
-        net_finish_launch(pending_launch.id, false);
+        net_finish_launch(pending_launch.id, NET_ACTION_LAUNCH, false);
 }
 
 void net_note_dock_transition(uint32_t server_tick) {
@@ -1978,6 +1988,7 @@ void net_note_dock_transition(uint32_t server_tick) {
 
 void net_reset_local_input_stream(void) {
     pending_launch.id = 0;
+    pending_launch.awaiting_flight_pose = false;
     last_local_pose_tick = 0;
     direct_tick = 0;
     dock_transition_tick = 0;
@@ -4087,6 +4098,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             }
             pending_launch.id = 0;
         }
+        pending_launch.awaiting_flight_pose = false;
         if (state_docked && (sp->docked || state->has_input_tick_ack ||
                              g.action_predict_timer <= 0.0f)) {
             accept_docked_local_player_state(state, sp);
@@ -4342,7 +4354,8 @@ void apply_remote_player_ship(const NetPlayerShipState* state) {
         sp->docked = false;
         sp->docking_approach = false;
         sync_local_undocked_dock_proximity(sp);
-    } else if (!pending_launch.id && (sp->docked || g.action_predict_timer <= 0.0f)) {
+    } else if (!pending_launch.awaiting_flight_pose &&
+               (sp->docked || g.action_predict_timer <= 0.0f)) {
         if (!sp->docked && dock_transition_tick) awaiting_berth_pose = true;
         sp->docked = true;
         sp->current_station = (int)state->current_station;
@@ -4562,6 +4575,7 @@ void on_remote_death(uint8_t player_id, float pos_x, float pos_y,
                      uint8_t respawn_station, float respawn_fee) {
     if ((int)player_id != g.local_player_slot) return;
     pending_launch.id = 0;
+    pending_launch.awaiting_flight_pose = false;
     net_replay_reset();
     g.net_reconcile.death_respawn_events++;
     const world_t *authority =
