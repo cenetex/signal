@@ -50,6 +50,7 @@ static struct {
     char server_hash[12];
     NetProtocolInfo protocol_info;
     bool protocol_info_ready;
+    bool awaiting_rejoin_slot;
     bool protocol_incompatible;
     bool gameplay_ready;
     uint8_t legacy_recovery_offer_id[LEGACY_RECOVERY_OFFER_ID_SIZE];
@@ -470,6 +471,7 @@ static void reject_protocol_info(const NetProtocolInfo *observed,
     if (net_state.protocol_incompatible) return;
     net_state.protocol_incompatible = true;
     net_state.protocol_info_ready = false;
+    net_state.awaiting_rejoin_slot = false;
     net_state.gameplay_ready = false;
     memset(&net_state.protocol_info, 0,
            sizeof(net_state.protocol_info));
@@ -571,6 +573,7 @@ static bool net_message_send_ready(const uint8_t *data, int len) {
 
 static void reset_protocol_negotiation_state(void) {
     net_state.protocol_info_ready = false;
+    net_state.awaiting_rejoin_slot = false;
     net_state.protocol_incompatible = false;
     net_state.gameplay_ready = false;
     memset(&net_state.protocol_info, 0,
@@ -1290,6 +1293,12 @@ static void handle_message(const uint8_t* data, int len) {
         }
         return;
     }
+    if (!net_loopback_active && !net_state.protocol_info_ready &&
+        !net_state.awaiting_rejoin_slot && net_state.local_id == 0xFF &&
+        data[0] == NET_MSG_REJOIN && len == 1) {
+        net_state.awaiting_rejoin_slot = true;
+        return;
+    }
     if (data[0] == NET_MSG_JOIN &&
         (len != 2 || data[1] >= NET_MAX_PLAYERS)) {
         reject_protocol_info(NULL, "invalid join assignment");
@@ -1297,7 +1306,7 @@ static void handle_message(const uint8_t* data, int len) {
     }
     if (!net_state.protocol_info_ready &&
         data[0] == NET_MSG_PROTOCOL_INFO &&
-        !net_loopback_active &&
+        !net_loopback_active && !net_state.awaiting_rejoin_slot &&
         net_state.local_id == 0xFF) {
         reject_protocol_info(
             NULL, "protocol info before join assignment");
@@ -1306,7 +1315,7 @@ static void handle_message(const uint8_t* data, int len) {
     if (!net_state.protocol_info_ready &&
         data[0] != NET_MSG_PROTOCOL_INFO) {
         bool initial_join =
-            data[0] == NET_MSG_JOIN &&
+            data[0] == NET_MSG_JOIN && !net_state.awaiting_rejoin_slot &&
             net_state.local_id == 0xFF;
         if (!initial_join) {
             reject_protocol_info(
@@ -1407,6 +1416,12 @@ static void handle_message(const uint8_t* data, int len) {
         {
             uint8_t id = data[1];
             if (net_state.local_id == 0xFF) {
+                if (net_state.awaiting_rejoin_slot &&
+                    !net_state.pubkey_proof.proof_admitted) {
+                    reject_protocol_info(NULL, "rejoin assignment before proof");
+                    return;
+                }
+                net_state.awaiting_rejoin_slot = false;
                 net_state.local_id = id;
                 printf("[net] assigned player id %d\n", id);
             } else if (id != net_state.local_id) {
