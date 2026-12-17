@@ -6921,7 +6921,8 @@ void signal_mobile_key(int action, int down) {
 
     if (down) {
         g_mobile_virtual_key_down[kc] = true;
-        if (!g.input.key_down[kc]) {
+        /* Each Use tap is an edge, even before the previous tap's delayed keyup. */
+        if (!g.input.key_down[kc] || kc == SAPP_KEYCODE_E) {
             g.input.key_pressed[kc] = true;
             if (kc == SAPP_KEYCODE_SPACE) input_tractor_key_down();
         }

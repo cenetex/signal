@@ -4234,6 +4234,24 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('touch re-dock works before the launch tap releases', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await page.goto(addQueryParam(smokeUrl({ singleplayer: true }), 'touch', '1'));
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    const use = (down: number) => page.evaluate(down => {
+      const mod = (window as unknown as { Module: { _signal_mobile_key(action: number, down: number): void } }).Module;
+      mod._signal_mobile_key(7, down);
+    }, down);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await use(1);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await expect(page.locator('[data-control="use"]')).toBeEnabled();
+    await use(1);
+    await use(0);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('touch controls keep stable slots while enabling contextual mobile actions', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await page.setViewportSize({ width: 390, height: 760 });
