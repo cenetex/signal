@@ -54,6 +54,8 @@
 
 static remote_clock_t playback_clock;
 static remote_path_t pilot_paths[NET_MAX_PLAYERS];
+static remote_path_t npc_paths[MAX_NPC_SHIPS];
+static remote_path_t pod_paths[MAX_CARGO_PODS];
 static float station_ring_correction[MAX_STATIONS][MAX_ARMS];
 static bool station_ring_have_snapshot[MAX_STATIONS];
 static remote_receipt_cache_t remote_pending_receipts;
@@ -1240,11 +1242,33 @@ static void asteroid_note_authoritative_motion(
     g.asteroid_interp.snapshot_valid[slot] = same_identity || tow_driven;
 }
 
+static void npc_playback_update(int slot, uint32_t tick) {
+    const client_npc_render_state_t *npc = &g.npc_interp.curr[slot];
+    const client_npc_render_state_t *prev = &g.npc_interp.prev[slot];
+    remote_path_t *path = &npc_paths[slot];
+    if (!prev->active || prev->worker_id != npc->worker_id) path->count = 0;
+    if (!npc->active || !tick) {
+        path->count = 0;
+        return;
+    }
+    remote_pose_t pose = {tick, npc->pos, npc->vel, npc->angle};
+    remote_path_push(path, &playback_clock, pose, NPC_RENDER_EXTRAPOLATE_MAX_SEC, false);
+}
+
 static client_npc_render_state_t npc_render_state_at(int slot, float elapsed) {
     const client_npc_render_state_t *prev = &g.npc_interp.prev[slot];
     const client_npc_render_state_t *curr = &g.npc_interp.curr[slot];
     client_npc_render_state_t out = *curr;
     if (!curr->active) return out;
+
+    if (npc_paths[slot].count) {
+        remote_pose_t pose = remote_path_sample(
+            &npc_paths[slot], &playback_clock, NPC_RENDER_EXTRAPOLATE_MAX_SEC);
+        out.pos = pose.pos;
+        out.vel = pose.vel;
+        out.angle = pose.angle;
+        return out;
+    }
 
     out.pos.x += curr->vel.x * elapsed;
     out.pos.y += curr->vel.y * elapsed;
@@ -1362,11 +1386,41 @@ static void cargo_pod_predict_motion(cargo_pod_t *out, float elapsed, bool free_
     }
 }
 
+static bool remote_pod_tow(const cargo_pod_t *pod) {
+    return pod->tractor.kind == TRACTOR_SOURCE_NPC ||
+        (cargo_pod_has_player_tractor(pod) &&
+         cargo_pod_player_tractor(pod) != g.local_player_slot);
+}
+
+static void pod_playback_update(int idx, uint32_t tick) {
+    const cargo_pod_t *pod = &g.cargo_pod_interp.curr[idx];
+    const cargo_pod_t *prev = &g.cargo_pod_interp.prev[idx];
+    remote_path_t *path = &pod_paths[idx];
+    if (!prev->active || prev->kind != pod->kind ||
+        prev->commodity != pod->commodity || prev->shipment_id != pod->shipment_id)
+        path->count = 0;
+    if (!tick || !remote_pod_tow(pod)) {
+        path->count = 0;
+        return;
+    }
+    remote_pose_t pose = {tick, pod->pos, pod->vel, pod->rotation};
+    remote_path_push(path, &playback_clock, pose, CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC, false);
+}
+
 static cargo_pod_t cargo_pod_render_state_at(int slot, float elapsed) {
     const cargo_pod_t *prev = &g.cargo_pod_interp.prev[slot];
     const cargo_pod_t *curr = &g.cargo_pod_interp.curr[slot];
     cargo_pod_t out = *curr;
     if (!curr->active) return out;
+
+    if (pod_paths[slot].count && remote_pod_tow(curr)) {
+        remote_pose_t pose = remote_path_sample(
+            &pod_paths[slot], &playback_clock, CARGO_POD_RENDER_EXTRAPOLATE_MAX_SEC);
+        out.pos = pose.pos;
+        out.vel = pose.vel;
+        out.rotation = pose.angle;
+        return out;
+    }
 
     cargo_pod_predict_motion(&out, elapsed, cargo_pod_free_motion(curr));
 
@@ -1617,6 +1671,7 @@ void net_advance_npc_interpolation(float dt) {
             prev->active = false;
             continue;
         }
+        if (npc_paths[i].count) remote_path_advance(&npc_paths[i], dt);
         float elapsed = g.npc_interp.elapsed[i] + dt;
         g.npc_interp.elapsed[i] = clampf(
             elapsed, 0.0f, NPC_RENDER_EXTRAPOLATE_MAX_SEC);
@@ -1654,6 +1709,7 @@ void net_advance_cargo_pod_interpolation(float dt) {
             prev->active = false;
             continue;
         }
+        if (pod_paths[i].count) remote_path_advance(&pod_paths[i], dt);
         float elapsed = g.cargo_pod_interp.elapsed[i] + dt;
         g.cargo_pod_interp.elapsed[i] = clampf(
             elapsed, 0.0f, cargo_pod_free_motion(curr) ?
@@ -1729,6 +1785,8 @@ void net_reset_local_input_stream(void) {
 void reset_remote_dynamic_sync(void) {
     playback_clock = (remote_clock_t){0};
     memset(pilot_paths, 0, sizeof(pilot_paths));
+    memset(npc_paths, 0, sizeof(npc_paths));
+    memset(pod_paths, 0, sizeof(pod_paths));
     memset(&g.player_interp, 0, sizeof(g.player_interp));
     g.player_interp.interval = 0.1f;
     net_reset_local_input_stream();
@@ -2064,6 +2122,7 @@ void apply_remote_npcs(const NetNpcState* npcs, int count) {
         n->home_station = (npcs[i].home_station == 0xFFu)
             ? -1 : (int)npcs[i].home_station;
         n->worker_id = npcs[i].worker_id;
+        npc_playback_update(idx, npcs[i].server_tick);
         if (motion_changed)
             g.net_reconcile.npc_motion_samples++;
     }
@@ -2072,6 +2131,7 @@ void apply_remote_npcs(const NetNpcState* npcs, int count) {
         if (!received[i] && g.npc_interp.curr[i].active) {
             npc_interp_begin_update(i);
             g.npc_interp.curr[i].active = false;
+            npc_paths[i].count = 0;
         }
     }
 
@@ -2103,6 +2163,7 @@ void apply_remote_npc_motion(const NetNpcMotionState* npcs, int count) {
         n->vel.x = npcs[i].vx;
         n->vel.y = npcs[i].vy;
         n->angle = npcs[i].angle;
+        npc_playback_update(idx, npcs[i].server_tick);
     }
 
     /* Visibility and identity stay owned by full WORLD_NPCS records. */
@@ -2125,6 +2186,7 @@ void apply_remote_npc_pos(const NetNpcPosState* npcs, int count) {
         }
         n->pos.x = npcs[i].x;
         n->pos.y = npcs[i].y;
+        npc_playback_update(idx, npcs[i].server_tick);
     }
 }
 
@@ -2147,6 +2209,7 @@ void apply_remote_npc_pose(const NetNpcPoseState* npcs, int count) {
         n->pos.x = npcs[i].x;
         n->pos.y = npcs[i].y;
         n->angle = npcs[i].angle;
+        npc_playback_update(idx, npcs[i].server_tick);
     }
 }
 
@@ -2170,6 +2233,7 @@ void apply_remote_npc_linear(const NetNpcLinearState* npcs, int count) {
         n->pos.y = npcs[i].y;
         n->vel.x = npcs[i].vx;
         n->vel.y = npcs[i].vy;
+        npc_playback_update(idx, npcs[i].server_tick);
     }
 }
 
@@ -2779,6 +2843,7 @@ void apply_remote_cargo_pods(const NetCargoPodState* received, int count) {
         pod->tow_hardpoint_tag = received[i].tow_hardpoint_tag <=
                 CARGO_POD_HARDPOINT_COUNT
             ? received[i].tow_hardpoint_tag : 0;
+        pod_playback_update(idx, received[i].server_tick);
         seen[idx] = true;
     }
     if (replacement_snapshot) {
@@ -2786,6 +2851,7 @@ void apply_remote_cargo_pods(const NetCargoPodState* received, int count) {
             if (seen[i] || !g.cargo_pod_interp.curr[i].active) continue;
             cargo_pod_interp_begin_update(i);
             g.cargo_pod_interp.curr[i].active = false;
+            pod_paths[i].count = 0;
             tow_relevance_changed = true;
         }
     }
@@ -2803,6 +2869,7 @@ void apply_remote_cargo_pod_remove(const uint8_t* indices, int count) {
         if (idx >= MAX_CARGO_PODS) continue;
         cargo_pod_interp_begin_update(idx);
         g.cargo_pod_interp.curr[idx].active = false;
+        pod_paths[idx].count = 0;
     }
     if (g.tow_snapshot_received)
         net_reproject_tow_snapshot();
@@ -2824,6 +2891,7 @@ void apply_remote_cargo_pod_motion(const NetCargoPodMotionState* received,
         pod->pos = v2(received[i].pos_x, received[i].pos_y);
         pod->vel = v2(received[i].vel_x, received[i].vel_y);
         pod->rotation = received[i].rotation;
+        pod_playback_update(idx, received[i].server_tick);
     }
 }
 
@@ -2840,6 +2908,7 @@ void apply_remote_cargo_pod_linear(const NetCargoPodLinearState* received,
         cargo_pod_interp_begin_update(idx);
         pod->pos = v2(received[i].pos_x, received[i].pos_y);
         pod->vel = v2(received[i].vel_x, received[i].vel_y);
+        pod_playback_update(idx, received[i].server_tick);
     }
 }
 
@@ -3170,6 +3239,9 @@ static void net_reproject_tow_snapshot(void) {
     for (int i = 0; i < MAX_CARGO_PODS; i++) {
         cargo_pod_t *curr = &g.cargo_pod_interp.curr[i];
         float elapsed = g.cargo_pod_interp.elapsed[i];
+        if (old_binding[i].kind != curr->tractor.kind ||
+            old_binding[i].source_index != curr->tractor.source_index)
+            pod_paths[i].count = 0;
         if (!curr->active || elapsed <= 0.0f || old_binding[i].kind == curr->tractor.kind)
             continue;
         tractor_binding_t binding = curr->tractor;

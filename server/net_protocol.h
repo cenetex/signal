@@ -3958,7 +3958,7 @@ static inline void serialize_one_npc_linear_q(uint8_t *p,
         &p[7], asteroid_motion_q_encode(vel.y, NPC_MOTION_Q_VEL_SCALE));
 }
 
-#define NPC_MOTION_NET_REPEAT_TICKS 240u /* ~0.5 Hz minimum eligibility */
+#define NPC_MOTION_NET_REPEAT_TICKS 240u /* distant ships */
 #define NPC_STATUS_NET_REPEAT_TICKS 240u /* ~0.5 Hz visual status refresh */
 #define NPC_MOTION_PREDICT_ERROR_SQ (32.0f * 32.0f)
 #define NPC_MOTION_VEL_ERROR_SQ (8.0f * 8.0f)
@@ -3974,6 +3974,23 @@ static inline float npc_motion_angle_delta(float a, float b) {
     if (d < 0.0f) d = -d;
     if (d > 3.14159265358979323846f) d = two_pi - d;
     return d;
+}
+
+static inline bool npc_near_motion_due(const server_player_t *sp, uint8_t index,
+                                        vec2 pos, vec2 vel, float angle,
+                                        uint32_t tick) {
+    if (!sp || !sp->ship || !sp->replication || index >= MAX_NPC_SHIPS ||
+        v2_dist_sq(sp->ship->pos, pos) > 600.0f * 600.0f) return false;
+    const server_replication_t *r = sp->replication;
+    uint32_t last = r->npc_motion_sent_tick[index];
+    uint32_t age = tick - last;
+    if (!last) return true;
+    vec2 expected = v2_add(r->npc_motion_sent_pos[index],
+                           v2_scale(r->npc_motion_sent_vel[index], age * SIM_DT));
+    return v2_dist_sq(expected, pos) >= 6.0f * 6.0f ||
+           v2_dist_sq(r->npc_motion_sent_vel[index], vel) >= 4.0f * 4.0f ||
+           npc_motion_angle_delta(r->npc_motion_sent_angle[index], angle) >= 0.20f ||
+           (age >= 120 && v2_len_sq(vel) > 0.0f);
 }
 
 static inline bool npc_motion_should_send(

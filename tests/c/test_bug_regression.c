@@ -26,6 +26,40 @@ static bool bug_test_spawn_towed_exact_pod(world_t *w,
     return world_cargo_pod_set_player_tractor(w, pod_idx, (int)sp->id);
 }
 
+TEST(test_remote_playback_nearby_drone_priority) {
+    SERVER_PLAYER_DECL(sp);
+    vec2 vel = v2(10, 0);
+    npc_motion_note_sent(&sp, 3, 1, v2(10, 0), vel, 0, 100);
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0.3f, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), v2(0, 0), 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(20, 0), vel, 0, 220));
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(700, 0), vel, 0, 220));
+}
+
+TEST(test_remote_playback_tow_sparse_coast) {
+    remote_clock_t clock = {0};
+    remote_path_t ship = {0}, pod = {0};
+    for (int frame = 0; frame <= 240; frame++) {
+        if (frame) remote_clock_advance(&clock, SIM_DT);
+        remote_path_advance(&ship, SIM_DT);
+        remote_path_advance(&pod, SIM_DT);
+        if (frame % 12 == 0) {
+            remote_pose_t pose = {
+                .tick = (uint32_t)frame + 10, .pos = {(float)frame, 0}, .vel = {120, 0}
+            };
+            ASSERT(remote_path_push(&ship, &clock, pose, 2.25f, false));
+            if (frame % 120 == 0) {
+                pose.pos.x -= 40;
+                ASSERT(remote_path_push(&pod, &clock, pose, 2.2f, false));
+            }
+        }
+        float x = remote_path_sample(&ship, &clock, 2.25f).pos.x;
+        float y = remote_path_sample(&pod, &clock, 2.2f).pos.x;
+        ASSERT_EQ_FLOAT(x - y, 40, 0.01f);
+    }
+}
+
 TEST(test_remote_playback_jitter_and_burst) {
     remote_clock_t clock = {0};
     remote_path_t path = {0};
@@ -2930,6 +2964,8 @@ TEST(test_bug90_station_bounce_no_extra_energy) {
 
 void register_bug_regression_batch1_tests(void) {
     TEST_SECTION("\nBug regression tests:\n");
+    RUN(test_remote_playback_tow_sparse_coast);
+    RUN(test_remote_playback_nearby_drone_priority);
     RUN(test_remote_playback_jitter_and_burst);
     RUN(test_remote_playback_stale_warp_and_reset);
     RUN(test_bug2_angle_lerp_wraparound);

@@ -2588,6 +2588,17 @@ static void server_note_npc_identity_packet_sent(server_player_t *sp,
                                                  size_t len,
                                                  uint32_t world_tick);
 
+static bool ws_send_actor_snapshot(struct mg_connection *c, const uint8_t *data,
+                                   size_t len, uint32_t tick) {
+    enum { max_len = 2 + MAX_CARGO_PODS * CARGO_POD_RECORD_SIZE };
+    _Static_assert(max_len >= 2 + MAX_NPC_SHIPS * NPC_RECORD_SIZE, "NPC snapshot");
+    if (len > max_len) return false;
+    uint8_t stamped[max_len + MOTION_TICK_SUFFIX];
+    memcpy(stamped, data, len);
+    write_u32_le(stamped + len, tick);
+    return ws_send(c, stamped, len + MOTION_TICK_SUFFIX);
+}
+
 static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
                                           server_player_t *sp,
                                           const uint8_t *data,
@@ -2595,13 +2606,13 @@ static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
                                           uint32_t world_tick) {
     if (!c || !sp || !data) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
         server_note_npc_identity_packet_sent(sp, data, len, world_tick);
         sp->replication->world_npcs_last_sent_tick = world_tick;
         return true;
     }
-    if (ws_defer_snapshot_if_backpressured(c, data, len))
+    if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
         return false;
     uint64_t hash = net_world_npcs_semantic_hash(data, (int)len);
     bool semantic_changed = !sp->replication->world_npcs_semantic_valid ||
@@ -2619,7 +2630,7 @@ static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
         net_tx_record_suppressed(data, len);
         return false;
     }
-    if (!ws_send(c, data, len)) {
+    if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
         sp->replication->world_npcs_cache = cache_before;
         return false;
     }
@@ -2734,6 +2745,15 @@ static size_t server_filter_npc_motion_packet(server_player_t *sp,
         server_npc_motion_sample_t sample;
         if (!server_decode_npc_motion_sample(record, type, &sample))
             continue;
+        if (npc_near_motion_due(sp, sample.index, sample.pos, sample.vel,
+                                sample.angle, world_tick)) {
+            memcpy(&out[header + (size_t)out_count * record_size], record, record_size);
+            out_count++;
+            continue;
+        }
+        if (sample.index >= MAX_NPC_SHIPS) continue;
+        uint32_t last = sp->replication->npc_motion_sent_tick[sample.index];
+        if (last && world_tick - last < WORLD_NPC_MOTION_REPEAT_TICKS) continue;
         if (!npc_motion_should_send(sp,
                                     sample.index,
                                     sample.flags,
@@ -2982,10 +3002,10 @@ static bool ws_send_npc_motion_payload(struct mg_connection *c,
                                        uint32_t world_tick) {
     if (!c || !sp || !data || len <= NPC_MOTION_MSG_HEADER) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
     } else {
-        if (ws_defer_snapshot_if_backpressured(c, data, len))
+        if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
             return false;
         net_payload_cache_t cache_before =
             sp->replication->world_npc_motion_cache;
@@ -2995,7 +3015,7 @@ static bool ws_send_npc_motion_payload(struct mg_connection *c,
             net_tx_record_suppressed(data, len);
             return false;
         }
-        if (!ws_send(c, data, len)) {
+        if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
             sp->replication->world_npc_motion_cache =
                 cache_before;
             return false;
@@ -3020,12 +3040,6 @@ static void ws_send_world_npc_motion_if_changed(struct mg_connection *c,
                                                 uint32_t world_tick) {
     if (!c || !sp || !data || len <= NPC_MOTION_MSG_HEADER) return;
     if (sp->replication->world_npcs_last_sent_tick == world_tick) return;
-    if (sp->replication->world_npc_motion_last_sent_tick != 0 &&
-        (uint32_t)(world_tick - sp->replication->world_npc_motion_last_sent_tick) <
-            WORLD_NPC_MOTION_REPEAT_TICKS) {
-        net_tx_record_suppressed(data, len);
-        return;
-    }
     uint8_t filtered[NPC_MOTION_MSG_HEADER +
                      MAX_NPC_SHIPS * NPC_MOTION_RECORD_SIZE];
     uint8_t pos_filtered[NPC_POS_Q_MSG_HEADER +
@@ -3439,13 +3453,13 @@ static bool ws_send_world_cargo_pods_if_changed(struct mg_connection *c,
                                                 uint32_t world_tick) {
     if (!c || !sp || !data) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
         server_note_cargo_pod_identity_packet_sent(sp, data, len, world_tick);
         sp->replication->world_cargo_pods_last_sent_tick = world_tick;
         return true;
     }
-    if (ws_defer_snapshot_if_backpressured(c, data, len))
+    if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
         return false;
     uint64_t hash = net_world_cargo_pods_semantic_hash(data, (int)len);
     bool semantic_changed = !sp->replication->world_cargo_pods_semantic_valid ||
@@ -3464,7 +3478,7 @@ static bool ws_send_world_cargo_pods_if_changed(struct mg_connection *c,
         net_tx_record_suppressed(data, len);
         return false;
     }
-    if (!ws_send(c, data, len)) {
+    if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
         sp->replication->world_cargo_pods_cache = cache_before;
         return false;
     }
@@ -3483,10 +3497,10 @@ static bool ws_send_cargo_pod_motion_payload(struct mg_connection *c,
     if (!c || !sp || !data || len <= CARGO_POD_MOTION_MSG_HEADER)
         return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
     } else {
-        if (ws_defer_snapshot_if_backpressured(c, data, len))
+        if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
             return false;
         net_payload_cache_t cache_before =
             sp->replication->world_cargo_pod_motion_cache;
@@ -3496,7 +3510,7 @@ static bool ws_send_cargo_pod_motion_payload(struct mg_connection *c,
             net_tx_record_suppressed(data, len);
             return false;
         }
-        if (!ws_send(c, data, len)) {
+        if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
             sp->replication->world_cargo_pod_motion_cache =
                 cache_before;
             return false;
