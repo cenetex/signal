@@ -11,7 +11,7 @@ import urllib.request
 
 
 REQUIRED_STREAMS = {
-    "STATION_IDENTITY": {"class": "static", "header_size": 2003},
+    "STATION_IDENTITY": {"class": "static", "header_size": 2030},
     "STATION_IDENTITY_Q": {"class": "static", "header_size": 3},
     "STATION_DIAG": {"class": "live", "header_size": 3, "record_size": 1},
     "WORLD_PLAYERS": {"class": "live", "record_size": 77},
@@ -43,7 +43,7 @@ REQUIRED_STREAMS = {
     "WORLD_CARGO_POD_MOTION_Q": {"class": "live", "header_size": 2, "record_size": 11},
     "WORLD_CARGO_POD_LINEAR_Q": {"class": "live", "header_size": 2, "record_size": 9},
     "WORLD_CARGO_POD_REMOVE": {"class": "live", "header_size": 2, "record_size": 1},
-    "WORLD_CARGO_PODS_Q": {"class": "live", "header_size": 2, "record_size": 29},
+    "WORLD_CARGO_PODS_Q": {"class": "live", "header_size": 2, "record_size": 67},
     "WORLD_INTERACTIONS": {"class": "live", "header_size": 2, "record_size": 38},
     "WORLD_INTERACTIONS_Q": {"class": "live", "header_size": 2, "record_size": 25},
     "WORLD_INTERACTION_DRIFT": {"class": "live", "header_size": 2, "record_size": 12},
@@ -100,7 +100,7 @@ def main() -> int:
     parser.add_argument(
         "--expect-version",
         type=int,
-        default=2,
+        default=9,
         help="expected protocol discovery version; set to 0 to skip",
     )
     parser.add_argument("--json", action="store_true", help="print raw protocol JSON")
