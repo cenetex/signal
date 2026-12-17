@@ -1065,8 +1065,9 @@ static void resolve_asteroid_module_collision(asteroid_t *a, vec2 mod_pos, float
 }
 
 static bool asteroid_near_station_collision_envelope(const asteroid_t *a,
-                                                     const station_t *st) {
-    float reach = station_collision_envelope_radius(st) + a->radius;
+                                                     const station_t *st,
+                                                     float envelope) {
+    float reach = envelope + a->radius;
     return v2_dist_sq(a->pos, st->pos) <= reach * reach;
 }
 
@@ -1097,7 +1098,8 @@ void resolve_asteroid_station_collision(world_t *w, int asteroid_idx) {
     for (int s = 0; s < MAX_STATIONS; s++) {
         station_t *st = &w->stations[s];
         if (!station_collides(st) ||
-            !asteroid_near_station_collision_envelope(a, st)) {
+            !asteroid_near_station_collision_envelope(
+                a, st, station_collision_envelope_radius(st))) {
             continue;
         }
         station_geom_t geom;
@@ -1106,69 +1108,34 @@ void resolve_asteroid_station_collision(world_t *w, int asteroid_idx) {
     }
 }
 
-void resolve_asteroid_station_collisions_frequent(world_t *w) {
+static void resolve_station_contacts(world_t *w, bool frequent) {
     if (!w) return;
     for (int s = 0; s < MAX_STATIONS; s++) {
-        station_t *st = &w->stations[s];
+        const station_t *st = &w->stations[s];
         if (!station_collides(st)) continue;
 
-        bool any_near = false;
-        for (int i = 0; i < MAX_ASTEROIDS; i++) {
-            asteroid_t *a = &w->asteroids[i];
-            if (!a->active ||
-                (a->tier == ASTEROID_TIER_S &&
-                 !asteroid_has_tractor(a))) {
-                continue;
-            }
-            if (asteroid_near_station_collision_envelope(a, st)) {
-                any_near = true;
-                break;
-            }
-        }
-        if (!any_near) continue;
-
+        float envelope = station_collision_envelope_radius(st);
         station_geom_t geom;
-        station_build_geom(st, &geom);
+        bool ready = false;
         for (int i = 0; i < MAX_ASTEROIDS; i++) {
             asteroid_t *a = &w->asteroids[i];
-            if (!a->active ||
-                (a->tier == ASTEROID_TIER_S &&
-                 !asteroid_has_tractor(a)) ||
-                !asteroid_near_station_collision_envelope(a, st)) {
+            if (!a->active) continue;
+            if (frequent && a->tier == ASTEROID_TIER_S && !asteroid_has_tractor(a))
                 continue;
+            if (!asteroid_near_station_collision_envelope(a, st, envelope)) continue;
+            if (!ready) {
+                station_build_geom(st, &geom);
+                ready = true;
             }
             resolve_asteroid_station_geometry_collision(a, &geom);
         }
     }
 }
 
+void resolve_asteroid_station_collisions_frequent(world_t *w) {
+    resolve_station_contacts(w, true);
+}
+
 void resolve_asteroid_station_collisions(world_t *w) {
-    for (int s = 0; s < MAX_STATIONS; s++) {
-        station_t *st = &w->stations[s];
-        if (!station_collides(st)) continue;
-
-        bool any_near = false;
-        for (int i = 0; i < MAX_ASTEROIDS; i++) {
-            asteroid_t *a = &w->asteroids[i];
-            if (!a->active) continue;
-            if (asteroid_near_station_collision_envelope(a, st)) {
-                any_near = true;
-                break;
-            }
-        }
-        if (!any_near) continue;
-
-        /* A full MAX_STATIONS geometry cache is ~320 KiB with the expanded
-         * station cap, which overflows the browser WASM stack. Keep only one
-         * station's geometry live while walking all asteroids. */
-        station_geom_t geom;
-        station_build_geom(st, &geom);
-
-        for (int i = 0; i < MAX_ASTEROIDS; i++) {
-            asteroid_t *a = &w->asteroids[i];
-            if (!a->active) continue;
-            if (!asteroid_near_station_collision_envelope(a, st)) continue;
-            resolve_asteroid_station_geometry_collision(a, &geom);
-        }
-    }
+    resolve_station_contacts(w, false);
 }
