@@ -156,6 +156,15 @@ static uint32_t server_tick_with_elapsed_time(uint32_t server_tick) {
     return tick;
 }
 
+void net_advance_docked_clock(void) {
+    if (!g.net_local_state_ready || !g.net_prediction_tick_valid ||
+        !g.net_last_server_tick || g.local_player_slot < 0 ||
+        g.local_player_slot >= MAX_PLAYERS || !LOCAL_PLAYER.docked ||
+        g.net_replay_count) return;
+    /* Keep the berth on the incoming snapshot timeline without replaying flight. */
+    g.net_prediction_tick = server_tick_with_elapsed_time(g.net_last_server_tick);
+}
+
 uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
     if (server_tick == 0) return 0;
     uint32_t tick = server_tick_with_elapsed_time(server_tick) +
@@ -311,17 +320,22 @@ static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
 
 static int net_replay_first_unapplied(const NetPlayerState *state) {
     uint32_t age = state->server_tick - state->input_tick_ack;
+    int coast = -1;
     for (int i = 0; i < g.net_replay_count; i++) {
         const input_replay_frame_t *frame = net_replay_frame_at(i);
-        if (!net_input_step_pending(frame->input_seq, frame->input_age,
-                                    state->input_seq_ack, age)) continue;
-        /* Coasting up to this snapshot already includes drag. */
-        if (replay_tick_after(frame->tick, state->server_tick) ||
-            replay_frame_has_motion(frame) || frame->intent.tractor_hold ||
-            frame->intent.mine)
-            return i;
+        /* Acknowledging an idle command cannot cover drift beyond the snapshot. */
+        if (!replay_frame_has_motion(frame) && !frame->intent.tractor_hold &&
+            !frame->intent.mine) {
+            if (coast < 0 && replay_tick_after(frame->tick, state->server_tick))
+                coast = i;
+            continue;
+        }
+        if (net_input_step_pending(frame->input_seq, frame->input_age,
+                                   state->input_seq_ack, age))
+            return coast >= 0 ? coast : i;
+        coast = -1;
     }
-    return -1;
+    return coast;
 }
 
 static int net_replay_first_after(uint32_t server_tick) {
@@ -1056,6 +1070,12 @@ int net_smoke_local_tow_replay_stability_check(void) {
     authority.server_tick = 101;
     g.net_replay[0].input_seq = g.net_replay[1].input_seq = 5;
     bool coast_once = net_replay_first_unapplied(&authority) == 1;
+    authority.input_seq_ack = 5;
+    coast_once &= net_replay_first_unapplied(&authority) == 1;
+    g.net_replay[1].intent.thrust = 1.0f;
+    coast_once &= net_replay_first_unapplied(&authority) == -1;
+    g.net_replay[1].intent.thrust = 0.0f;
+    authority.input_seq_ack = 4;
     authority.server_tick = 102;
     coast_once &= net_replay_first_unapplied(&authority) == -1;
     g.net_replay[1].intent.thrust = 1.0f;

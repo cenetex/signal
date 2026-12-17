@@ -5225,7 +5225,23 @@ static int smoke_run_dock_state_ordering(void) {
     pose.server_tick = 1;
     pose.flags = 4;
     apply_remote_player_state(&pose);
-    return sp->docked && g.net_local_state_ready;
+    if (!sp->docked || !g.net_local_state_ready) return 0;
+    float time = g.net_time;
+    g.net_time += 8.0f;
+    net_advance_docked_clock();
+    bool ready = g.net_prediction_tick >= 960 && g.net_prediction_tick <= 961 &&
+                 !g.net_replay_count && g.net_last_server_tick == 1;
+    pose.server_tick = 961;
+    pose.flags = 0;
+    apply_remote_player_state(&pose);
+    g.net_time = time;
+    bool launched = !sp->docked && g.net_prediction_tick == pose.server_tick &&
+                    g.net_motion.max_tick_skew_abs <= 2;
+    net_reset_local_input_stream();
+    pose.server_tick = 1;
+    pose.flags = 4;
+    apply_remote_player_state(&pose);
+    return ready && launched && sp->docked && g.net_local_state_ready;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -5966,6 +5982,7 @@ static void frame(void) {
     bool gameplay_ready = false;
     if (g.net_authority_enabled) {
         bool was_connected = net_is_connected();
+        net_advance_docked_clock();
         net_poll();
         handle_net_protocol_mismatch();
         legacy_recovery_ui_update_adapter();

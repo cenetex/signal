@@ -45,6 +45,7 @@ void net_replay_reset(void);
 void net_replay_record_prediction(const input_intent_t *intent, float dt);
 uint32_t net_estimated_server_tick_now(uint32_t server_tick);
 void net_observe_server_tick(uint32_t server_tick);
+void net_advance_docked_clock(void);
 void net_note_dock_transition(uint32_t server_tick);
 void net_frame_camera_on_undock(const server_player_t *sp);
 void net_anchor_prediction_tick(uint32_t server_tick, bool clear_replay);
