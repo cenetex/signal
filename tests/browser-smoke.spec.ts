@@ -3323,6 +3323,7 @@ test.describe('Browser smoke tests', () => {
     expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
     expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
     expect(result & 32768, 'prediction error compares positions at the same tick').toBe(32768);
+    expect(result & 65536, 'loopback clocks advance together through a 900 ms stall').toBe(65536);
     expectNoFatalErrors(logs);
   });
 

@@ -156,6 +156,8 @@ void net_observe_direct_tick(uint32_t tick) {
 }
 
 static uint32_t server_tick_with_elapsed_time(uint32_t server_tick) {
+    /* Loopback advances only when the same fixed step runs on both sides. */
+    if (g.local_server.active && net_is_loopback()) return server_tick;
     uint32_t tick = server_tick;
     if (g.net_last_server_tick == server_tick &&
         g.net_time >= g.net_last_server_tick_time) {
@@ -193,6 +195,7 @@ uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
 
 /* Snapshot age follows transport time, independent of the input lead cap. */
 static uint32_t snapshot_transit_ticks(void) {
+    if (g.local_server.active && net_is_loopback()) return 0;
     const net_latency_stats_t *ping = &g.net_ping_latency;
     float window[5];
     int count = 0;

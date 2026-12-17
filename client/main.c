@@ -5210,7 +5210,18 @@ int signal_smoke_heading_rebase_check(void) {
         float delta = wrap_angle(next - angle);
         if (delta > 0.0f && delta < step) result |= 8;
     }
+    net_reset_local_input_stream();
+    net_anchor_prediction_tick(1000, true);
+    net_observe_direct_tick(1000);
+    float time = g.net_time;
+    g.net_time += 0.9f;
+    g.net_prediction_tick += MAX_SIM_STEPS_PER_FRAME;
+    net_record_input_ack(1, 1000 + MAX_SIM_STEPS_PER_FRAME, 1001);
+    if (!g.net_motion.max_tick_skew_abs) result |= 65536;
+    g.net_time = time;
+    g.local_server.active = false;
     result |= smoke_delayed_clock_updates();
+    g.local_server.active = true;
     net_reset_local_input_stream();
     return result;
 }
