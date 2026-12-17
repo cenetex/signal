@@ -1155,6 +1155,65 @@ TEST(test_asteroid_delta_towed_fragments_use_tighter_motion_gate) {
     ASSERT_EQ_INT((int)motion_sent_tick[6], 112);
 }
 
+TEST(test_asteroid_impulses_precede_throttled_motion) {
+    WORLD_DECL;
+    asteroid_impulse_reference_t refs[MAX_ASTEROIDS] = {0};
+    uint16_t indices[MAX_ASTEROIDS];
+    uint8_t buf[ASTEROID_Q_MSG_HEADER + 2 * ASTEROID_Q_RECORD_SIZE + MOTION_TICK_SUFFIX];
+    asteroid_t *a = &w.asteroids[759];
+    *a = (asteroid_t){ .active = true, .fracture_child = true,
+        .pos = {328, -2240}, .vel = {12, 0} };
+    w.asteroids[82] = (asteroid_t){ .active = true, .pos = {2092, -2480} };
+    int n = asteroid_collect_impulses(refs, w.asteroids, indices);
+    ASSERT_EQ_INT(n, 2);
+    int len = asteroid_serialize_nearby_impulses(
+        buf, w.asteroids, indices, n, v2(302, -2245), 148);
+    ASSERT_EQ_INT(len, sizeof(buf) - ASTEROID_Q_RECORD_SIZE);
+    ASSERT_EQ_INT(buf[0], NET_MSG_WORLD_ASTEROIDS_Q);
+    ASSERT_EQ_INT(read_u16_le(buf + 1), 1);
+    ASSERT_EQ_INT(read_u16_le(buf + 3), 759);
+    ASSERT_EQ_INT(read_u32_le(buf + len - MOTION_TICK_SUFFIX), 148);
+    server_replication_t *r = &w.replications[0];
+    ASSERT(!r->asteroid_sent[759]);
+    asteroid_commit_impulses(r, w.asteroids, buf, 148);
+    ASSERT(r->asteroid_sent[759]);
+    ASSERT(!r->asteroid_sent[82]);
+    ASSERT_EQ_INT(r->asteroid_motion_sent_tick[759], 148);
+    ASSERT_EQ_FLOAT(r->asteroid_motion_sent_vel[759].x, 12, 0.001f);
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->fracture_seed[0]++;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    ASSERT_EQ_INT(indices[0], 759);
+    w.asteroids[82].vel = v2(304, -77);
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    ASSERT_EQ_INT(indices[0], 82);
+    ASSERT_EQ_INT(asteroid_serialize_nearby_impulses(
+        buf, w.asteroids, indices, 1, v2(302, -2245), 558), 0);
+}
+
+TEST(test_asteroid_impulses_track_reversal_and_accumulated_acceleration) {
+    WORLD_DECL;
+    asteroid_impulse_reference_t refs[MAX_ASTEROIDS] = {0};
+    uint16_t indices[MAX_ASTEROIDS];
+    asteroid_t *a = &w.asteroids[1509];
+    a->active = true;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->vel.x = 45;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->vel.x = -45;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->vel.x = -15;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->vel.x = 10;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->pos.x += 20;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->active = false;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->active = true;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+}
+
 TEST(test_dirty_accelerated_asteroid_uses_tow_motion_cadence) {
     asteroid_t asteroid = {0};
     asteroid.active = true;
@@ -10408,6 +10467,8 @@ void register_protocol_main_tests(void) {
     RUN(test_asteroid_delta_sends_dirty_or_moving_repeat);
     RUN(test_asteroid_delta_throttles_clean_moving_repeat_by_tick);
     RUN(test_asteroid_delta_towed_fragments_use_tighter_motion_gate);
+    RUN(test_asteroid_impulses_precede_throttled_motion);
+    RUN(test_asteroid_impulses_track_reversal_and_accumulated_acceleration);
     RUN(test_dirty_accelerated_asteroid_uses_tow_motion_cadence);
     RUN(test_asteroid_delta_throttles_far_slow_moving_repeat);
     RUN(test_asteroid_delta_relaxes_outer_near_slow_motion);

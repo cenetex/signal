@@ -139,6 +139,7 @@ static uint32_t net_one_way_latency_ticks(void) {
 }
 
 static uint32_t pace_tick;
+static float local_pose_time;
 static float pace_time, authority_rate = 1.0f;
 
 void net_observe_server_tick(uint32_t server_tick) {
@@ -244,14 +245,30 @@ static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
     return true;
 }
 
-float net_prediction_frame_time(float frame_dt) {
+static bool server_motion_stalled(bool loopback) {
+    return !loopback && g.net_authority_enabled && !g.local_server.active &&
+           g.net_local_state_ready && g.net_last_server_tick &&
+           g.net_time - fmaxf(local_pose_time, g.net_last_server_tick_time) >=
+               ASTEROID_RENDER_CORRECTION_SEC;
+}
+
+float net_prediction_frame_time(float frame_dt, bool loopback) {
     if (!g.net_authority_enabled || g.local_server.active || !g.net_local_state_ready ||
         !g.net_prediction_tick_valid || !g.net_last_server_tick ||
         g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS ||
-        LOCAL_PLAYER.docked || g.net_launch_pose_pending)
+        LOCAL_PLAYER.docked)
         return frame_dt;
+    if (g.net_launch_pose_pending) {
+        /* Let the outbound launch reach authority before predicting a full
+         * round trip of uninterrupted thrust through the station traffic. */
+        if (g.net_replay_count * SIM_DT < 0.05f || !g.thrusting ||
+            LOCAL_PLAYER.input.turn)
+            return frame_dt;
+        return frame_dt * (1.0f - 0.5f * net_prediction_latency_blend());
+    }
+    if (server_motion_stalled(loopback)) return 0.0f;
     float age = g.net_time - g.net_last_server_tick_time;
-    if (age < 0 || age >= NET_LATENCY_STALE_SEC) return frame_dt;
+    if (age < 0) return frame_dt;
     float lead = (int32_t)(g.net_prediction_tick - g.net_last_server_tick) -
                  age / SIM_DT;
     float direct_age = g.net_time - direct_tick_time;
@@ -834,6 +851,7 @@ static void frame_camera_on_authoritative_baseline(const server_player_t *sp) {
     g.camera_station_side = 0;
     g.camera_station_v_side = 0;
     g.camera_drift_timer = 0.0f;
+    g.net_motion.render_forward = v2(0, 0);
     g.local_player_render_offset = v2(0.0f, 0.0f);
 }
 
@@ -1660,14 +1678,24 @@ static bool towable_pose_continuous(vec2 presented, vec2 received) {
     return v2_dist_sq(presented, received) <= 128.0f * 128.0f;
 }
 
+static bool rock_near_pilot(vec2 received) {
+    return g.local_player_slot >= 0 && g.local_player_slot < MAX_PLAYERS &&
+        LOCAL_PLAYER.ship &&
+        v2_dist_sq(LOCAL_PLAYER.ship->pos, received) <= 300.0f * 300.0f;
+}
+
 static bool rock_pose_continuous(vec2 presented, vec2 received, vec2 velocity) {
     /* A close, moving hazard must not glide through an outdated pose
      * while the server drains a backlog of simulation ticks. */
-    if (g.local_player_slot >= 0 && g.local_player_slot < MAX_PLAYERS &&
-        LOCAL_PLAYER.ship && v2_len_sq(velocity) > 30.0f * 30.0f &&
-        v2_dist_sq(LOCAL_PLAYER.ship->pos, received) <= 300.0f * 300.0f)
+    if (rock_near_pilot(received) && v2_len_sq(velocity) > 30.0f * 30.0f)
         return v2_dist_sq(presented, received) <= 16.0f * 16.0f;
     return towable_pose_continuous(presented, received);
+}
+
+static bool rock_impulse(uint32_t tick, bool towed, vec2 prior_velocity,
+                         vec2 received, vec2 velocity) {
+    return tick && !towed && rock_near_pilot(received) &&
+        v2_dist_sq(prior_velocity, velocity) >= ASTEROID_IMPULSE_SPEED_SQ;
 }
 
 static void pod_playback_update(int idx, uint32_t tick) {
@@ -1913,10 +1941,7 @@ void net_adopt_local_tow_prediction(float dt) {
 
 void net_advance_asteroid_interpolation(float dt) {
     /* Sparse rock updates are normal. Silence from the entire server is not. */
-    if (g.net_authority_enabled && !g.local_server.active && !net_is_loopback() &&
-        g.net_local_state_ready && g.net_last_server_tick &&
-        g.net_time - g.net_last_server_tick_time > ASTEROID_RENDER_CORRECTION_SEC)
-        return;
+    if (server_motion_stalled(net_is_loopback())) return;
     if (!isfinite(dt) || dt <= 0.0f) return;
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         asteroid_t *curr = &g.asteroid_interp.curr[i];
@@ -2098,6 +2123,7 @@ void net_reset_local_input_stream(void) {
     pending_launch.id = 0;
     pending_launch.awaiting_flight_pose = false;
     last_local_pose_tick = 0;
+    local_pose_time = 0.0f;
     direct_tick = pace_tick = 0;
     authority_rate = 1.0f;
     dock_transition_tick = 0;
@@ -2293,6 +2319,8 @@ void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32
             was_tier == a->tier &&
             was_commodity == a->commodity &&
             rock_pose_continuous(visual.pos, a->pos, a->vel);
+        if (rock_impulse(tick, asteroid_towed[idx], visual.vel, a->pos, a->vel))
+            g.asteroid_interp.prev[idx].active = false;
         if (a->active) {
             gameplay_observability_record_entity_correction(
                 GAMEPLAY_ENTITY_ASTEROID,
@@ -2387,7 +2415,9 @@ void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
                 a, elapsed, asteroid_towed[idx], &ignored, &velocity);
         }
         bool continuous = rock_pose_continuous(visual.pos, received, velocity);
-        if (!continuous) g.asteroid_interp.prev[idx].active = false;
+        if (!continuous || (!keep_velocity &&
+            rock_impulse(tick, asteroid_towed[idx], visual.vel, received, velocity)))
+            g.asteroid_interp.prev[idx].active = false;
         float next_vx = velocity.x;
         float next_vy = velocity.y;
         if (net_reconcile_motion_changed(
@@ -4075,6 +4105,51 @@ static void record_local_player_motion_telemetry(float correction_dist,
     g.net_motion.replayed_frames = 0;
 }
 
+void net_step_local_render_offset(float dt, float ahead) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    vec2 previous = g.net_motion.render_forward;
+    g.net_motion.render_forward = v2(0, 0);
+    if (!g.net_authority_enabled || g.death_cinematic.active || sp->docked) {
+        g.local_player_render_offset = v2(0, 0);
+        return;
+    }
+
+    if (!g.net_launch_pose_pending && server_motion_stalled(net_is_loopback())) {
+        g.net_motion.render_forward = previous;
+        return;
+    }
+    float latency = net_prediction_latency_blend();
+    float duration = lerpf(0.06f, 0.10f, latency);
+    vec2 offset = g.local_player_render_offset;
+    vec2 next = v2_len_sq(offset) < 0.01f
+        ? v2(0, 0) : v2_scale(offset, expf(-dt / duration));
+    if (g.net_local_state_ready && !g.local_server.active && !sp->autopilot_mode &&
+        !sp->docking_approach && sp->input.thrust > 0.0f && !sp->input.turn) {
+        ship_t *ship = sp->ship;
+        vec2 forward = v2_from_angle(ship->angle);
+        g.net_motion.render_forward = forward;
+        float speed = v2_dot(ship->vel, previous);
+        if (speed > 0.0f && v2_dot(previous, forward) > 0.95f) {
+            /* Spend leading error against real forward travel. Include sub-tick
+             * drift and contact push-out, which can change between snapshots. */
+            vec2 travel = v2_sub(ship->pos, g.net_motion.render_pos);
+            float advance = v2_dot(travel, previous) + speed * ahead;
+            float leading = v2_dot(offset, previous);
+            float correction = v2_dot(next, previous);
+            float target = leading > 0.1f ? leading * expf(-dt / 0.035f) : correction;
+            float progress = fmaxf(0.0f, advance + leading);
+            target = fmaxf(target, fminf(progress, speed * dt) * 0.05f - advance);
+            vec2 eased = v2_add(next, v2_scale(previous, target - correction));
+            float limit = lerpf(LOCAL_PLAYER_RENDER_OFFSET_MAX,
+                                LOCAL_PLAYER_RENDER_OFFSET_LATENCY_MAX, latency);
+            if (v2_len_sq(eased) <= limit * limit) next = eased;
+        }
+    }
+    g.local_player_render_offset = next;
+    g.net_motion.max_render_offset_run =
+        fmaxf(g.net_motion.max_render_offset_run, v2_len(next));
+}
+
 static void add_local_player_render_correction(vec2 applied_delta,
                                                float correction_dist,
                                                bool docked) {
@@ -4126,7 +4201,10 @@ void apply_remote_player_state(const NetPlayerState* state) {
             awaiting_berth_pose = false;
             net_note_dock_transition(state->server_tick);
         }
-        if (state->server_tick) last_local_pose_tick = state->server_tick;
+        if (state->server_tick && state->server_tick != last_local_pose_tick) {
+            last_local_pose_tick = state->server_tick;
+            local_pose_time = g.net_time;
+        }
         /* Reconcile local prediction with server-authoritative position. */
         server_player_t* sp = &g.world.players[state->player_id];
         net_reconcile_pose_bits_t predicted_pose =
