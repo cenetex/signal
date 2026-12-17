@@ -4369,6 +4369,11 @@ test.describe('Browser smoke tests', () => {
     expect(Math.atan2(Math.sin(delta), Math.cos(delta))).toBeGreaterThan(0.04);
     await expect.poll(() => confirmed).toBe(true);
     await expectReleasedHeading(page);
+    const serverAngle = await wasmNumber(page, 'get_net_motion_authority_angle');
+    expect(serverAngle).not.toBeNull();
+    const serverDelta = serverAngle! - first.angle;
+    expect(Math.atan2(Math.sin(serverDelta), Math.cos(serverDelta)),
+      'server kept the left turn after acknowledging release').toBeGreaterThan(0.04);
     expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
     expect((await netMotionSnapshot(page)).snapSamples).toBe(0);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
