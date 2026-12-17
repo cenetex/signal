@@ -2365,6 +2365,23 @@ static bool ws_sync_asteroids(struct mg_connection *c,
     return true;
 }
 
+/* A pilot can launch as soon as the docked state arrives. Send the
+ * nearby field first, including after a move to a respawn station. */
+static void ws_prime_launch_area(struct mg_connection *c,
+                                 ws_client_runtime_t *runtime,
+                                 server_player_t *sp, uint64_t now) {
+    if (ws_outbox_should_suppress(&runtime->outbox, c->send.len) ||
+        !ws_sync_asteroids(c, runtime, sp, now, 0)) return;
+    /* Each pump drains at most one of the three bulk rock encodings. */
+    for (int i = 0; i < 3 && runtime->outbox.frame_count; i++) {
+        if (!ws_outbox_pump(
+                &runtime->outbox, c->send.len,
+                WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
+                ws_pump_scratch, sizeof(ws_pump_scratch),
+                ws_transport_send, c)) break;
+    }
+}
+
 static void ws_service_initial_sync(struct mg_connection *c,
                                     int pid,
                                     uint64_t now_ms) {
@@ -4243,18 +4260,7 @@ static bool complete_ws_session_bootstrap_if_ready(
     invalidate_player_authoritative_caches(sp);
     ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
     runtime->initial_started_ms = now;
-    if (sp->connection->resume_deadline_ms &&
-        ws_sync_asteroids(c, runtime, sp, now, 0)) {
-        /* STATE unlocks client input and outranks bulk frames. Pump the
-         * three possible nearby asteroid encodings before queuing it. */
-        for (int i = 0; i < 3 && runtime->outbox.frame_count; i++) {
-            if (!ws_outbox_pump(
-                    &runtime->outbox, c->send.len,
-                    WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
-                    ws_pump_scratch, sizeof(ws_pump_scratch),
-                    ws_transport_send, c)) break;
-        }
-    }
+    ws_prime_launch_area(c, runtime, sp, now);
     (void)server_emit_authoritative_player_state_snapshot(
         sp, (uint8_t)pid, world.tick, ws_packet_sink, c);
     sp->replication->force_authoritative_resync = false;
@@ -8376,7 +8382,6 @@ static void send_sim_events_to_recipients(const sim_events_t *events) {
  * Caller passes the running accumulator + the elapsed-since-last-call
  * seconds. Returns true if it emitted a full player-state flush. */
 static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
-    (void)now;
     uint16_t input_ack_before[MAX_PLAYERS];
     server_pending_input_ack_t pending_input_acks[MAX_PLAYERS];
     for (int i = 0; i < MAX_PLAYERS; i++) {
@@ -8395,6 +8400,15 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
             before_velocity[p] = ship ? ship->vel : v2(0.0f, 0.0f);
         }
         world_sim_step(&world, SIM_DT);
+        for (int i = 0; i < world.events.count; i++) {
+            const sim_event_t *ev = &world.events.events[i];
+            int pid = ev->player_id;
+            if (ev->type != SIM_EVENT_DEATH || pid < 0 || pid >= MAX_PLAYERS)
+                continue;
+            server_player_t *sp = &world.players[pid];
+            if (server_player_is_gameplay_ready(sp) && sp->connection->conn)
+                ws_prime_launch_area(sp->connection->conn, &ws_clients[pid], sp, now);
+        }
         mark_station_identity_dirty_for_hull_inventory_changes();
         for (int p = 0; p < MAX_PLAYERS; p++) {
             server_player_t *sp = &world.players[p];

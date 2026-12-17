@@ -42,6 +42,9 @@ async function fly(port, identity, token, launch) {
           socket.send(makePubkeyProof(identity, token, b.subarray(1)));
         } else if (b[0] === STATE) {
           if (launch && !launched) {
+            const x = b.readFloatLE(2), y = b.readFloatLE(6);
+            if (!pendingRocks.some(([rx, ry]) => Math.hypot(rx - x, ry - y) <= 1204))
+              return reject(new Error('launch unlocked before nearby rocks'));
             launched = true;
             socket.send(makeSignedAction(identity, SIGNED_ACTION_LAUNCH,
               Buffer.from([2, 255, 255, 255, 255, 1, 0])));
