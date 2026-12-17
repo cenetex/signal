@@ -133,7 +133,8 @@ static uint32_t net_one_way_latency_ticks(void) {
 }
 
 void net_observe_server_tick(uint32_t server_tick) {
-    if (server_tick == 0) return;
+    if (!server_tick || (g.net_last_server_tick &&
+        !replay_tick_after(server_tick, g.net_last_server_tick))) return;
     g.net_last_server_tick = server_tick;
     g.net_last_server_tick_time = g.net_time;
 }
@@ -146,7 +147,6 @@ uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
         tick += NET_INPUT_JITTER_BUFFER_TICKS;
 
     if (g.net_last_server_tick == server_tick &&
-        g.net_last_server_tick_time > 0.0f &&
         g.net_time >= g.net_last_server_tick_time) {
         uint32_t elapsed_ticks =
             (uint32_t)floorf((g.net_time - g.net_last_server_tick_time) /
@@ -159,6 +159,9 @@ uint32_t net_estimated_server_tick_now(uint32_t server_tick) {
 static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
                                                 int32_t *skew_out) {
     if (server_tick == 0 || !g.net_prediction_tick_valid) return false;
+    if (g.net_last_server_tick &&
+        replay_tick_after(g.net_last_server_tick, server_tick))
+        server_tick = g.net_last_server_tick;
     uint32_t estimated_tick = net_estimated_server_tick_now(server_tick);
     if (estimated_tick == 0) estimated_tick = server_tick;
     int32_t skew = (int32_t)(g.net_prediction_tick - estimated_tick);
@@ -1663,6 +1666,7 @@ void net_advance_cargo_pod_interpolation(float dt) {
     }
 }
 
+static uint32_t last_local_pose_tick;
 static uint32_t dock_transition_tick;
 static bool awaiting_berth_pose;
 
@@ -1675,6 +1679,7 @@ void net_note_dock_transition(uint32_t server_tick) {
 }
 
 void net_reset_local_input_stream(void) {
+    last_local_pose_tick = 0;
     dock_transition_tick = 0;
     awaiting_berth_pose = false;
     g.pending_net_action = NET_ACTION_NONE;
@@ -3444,7 +3449,7 @@ void net_record_input_ack(uint16_t input_seq_ack,
     net_record_prediction_tick_skew(server_tick);
     net_observe_server_tick(server_tick);
     if (server_tick != 0 && !g.net_prediction_tick_valid) {
-        net_anchor_prediction_tick(server_tick, true);
+        net_anchor_prediction_tick(g.net_last_server_tick, true);
     }
     if (g.net_last_server_ack == 0 ||
         input_seq_ack == g.net_last_server_ack ||
@@ -3582,6 +3587,14 @@ void apply_remote_player_state(const NetPlayerState* state) {
         !isfinite(state->angle)) return;
 
     if (state->player_id == net_local_id()) {
+        /* A newer ACK or pong can advance the clock without carrying a pose. */
+        if (last_local_pose_tick && state->server_tick &&
+            replay_tick_after(last_local_pose_tick, state->server_tick)) {
+            if (state->input_seq_ack)
+                net_record_input_ack(state->input_seq_ack, state->server_tick,
+                                     state->input_tick_ack);
+            return;
+        }
         if (dock_transition_tick && state->server_tick) {
             if (replay_tick_after(dock_transition_tick, state->server_tick)) return;
             /* A dock result may start a glide. PLAYER_SHIP can report its
@@ -3590,6 +3603,7 @@ void apply_remote_player_state(const NetPlayerState* state) {
             awaiting_berth_pose = false;
             net_note_dock_transition(state->server_tick);
         }
+        if (state->server_tick) last_local_pose_tick = state->server_tick;
         /* Reconcile local prediction with server-authoritative position. */
         server_player_t* sp = &g.world.players[state->player_id];
         net_reconcile_pose_bits_t predicted_pose =

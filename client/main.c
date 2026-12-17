@@ -5007,6 +5007,53 @@ int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
 }
 
+static int smoke_delayed_clock_updates(void) {
+    net_reset_local_input_stream();
+    float time = g.net_time;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = LOCAL_PLAYER.ship->pos.x, .y = LOCAL_PLAYER.ship->pos.y,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    input_intent_t coast = {0};
+    g.net_input_seq = 8;
+    for (int i = 0; i < 48; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    net_record_input_ack(8, 1048, 1048);
+    g.net_time += 0.1f;
+    net_observe_server_tick(1048);
+    net_record_input_ack(7, 972, 971);
+    int result = g.net_last_server_tick == 1048 &&
+        g.net_last_server_tick_time == time && g.net_last_server_ack == 8 ? 128 : 0;
+    g.net_time = time;
+    pose.server_tick = 1001;
+    pose.angle = 1.25f;
+    apply_remote_player_state(&pose);
+    if (g.net_motion.authority_angle == pose.angle &&
+        g.net_last_server_tick == 1048 && g.net_prediction_tick == 1048 &&
+        g.net_replay_count == 47 && !g.net_motion.total_snap_samples)
+        result |= 256;
+    pose.server_tick = 999;
+    pose.angle = 2.75f;
+    pose.x += 512.0f;
+    apply_remote_player_state(&pose);
+    if (g.net_motion.authority_angle == 1.25f && g.net_replay_count == 47 &&
+        g.net_last_server_tick == 1048 && !g.net_motion.total_snap_samples)
+        result |= 512;
+    net_reset_local_input_stream();
+    pose.server_tick = UINT32_MAX - 2u;
+    pose.x = LOCAL_PLAYER.ship->pos.x;
+    apply_remote_player_state(&pose);
+    pose.server_tick = 3;
+    pose.angle = 0.25f;
+    apply_remote_player_state(&pose);
+    net_observe_server_tick(UINT32_MAX);
+    if (g.net_last_server_tick == 3 && g.net_motion.authority_angle == pose.angle)
+        result |= 1024;
+    return result;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_heading_rebase_check(void) {
     if (!emscripten_run_script_int(
@@ -5092,6 +5139,7 @@ int signal_smoke_heading_rebase_check(void) {
         float delta = wrap_angle(next - angle);
         if (delta > 0.0f && delta < step) result |= 8;
     }
+    result |= smoke_delayed_clock_updates();
     net_reset_local_input_stream();
     return result;
 }
@@ -5440,7 +5488,7 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             net_note_dock_transition(server_tick);
         net_observe_server_tick(server_tick);
         if (!g.net_prediction_tick_valid) {
-            net_anchor_prediction_tick(server_tick, false);
+            net_anchor_prediction_tick(g.net_last_server_tick, false);
         }
     }
     if (net_commission_hull(action) != HULL_CLASS_COUNT) {

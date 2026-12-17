@@ -3308,6 +3308,10 @@ test.describe('Browser smoke tests', () => {
     expect(result & 16, 'early launch confirmation applies outward velocity').toBe(16);
     expect(result & 32, 'ship moves on the first tick before the launch pose').toBe(32);
     expect(result & 64, 'duplicate launch confirmation preserves coasting velocity').toBe(64);
+    expect(result & 128, 'older ACK and duplicate tick leave clock and sequence intact').toBe(128);
+    expect(result & 256, 'latest pose behind ACK replays inputs without a skew snap').toBe(256);
+    expect(result & 512, 'older pose leaves motion and replay intact').toBe(512);
+    expect(result & 1024, 'clock and motion resume after reconnect and tick wrap').toBe(1024);
     expectNoFatalErrors(logs);
   });
 
