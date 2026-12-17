@@ -4324,6 +4324,55 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('high-latency launch accepts a short turn before the server replies', async ({ page }) => {
+    test.skip(!process.env.SMOKE_LATENCY_ASSERT, 'requires the delayed relay');
+    const logs = installFatalCollectors(page);
+    let confirmed = false;
+    let earlyTurn = false;
+    page.on('websocket', ws => {
+      ws.on('framereceived', ({ payload }) => {
+        if (Buffer.isBuffer(payload) && payload[0] === 0x3b && payload[6] === 2 && payload[5] === 1)
+          confirmed = true;
+      });
+      ws.on('framesent', ({ payload }) => {
+        if (!confirmed && Buffer.isBuffer(payload) && payload[0] === 4 && (payload[1] & 2))
+          earlyTurn = true;
+      });
+    });
+    const canvas = await loadGame(page, true);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    await canvas.click();
+    await tap(page, 'Escape');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await tap(page, 'e');
+    await page.keyboard.down('a');
+    const trace = await page.evaluate(async () => {
+      const mod = (window as any).Module;
+      const start = performance.now();
+      const frames = [];
+      do {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        if (!mod._get_player_docked()) frames.push({
+          x: mod._get_net_motion_render_x(), y: mod._get_net_motion_render_y(),
+          angle: mod._get_player_angle(),
+        });
+      } while (performance.now() - start < 240);
+      return frames;
+    });
+    await page.keyboard.up('a');
+    expect(earlyTurn).toBe(true);
+    expect(trace.length).toBeGreaterThan(1);
+    const first = trace[0], last = trace[trace.length - 1];
+    expect(Math.hypot(last.x - first.x, last.y - first.y)).toBeGreaterThan(1);
+    const delta = last.angle - first.angle;
+    expect(Math.atan2(Math.sin(delta), Math.cos(delta))).toBeGreaterThan(0.04);
+    await expect.poll(() => confirmed).toBe(true);
+    await expectReleasedHeading(page);
+    expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+    expect((await netMotionSnapshot(page)).snapSamples).toBe(0);
+    expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+  });
+
   test('high-latency multiplayer correction telemetry stays bounded', async ({ page }) => {
     test.skip(
       !process.env.SMOKE_LATENCY_ASSERT,
