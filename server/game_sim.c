@@ -3186,6 +3186,8 @@ bool world_player_transfer_ship_state(world_t *w, int dst_slot, int src_slot) {
     dst->current_station = src->current_station;
     dst->nearby_station = src->nearby_station;
     dst->docked = src->docked;
+    if (dst->connection && src->connection)
+        dst->connection->resume_deadline_ms = src->connection->resume_deadline_ms;
     dst->in_dock_range = src->in_dock_range;
     dst->docking_approach = src->docking_approach;
     dst->dock_berth = src->dock_berth;
@@ -17527,6 +17529,7 @@ static bool world_ship_collision_actor(world_t *w, int ship_slot,
         int player_slot = ship_slot - WORLD_PLAYER_SHIP_BASE;
         server_player_t *sp = &w->players[player_slot];
         if (!server_player_is_gameplay_ready(sp) || sp->docked ||
+            (sp->connection && sp->connection->resume_deadline_ms) ||
             world_ship_resolve(w, sp->ship_ref) !=
                 &w->ships[ship_slot].component) {
             return false;
@@ -17705,6 +17708,8 @@ void world_sim_step(world_t *w, float dt) {
     SIM_PROFILE_BEGIN(prof_players);
     for (int p = 0; p < MAX_PLAYERS; p++) {
         if (!server_player_is_gameplay_ready(&w->players[p])) continue;
+        if (w->players[p].connection &&
+            w->players[p].connection->resume_deadline_ms) continue;
         server_player_apply_queued_movement(&w->players[p], w->tick);
         step_player(w, &w->players[p], dt);
     }
@@ -19264,8 +19269,13 @@ bool server_issue_pubkey_challenge(
     if (out) memset(out, 0, PUBKEY_PROOF_CHALLENGE_SIZE);
     if (!w || player_idx < 0 || player_idx >= MAX_PLAYERS) return false;
 
-    server_player_t *sp = &w->players[player_idx];
-    if (!sp->connected ||
+    return server_issue_player_challenge(&w->players[player_idx], out);
+}
+
+bool server_issue_player_challenge(
+    server_player_t *sp, uint8_t out[PUBKEY_PROOF_CHALLENGE_SIZE]) {
+    if (out) memset(out, 0, PUBKEY_PROOF_CHALLENGE_SIZE);
+    if (!sp || !sp->connected ||
         !sp->pubkey_set ||
         pubkey_is_zero(sp->pubkey) ||
         !sp->session_ready ||
@@ -19301,16 +19311,22 @@ bool server_dispatch_pubkey_proof_message(
     const uint8_t *data,
     int len,
     server_pubkey_proof_result_t *out) {
+    server_player_t *sp = (w && player_idx >= 0 && player_idx < MAX_PLAYERS)
+        ? &w->players[player_idx] : NULL;
+    return server_verify_player_proof(sp, data, len, out);
+}
+
+bool server_verify_player_proof(
+    server_player_t *sp, const uint8_t *data, int len,
+    server_pubkey_proof_result_t *out) {
     if (out) {
         out->status = SERVER_PUBKEY_PROOF_MALFORMED;
         out->verified = false;
     }
-    if (!w || !data || player_idx < 0 || player_idx >= MAX_PLAYERS)
-        return false;
-    if (len != PROVE_PUBKEY_MSG_SIZE || data[0] != NET_MSG_PROVE_PUBKEY)
+    if (!sp || !data || len != PROVE_PUBKEY_MSG_SIZE ||
+        data[0] != NET_MSG_PROVE_PUBKEY)
         return false;
 
-    server_player_t *sp = &w->players[player_idx];
     const uint8_t *pk = &data[PROVE_PUBKEY_PUBKEY_OFFSET];
     const uint8_t *token = &data[PROVE_PUBKEY_TOKEN_OFFSET];
     const uint8_t *sig = &data[PROVE_PUBKEY_SIG_OFFSET];

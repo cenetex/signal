@@ -858,6 +858,7 @@ enum {
                                             * [type:1][status:1]. Statuses are
                                             * intentionally bounded and never
                                             * disclose unrelated saves. */
+    NET_MSG_REJOIN                 = 0x75, /* full server: prove identity before slot assignment */
     NET_MSG_EVENTS_V2              = 0x74, /* server -> client: typed public
                                             * actor event batch; never carries
                                             * reconnect/session bearers */

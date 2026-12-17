@@ -2533,6 +2533,12 @@ static void ws_service_connection(struct mg_connection *c,
     int pid = -1;
     ws_client_runtime_t *runtime = ws_runtime_for_connection(c, &pid);
     if (!runtime || c->is_closing) return;
+    server_player_t *sp = &world.players[pid];
+    if (sp->connection->resume_deadline_ms &&
+        now_ms >= sp->connection->resume_deadline_ms) {
+        sp->connection->resume_deadline_ms = 0;
+        force_player_authoritative_resync(sp);
+    }
     if (c->is_draining) {
         if (runtime->backpressure_close_deadline_ms != 0u &&
             now_ms >= runtime->backpressure_close_deadline_ms) {
@@ -4025,6 +4031,9 @@ static bool finalize_verified_pubkey_identity(struct mg_connection *c, int pid,
     sp->preserve_live_state_on_pubkey_finalize = false;
 
     if (keep_live_state) {
+        if (transferred_live_state && !sp->docked &&
+            !sp->connection->resume_deadline_ms)
+            sp->connection->resume_deadline_ms = now + 750;
         server_player_reset_input_stream(sp);
         force_player_authoritative_resync(sp);
         printf("[server] player %d: kept live pubkey reconnect state\n", pid);
@@ -4172,7 +4181,7 @@ static bool complete_ws_session_bootstrap_if_ready(
             c, pid, "session token belongs to another identity");
         return false;
     }
-    bool reattached_live_state = false;
+    bool reattached_live_state = sp->grace_period;
     if (reattach >= 0) {
         server_player_t *old = &world.players[reattach];
         struct mg_connection *old_conn =
@@ -4225,6 +4234,11 @@ static bool complete_ws_session_bootstrap_if_ready(
         reject_ws_authentication(c, pid, "missing authenticated ship");
         return false;
     }
+    sp->grace_period = false;
+    sp->grace_timer = 0;
+    if (reattached_live_state && !sp->docked &&
+        !sp->connection->resume_deadline_ms)
+        sp->connection->resume_deadline_ms = now + 750;
     server_player_reset_input_stream(sp);
     invalidate_player_authoritative_caches(sp);
     (void)server_emit_authoritative_player_state_snapshot(
@@ -4351,6 +4365,16 @@ static void handle_ws_message(struct mg_connection *c, struct mg_ws_message *wm)
         return;
     }
 
+    /* Movement is sent only after the client sees its fresh baseline.
+     * Stop waiting on any gameplay command so actions cannot use the hold. */
+    server_player_t *player = &world.players[pid];
+    if (player->connection->resume_deadline_ms &&
+        type != NET_MSG_LATENCY_PING && type != NET_MSG_CLIENT_METRICS &&
+        type != NET_MSG_REGISTER_PUBKEY && type != NET_MSG_SESSION &&
+        type != NET_MSG_PROVE_PUBKEY) {
+        player->connection->resume_deadline_ms = 0;
+        force_player_authoritative_resync(player);
+    }
     server_gameplay_packet_policy_t gameplay_policy = {
         .user = c,
         .send_packet = ws_gameplay_packet_sink,
@@ -6455,8 +6479,156 @@ static bool serve_static_http(struct mg_connection *c,
 
 #include "fly_shop_http.inc"
 
+static bool ws_send_protocol(struct mg_connection *c, bool unbound) {
+    uint8_t proto[PROTOCOL_INFO_SIZE];
+    int len = serialize_protocol_info(
+        proto, SIM_TICK_MS, STATE_TICK_MS, WORLD_TICK_MS,
+        SHIP_TICK_MS, STATION_DIAG_MIN_MS, STATION_IDENTITY_FALLBACK_MS);
+    if (len < PROTOCOL_INFO_HEADER_SIZE) return false;
+    return unbound ? ws_transport_send(c, proto, (size_t)len)
+                   : ws_send(c, proto, (size_t)len);
+}
+
+static void ws_bind_player(struct mg_connection *c, int pid, bool rejoin) {
+    server_player_t *sp = &world.players[pid];
+
+    sp->connected = true;
+    sp->id = (uint8_t)pid;
+    sp->connection->conn = c;
+    server_connection_assign_player(c, pid);
+    ws_runtime_begin(pid, mg_millis());
+    sp->connection->client_addr_key = server_connection_limit_key(c);
+    sp->connection->client_addr_key_valid = true;
+    if (!rejoin) sp->grace_timer = SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS;
+    sp->connection->analytics_connected_ms = mg_millis();
+    sp->connection->analytics_last_activity_ms = sp->connection->analytics_connected_ms;
+    analytics_log_player_event("player_connect", pid, sp,
+                               sp->connection->analytics_connected_ms, 0);
+
+    /* Send JOIN to new player (their own ID). */
+    uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
+    ws_send(c, join_msg, 2);
+
+    if (!rejoin) (void)ws_send_protocol(c, false);
+
+    /* Tell new player about existing gameplay-ready players. Others learn
+     * about this slot after SESSION is accepted. */
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        if (i == pid || !server_player_is_gameplay_ready(&world.players[i]))
+            continue;
+        uint8_t exist_msg[] = { NET_MSG_JOIN, (uint8_t)i };
+        ws_send(c, exist_msg, 2);
+    }
+
+    /* Send server version hash. */
+    {
+#ifdef GIT_HASH
+        const char *hash = GIT_HASH;
+#else
+        const char *hash = "dev";
+#endif
+        size_t hlen = strlen(hash);
+        uint8_t info_msg[12] = { NET_MSG_SERVER_INFO };
+        if (hlen > 11) hlen = 11;
+        memcpy(&info_msg[1], hash, hlen);
+        ws_send(c, info_msg, 1 + hlen);
+    }
+
+    printf("[server] player %d joined\n", pid);
+}
+
+/* Full worlds have no free player to host a challenge. These candidates
+ * have no ship, registry binding, outbox or access to gameplay. */
+typedef struct {
+    struct mg_connection *conn;
+    uint64_t deadline_ms;
+    server_player_t candidate;
+} ws_rejoin_t;
+static ws_rejoin_t pending_rejoins[MAX_PLAYERS];
+
+static ws_rejoin_t *ws_pending_rejoin(struct mg_connection *c) {
+    for (int i = 0; i < MAX_PLAYERS; i++)
+        if (pending_rejoins[i].conn == c) return &pending_rejoins[i];
+    return NULL;
+}
+
+static bool ws_reclaimable(const server_player_t *sp) {
+    return sp->connected && sp->grace_period && !sp->connection->conn &&
+           sp->ship && sp->pubkey_identity_finalized &&
+           server_player_can_use_pubkey_persistence(sp);
+}
+
+static bool ws_start_rejoin(struct mg_connection *c) {
+    bool available = false;
+    ws_rejoin_t *pending = NULL;
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        if (ws_reclaimable(&world.players[i])) available = true;
+        if (!pending_rejoins[i].conn) pending = &pending_rejoins[i];
+    }
+    if (!available || !pending) return false;
+    pending->conn = c;
+    pending->deadline_ms = mg_millis() +
+        (uint64_t)(SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS * 1000);
+    pending->candidate.connected = true;
+    uint8_t marker = NET_MSG_REJOIN;
+    return ws_transport_send(c, &marker, 1) && ws_send_protocol(c, true);
+}
+
+static bool ws_handle_rejoin(ws_rejoin_t *pending, struct mg_ws_message *wm) {
+    struct mg_connection *c = pending->conn;
+    server_player_t *candidate = &pending->candidate;
+    const uint8_t *data = (const uint8_t *)wm->data.buf;
+    uint64_t now = mg_millis();
+    if (now >= pending->deadline_ms || wm->data.len < 1 ||
+        wm->data.len > PROVE_PUBKEY_MSG_SIZE) return false;
+    int len = (int)wm->data.len;
+    if (!candidate->pubkey_set) {
+        if (data[0] != NET_MSG_REGISTER_PUBKEY ||
+            len != REGISTER_PUBKEY_MSG_SIZE) return false;
+        memcpy(candidate->pubkey, data + 1, sizeof(candidate->pubkey));
+        candidate->pubkey_set = true;
+        return true;
+    }
+    if (!candidate->session_ready) {
+        server_session_message_t session;
+        if (!server_parse_session_message(data, len, &session) ||
+            !server_session_protocol_compatible(&session)) return false;
+        memcpy(candidate->session_token, session.token, sizeof(session.token));
+        candidate->session_ready = true;
+        uint8_t challenge[PUBKEY_CHALLENGE_MSG_SIZE] = { NET_MSG_PUBKEY_CHALLENGE };
+        return server_issue_player_challenge(candidate, challenge + 1) &&
+               ws_transport_send(c, challenge, sizeof(challenge));
+    }
+    server_pubkey_proof_result_t proof;
+    if (!server_verify_player_proof(candidate, data, len, &proof) ||
+        !proof.verified) return false;
+
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        server_player_t *sp = &world.players[i];
+        if (!ws_reclaimable(sp) ||
+            memcmp(sp->pubkey, candidate->pubkey, sizeof(sp->pubkey)) ||
+            memcmp(sp->session_token, candidate->session_token,
+                   sizeof(sp->session_token))) continue;
+        memcpy(sp->pubkey_proof_transcript, candidate->pubkey_proof_transcript,
+               sizeof(sp->pubkey_proof_transcript));
+        memset(pending, 0, sizeof(*pending));
+        uint64_t deadline = sp->connection->resume_deadline_ms;
+        *sp->connection = (server_connection_t){ .resume_deadline_ms = deadline };
+        memset(sp->replication, 0, sizeof(*sp->replication));
+        server_player_clear_transient_input(sp);
+        ws_bind_player(c, i, true);
+        return complete_ws_session_bootstrap_if_ready(c, i, now);
+    }
+    return false;
+}
+
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
-    if (ev == MG_EV_WRITE) {
+    if (ev == MG_EV_POLL && c->is_websocket &&
+        server_connection_player_slot(c) < 0) {
+        ws_rejoin_t *pending = ws_pending_rejoin(c);
+        if (pending && mg_millis() >= pending->deadline_ms)
+            c->is_closing = 1;
+    } else if (ev == MG_EV_WRITE) {
         int pid = server_connection_player_slot(c);
         if (pid >= 0 && ev_data) {
             long written = *(long *)ev_data;
@@ -6889,6 +7061,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             int ip_count = 0;
             uint64_t client_addr_key = server_connection_limit_key(c);
             for (int i = 0; i < MAX_PLAYERS; i++) {
+                if (pending_rejoins[i].conn &&
+                    server_connection_limit_key(pending_rejoins[i].conn) ==
+                        client_addr_key) ip_count++;
                 if (world.players[i].connected &&
                     world.players[i].connection->conn &&
                     world.players[i].connection->client_addr_key_valid &&
@@ -6904,71 +7079,30 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         }
         int pid = alloc_player();
         if (pid < 0) {
-            mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE);
+            if (!ws_start_rejoin(c)) {
+                if (mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE) > 0)
+                    c->is_draining = 1;
+                else c->is_closing = 1;
+            }
             return;
         }
-        server_player_t *sp = &world.players[pid];
         reset_player_slot_for_reuse(pid);
-        sp->connected = true;
-        sp->id = (uint8_t)pid;
-        sp->connection->conn = c;
-        server_connection_assign_player(c, pid);
-        ws_runtime_begin(pid, mg_millis());
-        sp->connection->client_addr_key = server_connection_limit_key(c);
-        sp->connection->client_addr_key_valid = true;
-        sp->session_ready = false;
-        sp->grace_timer = SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS;
-        sp->connection->analytics_connected_ms = mg_millis();
-        sp->connection->analytics_last_activity_ms = sp->connection->analytics_connected_ms;
-        /* Ship/asset activation is deferred until authentication completes. */
-        printf("[server] player %d: awaiting session token\n", pid);
-        analytics_log_player_event("player_connect", pid, sp,
-                                   sp->connection->analytics_connected_ms, 0);
-
-        /* Send JOIN to new player (their own ID). */
-        uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
-        ws_send(c, join_msg, 2);
-
-        /* Send protocol discovery before the large world snapshots so
-         * clients/tools can validate stream sizes and cadences up front. */
-        {
-            uint8_t proto_msg[PROTOCOL_INFO_SIZE];
-            int proto_len = serialize_protocol_info(
-                proto_msg, SIM_TICK_MS, STATE_TICK_MS, WORLD_TICK_MS,
-                SHIP_TICK_MS, STATION_DIAG_MIN_MS,
-                STATION_IDENTITY_FALLBACK_MS);
-            if (proto_len >= PROTOCOL_INFO_HEADER_SIZE)
-                ws_send(c, proto_msg, (size_t)proto_len);
-        }
-
-        /* Tell new player about existing gameplay-ready players. Others learn
-         * about this slot after SESSION is accepted. */
-        for (int i = 0; i < MAX_PLAYERS; i++) {
-            if (i == pid || !server_player_is_gameplay_ready(&world.players[i]))
-                continue;
-            uint8_t exist_msg[] = { NET_MSG_JOIN, (uint8_t)i };
-            ws_send(c, exist_msg, 2);
-        }
-
-        /* Send server version hash. */
-        {
-#ifdef GIT_HASH
-            const char *hash = GIT_HASH;
-#else
-            const char *hash = "dev";
-#endif
-            size_t hlen = strlen(hash);
-            uint8_t info_msg[12] = { NET_MSG_SERVER_INFO };
-            if (hlen > 11) hlen = 11;
-            memcpy(&info_msg[1], hash, hlen);
-            ws_send(c, info_msg, 1 + hlen);
-        }
-
-        printf("[server] player %d joined\n", pid);
+        ws_bind_player(c, pid, false);
     } else if (ev == MG_EV_WS_MSG) {
-        if (!c->is_closing && !c->is_draining)
-            handle_ws_message(c, ev_data);
+        if (c->is_closing || c->is_draining) return;
+        if (server_connection_player_slot(c) < 0) {
+            ws_rejoin_t *pending = ws_pending_rejoin(c);
+            if (!pending || !ws_handle_rejoin(pending, ev_data)) {
+                if (mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE) > 0)
+                    c->is_draining = 1;
+                else c->is_closing = 1;
+            }
+            return;
+        }
+        handle_ws_message(c, ev_data);
     } else if (ev == MG_EV_CLOSE) {
+        ws_rejoin_t *pending = ws_pending_rejoin(c);
+        if (pending) memset(pending, 0, sizeof(*pending));
         for (int i = 0; i < MAX_PLAYERS; i++) {
             if (world.players[i].connection->conn == c) {
                 uint64_t now_ms = mg_millis();
