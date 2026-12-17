@@ -4700,6 +4700,16 @@ int signal_smoke_remote_towable_interp_check(void) {
     interpolate_world_for_render();
     replacements_ok &= g.world.asteroids[7].pos.x == relocated_rock.x;
 
+    asteroid.x = relocated_rock.x;
+    asteroid.y = relocated_rock.y;
+    asteroid.vx = -125.0f;
+    apply_remote_asteroids(&asteroid, 1, 558);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].vel.x == -125.0f;
+    apply_remote_asteroid_motion(&relocated_rock, 1, 559);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].vel.x == relocated_rock.vx;
+
     memset(g.world.asteroids, 0, sizeof(g.world.asteroids));
     memset(&g.asteroid_interp, 0, sizeof(g.asteroid_interp));
     asteroid.index = 7;
