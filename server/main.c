@@ -6662,7 +6662,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             int pos = 0;
             BUF_APPEND(pos, buf, HEALTH_BUFSZ,
                        "{\"status\":\"ok\",\"players\":%d,\"live_connections\":%d,"
-                       "\"world_tick\":%u,"
+                       "\"world_tick\":%u,\"sample_ms\":%llu,"
                        "\"server_bot_players\":%d,"
                        "\"frontier_virtual_pilots\":%d,"
                        "\"frontier_plans_created\":%u,"
@@ -6694,6 +6694,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                        "\"externalized\":%s,\"external_store\":\"%s\","
                        "\"state_uri\":\"",
                        count, live_connections, world.tick,
+                       (unsigned long long)mg_millis(),
                        server_bot_players_spawned,
                        world.frontier_virtual_pilots,
                        world.frontier_plans_created,
@@ -8281,11 +8282,11 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
 }
 
 /* Tick down per-player grace timers and session-auth timeouts. */
-static void tick_session_timers(void) {
+static void tick_session_timers(float elapsed) {
     for (int i = 0; i < MAX_PLAYERS; i++) {
         server_player_t *sp = &world.players[i];
         if (sp->connected && sp->grace_period) {
-            sp->grace_timer -= (float)SIM_TICK_MS / 1000.0f;
+            sp->grace_timer -= elapsed;
             if (sp->grace_timer <= 0.0f) {
                 (void)world_player_release_ship_asset(&world, i);
                 sp->connected = false;
@@ -8306,8 +8307,7 @@ static void tick_session_timers(void) {
             sp->pubkey_set &&
             sp->pubkey_challenge_issued &&
             (!sp->pubkey_proof_ok || !sp->pubkey_challenge_consumed);
-        if (server_player_tick_auth_timeout(
-                sp, (float)SIM_TICK_MS / 1000.0f)) {
+        if (server_player_tick_auth_timeout(sp, elapsed)) {
             struct mg_connection *conn =
                 (struct mg_connection *)sp->connection->conn;
             reject_ws_authentication(
@@ -8807,7 +8807,10 @@ int main(void) {
             if (c && c->is_websocket) ws_service_connection(c, service_now);
         }
         uint64_t poll_now = mg_millis();
-        mg_mgr_poll(&mgr, server_poll_timeout_ms(
+        /* Keep draining sockets between bounded batches without sleeping
+         * while fixed steps are still owed after a stall. */
+        bool catching_up = sim_accum >= SIM_DT;
+        mg_mgr_poll(&mgr, catching_up ? 0 : server_poll_timeout_ms(
             poll_now, last_sim, last_state, last_world, last_ship,
             last_analytics, last_save));
         uint64_t now = mg_millis();
@@ -8819,12 +8822,12 @@ int main(void) {
         apply_persistence_writer_result(
             background_state, &background_published, now, &last_save);
 
-        if (now - last_sim >= SIM_TICK_MS) {
+        if (catching_up || now - last_sim >= SIM_TICK_MS) {
             float elapsed = (float)(now - last_sim) / 1000.0f;
             last_sim = now;
             if (run_sim_ticks(&sim_accum, elapsed, now))
                 last_state = now;
-            tick_session_timers();
+            tick_session_timers(elapsed);
             /* Mark econ dirty every ~1s as fallback for production changes. */
             if (now - last_econ_dirty >= 1000) {
                 station_econ_dirty = true;
