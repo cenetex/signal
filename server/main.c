@@ -377,6 +377,7 @@ typedef struct {
 static void ws_backpressure_snapshot(ws_backpressure_snapshot_t *snapshot);
 static uint64_t net_tx_packets_total = 0;
 static uint64_t net_tx_bytes_total = 0;
+static uint32_t ws_ack_queue_max_ms;
 static uint64_t net_tx_packets_by_msg[256];
 static uint64_t net_tx_bytes_by_msg[256];
 static uint64_t net_tx_suppressed_packets_total = 0;
@@ -895,13 +896,14 @@ static void analytics_emit_emf(uint64_t now_ms) {
            "{\"Name\":\"WsQueueDisconnects\",\"Unit\":\"Count\"},"
            "{\"Name\":\"WsQueueCoalescedPackets\",\"Unit\":\"Count\"},"
            "{\"Name\":\"WsQueueSuppressedPackets\",\"Unit\":\"Count\"},"
+           "{\"Name\":\"WsAckQueueMaxMs\",\"Unit\":\"Milliseconds\"},"
            "{\"Name\":\"WsInitialSyncActive\",\"Unit\":\"Count\"}]}]},"
            "\"Service\":\"signal-relay\",\"Build\":\"%s\","
            "\"WsQueueBytes\":%llu,\"WsQueueHighWaterBytes\":%llu,"
            "\"WsQueueWarnings\":%llu,\"WsQueueDisconnects\":%llu,"
            "\"WsQueueCoalescedPackets\":%llu,"
            "\"WsQueueSuppressedPackets\":%llu,"
-           "\"WsInitialSyncActive\":%u}\n",
+           "\"WsAckQueueMaxMs\":%u,\"WsInitialSyncActive\":%u}\n",
            (unsigned long long)analytics_epoch_ms(),
            analytics_build_hash(),
            (unsigned long long)ws_metrics.current_bytes,
@@ -910,7 +912,8 @@ static void analytics_emit_emf(uint64_t now_ms) {
            (unsigned long long)ws_metrics.disconnect_events,
            (unsigned long long)ws_metrics.coalesced_packets,
            (unsigned long long)ws_metrics.suppressed_packets,
-           ws_metrics.initial_active);
+           (unsigned)ws_ack_queue_max_ms, ws_metrics.initial_active);
+    ws_ack_queue_max_ms = 0;
 
     net_tx_last_packets_total = net_tx_packets_total;
     net_tx_last_bytes_total = net_tx_bytes_total;
@@ -1269,11 +1272,30 @@ static void ws_close_for_backpressure(struct mg_connection *c,
     }
 }
 
+static size_t ws_ack_stamp_offset(uint8_t type, size_t len) {
+    if (type == NET_MSG_INPUT_APPLIED && len == NET_INPUT_APPLIED_SIZE)
+        return NET_INPUT_APPLIED_SIZE - 4u;
+    if (type == NET_MSG_STATE && len == NET_STATE_AUTH_SIZE)
+        return NET_STATE_AUTH_SERVER_SEND_MS_OFFSET;
+    return 0;
+}
+
 static bool ws_transport_send(void *user,
                               const uint8_t *data,
                               size_t len) {
     struct mg_connection *c = (struct mg_connection *)user;
     if (!c || !data || len == 0u) return false;
+    uint8_t stamped[NET_STATE_AUTH_SIZE];
+    size_t offset = ws_ack_stamp_offset(data[0], len);
+    uint32_t queued = offset ? read_u32_le(data + offset) : 0;
+    if (queued) {
+        uint32_t now = (uint32_t)mg_millis();
+        uint32_t delay = now - queued;
+        if (delay > ws_ack_queue_max_ms) ws_ack_queue_max_ms = delay;
+        memcpy(stamped, data, len);
+        write_u32_le(stamped + offset, now);
+        data = stamped;
+    }
     if (mg_ws_send(c, data, len, WEBSOCKET_OP_BINARY) == 0u)
         return false;
     uint8_t msg = data[0];
@@ -1523,7 +1545,8 @@ static void ws_send_world_stations_if_changed(struct mg_connection *c,
 
 static void invalidate_player_authoritative_caches(server_player_t *sp) {
     if (!sp) return;
-    server_player_reset_authoritative_ack_state(sp);
+    if (sp->replication->input_ack_state_tick != world.tick)
+        server_player_reset_authoritative_ack_state(sp);
     sp->replication->player_ship_cache.valid = false;
     sp->replication->player_manifest_cache.valid = false;
     sp->replication->inspect_snapshot_cache.valid = false;
@@ -1805,20 +1828,12 @@ static void broadcast_contracts_if_changed(const uint8_t *data, size_t len,
 static void ws_packet_sink(void *user, const uint8_t *data, int len) {
     struct mg_connection *c = (struct mg_connection *)user;
     if (!c || !data || len <= 0) return;
-    if (data[0] == NET_MSG_INPUT_APPLIED && len >= NET_INPUT_APPLIED_SIZE) {
-        uint8_t stamped[NET_INPUT_APPLIED_SIZE];
-        memcpy(stamped, data, sizeof(stamped));
-        write_u32_le(&stamped[19], (uint32_t)mg_millis());
-        ws_send(c, stamped, sizeof(stamped));
-        return;
-    }
-    if (data[0] == NET_MSG_STATE && len >= NET_STATE_AUTH_SIZE) {
-        uint8_t stamped[NET_STATE_AUTH_SIZE];
-        memcpy(stamped, data, sizeof(stamped));
-        write_u32_le(&stamped[NET_STATE_AUTH_SERVER_SEND_MS_OFFSET],
-                     (uint32_t)mg_millis());
-        ws_send(c, stamped, sizeof(stamped));
-        return;
+    uint8_t stamped[NET_STATE_AUTH_SIZE];
+    size_t offset = ws_ack_stamp_offset(data[0], (size_t)len);
+    if (offset) {
+        memcpy(stamped, data, (size_t)len);
+        write_u32_le(stamped + offset, (uint32_t)mg_millis());
+        data = stamped;
     }
     ws_send(c, data, (size_t)len);
 }
@@ -8124,6 +8139,7 @@ static bool flush_pending_input_ack_for_player(
         server_pending_input_ack_reset(pending);
         return false;
     }
+    pending->server_tick = world.tick;
     if (!server_emit_pending_input_ack_adaptive(
             pending, sp, (uint8_t)player_slot,
             sp->replication->force_authoritative_resync,
@@ -8180,16 +8196,31 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
     *sim_accum += elapsed;
     int steps = 0;
     while (*sim_accum >= SIM_DT && steps < MAX_SIM_STEPS) {
+        vec2 before_velocity[MAX_PLAYERS];
+        for (int p = 0; p < MAX_PLAYERS; p++) {
+            const server_player_t *sp = &world.players[p];
+            const ship_t *ship = sp->connected
+                ? world_ship_resolve_const(&world, sp->ship_ref) : NULL;
+            before_velocity[p] = ship ? ship->vel : v2(0.0f, 0.0f);
+        }
         world_sim_step(&world, SIM_DT);
         mark_station_identity_dirty_for_hull_inventory_changes();
         for (int p = 0; p < MAX_PLAYERS; p++) {
-            const server_player_t *sp = &world.players[p];
+            server_player_t *sp = &world.players[p];
             if (!server_player_is_gameplay_ready(sp)) continue;
             if (server_pending_input_ack_note(
                     &pending_input_acks[p], sp, input_ack_before[p],
                     world.tick)) {
                 input_ack_before[p] = sp->last_input_seq;
             }
+            struct mg_connection *c = sp->connection->conn;
+            if (!c) continue;
+            ws_client_runtime_t *runtime = &ws_clients[p];
+            bool allow_periodic = !ws_initial_sync_active(&runtime->initial_sync) &&
+                !ws_outbox_should_suppress(&runtime->outbox, c->send.len);
+            (void)server_emit_owner_motion(
+                &pending_input_acks[p], sp, (uint8_t)p, world.tick,
+                before_velocity[p], allow_periodic, ws_packet_sink, c);
         }
         if (run_sim_tick_has_control_barrier())
             flush_pending_input_acks(pending_input_acks);

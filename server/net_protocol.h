@@ -6072,6 +6072,10 @@ static inline void server_player_note_authoritative_ack_state(
     sp->replication->input_ack_state_flags = server_player_state_flags_for_wire(sp);
     sp->replication->input_ack_state_tractor_level = (uint8_t)sp->ship->tractor_level;
     sp->replication->input_ack_state_towed_count = sp->ship->towed_count;
+    sp->replication->input_ack_state_towed_pod_count = sp->ship->towed_pod_count;
+    sp->replication->input_ack_state_towed_scaffold = sp->ship->towed_scaffold;
+    memcpy(sp->replication->input_ack_state_towed_pods, sp->ship->towed_pods,
+           sizeof(sp->replication->input_ack_state_towed_pods));
     for (int i = 0; i < 10; i++) {
         int16_t fi = (i < sp->ship->towed_count)
             ? sp->ship->towed_fragments[i] : -1;
@@ -6091,6 +6095,9 @@ static inline bool server_emit_authoritative_player_state_snapshot(
     uint8_t buf[NET_STATE_AUTH_SIZE];
     int len = serialize_authoritative_player_state(
         buf, player_slot, sp, server_tick);
+    /* A periodic pose carries the replay cursor, not a fresh RTT sample. */
+    write_u32_le(&buf[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET], 0);
+    write_u32_le(&buf[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET], 0);
     send(user, buf, len);
     server_player_note_authoritative_ack_state(sp, server_tick);
     return true;
@@ -6105,6 +6112,45 @@ static inline bool server_player_authoritative_ack_heartbeat_required(
     }
     return (uint32_t)(server_tick - sp->replication->input_ack_state_tick) >=
            INPUT_ACK_STATE_HEARTBEAT_TICKS;
+}
+
+static inline bool server_player_tow_changed(const server_player_t *sp) {
+    const server_replication_t *r = sp->replication;
+    const ship_t *ship = sp->ship;
+    if (ship->towed_count != r->input_ack_state_towed_count ||
+        ship->towed_pod_count != r->input_ack_state_towed_pod_count ||
+        ship->towed_scaffold != r->input_ack_state_towed_scaffold)
+        return true;
+    for (int i = 0; i < ship->towed_count && i < 10; i++) {
+        int16_t fi = ship->towed_fragments[i];
+        uint16_t wire = (fi >= 0 && fi < MAX_ASTEROIDS) ? (uint16_t)fi : 0xFFFFu;
+        if (wire != r->input_ack_state_towed_fragments[i]) return true;
+    }
+    for (int i = 0; i < ship->towed_pod_count && i < 10; i++)
+        if (ship->towed_pods[i] != r->input_ack_state_towed_pods[i]) return true;
+    return false;
+}
+
+static inline bool server_owner_motion_due(const server_player_t *sp,
+                                           uint32_t tick, vec2 before_velocity,
+                                           bool allow_periodic) {
+    const server_replication_t *r = sp->replication;
+    const ship_t *ship = sp->ship;
+    if (!r || !ship) return false;
+    if (!r->input_ack_state_valid) return true;
+    uint32_t age = tick - r->input_ack_state_tick;
+    if (!age) return false;
+    if (((r->input_ack_state_flags & 4u) != 0) != sp->docked ||
+        server_player_tow_changed(sp))
+        return true;
+    if (sp->docked || !allow_periodic) return false;
+    if (v2_len_sq(v2_sub(ship->vel, before_velocity)) > 24.0f * 24.0f)
+        return true;
+    bool coupled = ship->towed_count || ship->towed_pod_count ||
+                   ship->towed_scaffold >= 0 || sp->docking_approach;
+    if (coupled) return age >= 6u;
+    return age >= 12u && (v2_len_sq(ship->vel) > 0.01f ||
+                          v2_len_sq(r->input_ack_state_vel) > 0.01f);
 }
 
 static inline bool server_player_authoritative_ack_state_required(
@@ -6131,17 +6177,7 @@ static inline bool server_player_authoritative_ack_state_required(
         sp->replication->input_ack_state_tractor_level) {
         return true;
     }
-    if (sp->ship->towed_count != sp->replication->input_ack_state_towed_count)
-        return true;
-    for (int i = 0; i < 10; i++) {
-        int16_t fi = (i < sp->ship->towed_count)
-            ? sp->ship->towed_fragments[i] : -1;
-        uint16_t wire =
-            (fi >= 0 && fi < MAX_ASTEROIDS) ? (uint16_t)fi : 0xFFFFu;
-        if (wire != sp->replication->input_ack_state_towed_fragments[i])
-            return true;
-    }
-    return false;
+    return server_player_tow_changed(sp);
 }
 
 typedef struct {
@@ -6264,6 +6300,22 @@ static inline bool server_emit_pending_input_ack_adaptive(
     }
     return server_emit_input_applied_if_changed(
         sp, previous_input_seq, server_tick, send, user);
+}
+
+static inline bool server_emit_owner_motion(
+    server_pending_input_ack_t *pending, server_player_t *sp,
+    uint8_t player_slot, uint32_t tick, vec2 before_velocity,
+    bool allow_periodic, server_packet_sink_fn send, void *user) {
+    if (!server_player_is_gameplay_ready(sp) || !send ||
+        !server_owner_motion_due(sp, tick, before_velocity, allow_periodic))
+        return false;
+    if (pending && pending->pending) {
+        pending->server_tick = tick;
+        return server_emit_pending_input_ack_adaptive(
+            pending, sp, player_slot, true, send, user);
+    }
+    return server_emit_authoritative_player_state_snapshot(
+        sp, player_slot, tick, send, user);
 }
 
 typedef struct {
@@ -7305,10 +7357,7 @@ static inline void server_emit_private_snapshot_for_player(
     server_player_t *sp = &w->players[player_slot];
     if (!server_player_is_gameplay_ready(sp)) return;
 
-    /* This is the recipient's only periodic authoritative pose lane: the
-     * shared player stream deliberately excludes its own player. Keep the
-     * no-input path to the timed heartbeat; movement/angle thresholds belong
-     * to input acknowledgements, whose tick is the replay baseline. */
+    /* Moving pilots receive poses during simulation. Keep an idle heartbeat. */
     bool state_invalid = !sp->replication ||
                          !sp->replication->input_ack_state_valid ||
                          ((sp->replication->input_ack_state_flags & 4u) != 0) != sp->docked;

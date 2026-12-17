@@ -393,6 +393,9 @@ typedef struct {
     uint8_t input_ack_state_tractor_level;
     uint8_t input_ack_state_towed_count;
     uint16_t input_ack_state_towed_fragments[10];
+    uint8_t input_ack_state_towed_pod_count;
+    int16_t input_ack_state_towed_pods[10];
+    int16_t input_ack_state_towed_scaffold;
 } server_replication_t;
 
 typedef struct {
