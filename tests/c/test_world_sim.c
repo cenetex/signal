@@ -2,6 +2,7 @@
 #include "signal_brain.h"
 #include "signal_intelligence.h"
 #include "sim_mining.h"
+#include "sim_physics.h"
 #include "sim_ship.h"
 #include "sim_asteroid.h"
 #include "cargo_receipt_issue.h"
@@ -3270,6 +3271,75 @@ TEST(test_docking_works_while_towing_cargo_pod) {
     ASSERT_EQ_INT(sp->ship->towed_pod_count, 1);
     ASSERT_EQ_INT(sp->ship->towed_pods[0], pod_idx);
     ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[pod_idx]), 0);
+}
+
+TEST(test_tow_tap_survives_late_down_and_up_in_one_tick) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    vec2 pos = v2(4100, -3500);
+    server_player_t *sp = test_prepare_undocked_tractor_player(&w, pos);
+    sp->input.tractor_hold = false;
+    w.asteroids[0] = (asteroid_t){
+        .active = true, .fracture_child = true, .tier = ASTEROID_TIER_S,
+        .pos = v2_add(pos, v2(0, 80)), .radius = 10, .ore = 1, .hp = 1,
+    };
+    input_intent_t down = {.tractor_hold = true}, up = {0};
+    server_player_queue_ticked_movement_input(sp, &down, 1, w.tick + 1);
+    server_player_queue_ticked_movement_input(sp, &up, 2, w.tick + 1);
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(asteroid_tractor_player(&w.asteroids[0]), 0);
+    ASSERT_EQ_INT(sp->last_input_seq, 1);
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(sp->last_input_seq, 2);
+    ASSERT(!sp->input.tractor_hold);
+    ASSERT_EQ_INT(asteroid_tractor_player(&w.asteroids[0]), 0);
+}
+
+TEST(test_tow_overlap_limits_rock_speed_in_prediction_and_authority) {
+    for (int predicted = 0; predicted <= 1; ++predicted) {
+        WORLD_DECL;
+        world_reset(&w);
+        memset(w.asteroids, 0, sizeof(w.asteroids));
+        vec2 pos = v2(4100, -3500);
+        server_player_t *sp = test_prepare_undocked_tractor_player(&w, pos);
+        sp->ship->vel = v2(1200, 0);
+        w.asteroids[0] = (asteroid_t){
+            .active = true, .fracture_child = true, .tier = ASTEROID_TIER_S,
+            .pos = v2_add(pos, v2(15, 0)), .radius = 10, .ore = 1, .hp = 1,
+        };
+        ASSERT(world_asteroid_set_player_tractor(&w, 0, 0));
+        if (predicted) world_sim_step_player_only(&w, 0, SIM_DT);
+        else world_sim_step(&w, SIM_DT);
+        ASSERT_EQ_FLOAT(w.asteroids[0].vel.x, ASTEROID_MAX_SPEED, 0.1f);
+    }
+}
+
+TEST(test_tow_overstretch_snaps_before_force_or_release) {
+    for (int release = 0; release <= 1; ++release) {
+        WORLD_DECL;
+        world_reset(&w);
+        memset(w.asteroids, 0, sizeof(w.asteroids));
+        memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+        vec2 pos = v2(4100, -3500);
+        server_player_t *sp = test_prepare_undocked_tractor_player(&w, pos);
+        sp->input.release_tow = release;
+        w.asteroids[0] = (asteroid_t){
+            .active = true, .fracture_child = true, .tier = ASTEROID_TIER_S,
+            .pos = v2_add(pos, v2(-410, 0)), .radius = 10, .ore = 1, .hp = 1,
+        };
+        int pod = spawn_cargo_pod(&w, v2_add(pos, v2(410, 0)), v2(0, 0),
+                                  COMMODITY_CRYSTAL_ORE, 3, CARGO_POD_CARGO);
+        ASSERT(pod >= 0);
+        ASSERT(world_cargo_pod_set_player_tractor(&w, pod, 0));
+        ASSERT(world_asteroid_set_player_tractor(&w, 0, 0));
+        world_sim_step(&w, SIM_DT);
+        ASSERT(!asteroid_has_tractor(&w.asteroids[0]));
+        ASSERT(!asteroid_is_ballistic(&w.asteroids[0]));
+        ASSERT(!cargo_pod_has_player_tractor(&w.cargo_pods[pod]));
+        ASSERT(v2_len(w.cargo_pods[pod].vel) < 1);
+        ASSERT(v2_len(w.asteroids[0].vel) < 1);
+    }
 }
 
 TEST(test_space_release_slingshots_cargo_pod_like_fragment) {
@@ -13989,6 +14059,9 @@ void register_world_sim_basic_tests(void) {
     RUN(test_occupied_hopper_selection_prefers_less_loaded_then_nearer);
     RUN(test_towed_cargo_pod_intake_full_ledger_is_inert);
     RUN(test_docking_works_while_towing_cargo_pod);
+    RUN(test_tow_tap_survives_late_down_and_up_in_one_tick);
+    RUN(test_tow_overlap_limits_rock_speed_in_prediction_and_authority);
+    RUN(test_tow_overstretch_snaps_before_force_or_release);
     RUN(test_space_release_slingshots_cargo_pod_like_fragment);
     RUN(test_towed_fragment_loads_raw_contract_at_dock);
     RUN(test_claimed_raw_contract_rejects_other_player_fragment_delivery);

@@ -15,6 +15,14 @@
 #define ASTEROID_AMBIENT_DRAG 0.42f
 #define CARGO_POD_AMBIENT_DRAG 0.35f
 
+static inline float sim_limit_tow_velocity(vec2 *vel) {
+    float speed_sq = v2_len_sq(*vel);
+    if (speed_sq <= ASTEROID_MAX_SPEED * ASTEROID_MAX_SPEED) return 0.0f;
+    float speed = fixp_sqrtf(speed_sq);
+    *vel = v2_scale(*vel, ASTEROID_MAX_SPEED / speed);
+    return speed;
+}
+
 /* The 30 Hz asteroid pair plan is exhaustive for ordinary cells, then uses
  * four rotating cyclic-distance bands / bipartite matchings for dense cells.
  * Its phase comes from world.tick (four 120 Hz ticks per epoch); save load

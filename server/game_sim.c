@@ -8311,6 +8311,34 @@ static void emit_fragment_release_event(world_t *w, const asteroid_t *a,
                          &payload, (uint16_t)sizeof(payload));
 }
 
+static bool tow_overstretched(const ship_t *ship, vec2 pos) {
+    float limit = ship_tractor_range(ship) * 1.5f;
+    return v2_dist_sq(ship->pos, pos) > limit * limit;
+}
+
+static void drop_overstretched_tows(world_t *w, server_player_t *sp) {
+    int player_idx = player_slot_for_ptr(w, sp);
+    /* Walk backward so removal-by-swap doesn't skip elements. */
+    for (int t = sp->ship->towed_count - 1; t >= 0; t--) {
+        int idx = sp->ship->towed_fragments[t];
+        if (idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active)
+            continue;
+        asteroid_t *a = &w->asteroids[idx];
+        if (asteroid_tractor_player(a) != player_idx) continue;
+        if (tow_overstretched(sp->ship, a->pos)) {
+            emit_fragment_release_event(w, a, sp, FRAGMENT_RELEASE_BAND_SNAP);
+            (void)player_detach_fragment(w, sp, idx);
+        }
+    }
+    for (int t = sp->ship->towed_pod_count - 1; t >= 0; t--) {
+        int idx = sp->ship->towed_pods[t];
+        if (idx < 0 || idx >= MAX_CARGO_PODS || !w->cargo_pods[idx].active)
+            continue;
+        if (tow_overstretched(sp->ship, w->cargo_pods[idx].pos))
+            (void)player_detach_cargo_pod(w, sp, idx);
+    }
+}
+
 static void resolve_towed_fragment_neighbors(world_t *w,
                                              const ship_t *ship,
                                              int tow_slot,
@@ -8328,6 +8356,7 @@ static void resolve_towed_fragment_neighbors(world_t *w,
             continue;
         }
         asteroid_t *b = &w->asteroids[uidx];
+        if (w->player_only_mode && tow_overstretched(ship, b->pos)) continue;
         float sep = a->radius + b->radius + 2.0f;
         vec2 ab = v2_sub(b->pos, a->pos);
         float ab_sq = v2_len_sq(ab);
@@ -8350,16 +8379,7 @@ static void resolve_towed_fragment_neighbors(world_t *w,
     }
 }
 
-static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, bool fresh_press) {
-    float nearby_sq = FRAGMENT_NEARBY_RANGE * FRAGMENT_NEARBY_RANGE;
-    float tr = ship_tractor_range(sp->ship);
-    float tr_sq = tr * tr;
-    sp->nearby_fragments = 0;
-    sp->tractor_fragments = 0;
-
-    /* Update towed fragments via the unified band physics. Same code
-     * runs whether the tractor is held or released — release just
-     * stops auto-grabbing new rocks. */
+static void step_towed_fragment_forces(world_t *w, server_player_t *sp, float dt) {
     for (int t = 0; t < sp->ship->towed_count; t++) {
         int idx = sp->ship->towed_fragments[t];
         if (idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active)
@@ -8368,13 +8388,24 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, 
         int player_idx = player_slot_for_ptr(w, sp);
         if (asteroid_tractor_player(a) != player_idx) continue;
         apply_band_force(sp, a, dt);
-        sp->tractor_fragments++;
+        if (sp->ship->tractor_active) sp->tractor_fragments++;
 
         resolve_towed_body_ship_overlap(sp->ship, &a->pos, &a->vel,
                                         a->radius, 4.0f);
 
-        resolve_towed_fragment_neighbors(w, sp->ship, t, a);
+        if (sp->ship->tractor_active)
+            resolve_towed_fragment_neighbors(w, sp->ship, t, a);
     }
+}
+
+static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, bool fresh_press) {
+    float nearby_sq = FRAGMENT_NEARBY_RANGE * FRAGMENT_NEARBY_RANGE;
+    float tr = ship_tractor_range(sp->ship);
+    float tr_sq = tr * tr;
+    sp->nearby_fragments = 0;
+    sp->tractor_fragments = 0;
+
+    step_towed_fragment_forces(w, sp, dt);
 
     commodity_t tow_filter = autopilot_tow_collection_filter(w, sp);
     /* Use nearby range (the larger of the two) for the broad check */
@@ -8416,38 +8447,6 @@ static void step_fragment_collection(world_t *w, server_player_t *sp, float dt, 
                 emit_fragment_tow_event(w, a, sp);
             }
         }
-    }
-}
-
-/* Leashed fragments: tractor not held, rocks still tethered. The band
- * physics is identical to active-tow — Hooke spring + damping, run by
- * apply_band_force in step_fragment_collection. The only thing this
- * pass does separately is the snap-out check (rocks beyond 1.5×
- * tractor_range fall off) and clearing the dead-fragment slots,
- * because the active path lives inside step_fragment_collection
- * which we don't run when tractor is off. */
-static void step_leashed_fragments(world_t *w, server_player_t *sp, float dt) {
-    float tractor_r = ship_tractor_range(sp->ship);
-    int player_idx = player_slot_for_ptr(w, sp);
-    /* Walk backward so removal-by-swap doesn't skip elements. */
-    for (int t = sp->ship->towed_count - 1; t >= 0; t--) {
-        int idx = sp->ship->towed_fragments[t];
-        if (idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active)
-            continue;
-        asteroid_t *a = &w->asteroids[idx];
-        if (asteroid_tractor_player(a) != player_idx) continue;
-        vec2 to_ship = v2_sub(sp->ship->pos, a->pos);
-        float dist = v2_len(to_ship);
-
-        /* Elastic limit: band snaps past 1.5 × tractor_range. */
-        if (dist > tractor_r * 1.5f) {
-            emit_fragment_release_event(w, a, sp, FRAGMENT_RELEASE_BAND_SNAP);
-            (void)player_detach_fragment(w, sp, idx);
-            continue;
-        }
-        apply_band_force(sp, a, dt);
-        resolve_towed_body_ship_overlap(sp->ship, &a->pos, &a->vel,
-                                        a->radius, 4.0f);
     }
 }
 
@@ -8589,24 +8588,6 @@ static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt,
     }
 }
 
-static void step_leashed_cargo_pods(world_t *w, server_player_t *sp, float dt) {
-    float tractor_r = ship_tractor_range(sp->ship);
-    for (int t = sp->ship->towed_pod_count - 1; t >= 0; t--) {
-        int idx = sp->ship->towed_pods[t];
-        if (idx < 0 || idx >= MAX_CARGO_PODS || !w->cargo_pods[idx].active)
-            continue;
-        cargo_pod_t *pod = &w->cargo_pods[idx];
-        float dist = v2_len(v2_sub(sp->ship->pos, pod->pos));
-        if (dist > tractor_r * 1.5f) {
-            (void)player_detach_cargo_pod(w, sp, idx);
-            continue;
-        }
-        apply_pod_band_force(sp, pod, dt);
-        resolve_towed_body_ship_overlap(sp->ship, &pod->pos, &pod->vel,
-                                        pod->radius, 5.0f);
-    }
-}
-
 static void step_predicted_towed_body_forces(world_t *w, server_player_t *sp,
                                              float dt) {
     if (!w || !sp) return;
@@ -8616,7 +8597,7 @@ static void step_predicted_towed_body_forces(world_t *w, server_player_t *sp,
         int idx = sp->ship->towed_fragments[t];
         if (idx < 0 || idx >= MAX_ASTEROIDS) continue;
         asteroid_t *a = &w->asteroids[idx];
-        if (!a->active) continue;
+        if (!a->active || tow_overstretched(sp->ship, a->pos)) continue;
         apply_band_force(sp, a, dt);
         resolve_towed_body_ship_overlap(sp->ship, &a->pos, &a->vel,
                                         a->radius, 4.0f);
@@ -8628,7 +8609,7 @@ static void step_predicted_towed_body_forces(world_t *w, server_player_t *sp,
         int idx = sp->ship->towed_pods[t];
         if (idx < 0 || idx >= MAX_CARGO_PODS) continue;
         cargo_pod_t *pod = &w->cargo_pods[idx];
-        if (!pod->active) continue;
+        if (!pod->active || tow_overstretched(sp->ship, pod->pos)) continue;
         apply_pod_band_force(sp, pod, dt);
         resolve_towed_body_ship_overlap(sp->ship, &pod->pos, &pod->vel,
                                         pod->radius, 5.0f);
@@ -12124,6 +12105,7 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                 step_predicted_towed_body_forces(w, sp, dt);
             } else {
                 /* Hold Space = tractor active; tap Space = release towed bodies. */
+                drop_overstretched_tows(w, sp);
                 bool fresh_press = !sp->ship->tractor_active;
                 if (sp->input.release_tow) {
                     /* A release action can arrive on the one-shot lane before
@@ -12146,10 +12128,10 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
                     step_cargo_pod_collection(w, sp, dt, fresh_press);
                 } else {
                     if (ship_has_towed_pods(sp->ship))
-                        step_leashed_cargo_pods(w, sp, dt);
+                        step_towed_pod_forces(w, sp, dt);
                 }
                 if (!sp->ship->tractor_active && ship_has_towed_fragments(sp->ship))
-                    step_leashed_fragments(w, sp, dt);
+                    step_towed_fragment_forces(w, sp, dt);
                 step_scaffold_tow(w, sp, dt);
 
                 /* B while towing scaffold = place it (snap to outpost or found station) */
@@ -17297,12 +17279,19 @@ static void server_player_apply_queued_movement(server_player_t *sp,
                                                 uint32_t tick) {
     if (!sp) return;
     uint8_t consumed = 0;
+    bool tractor_changed = false;
     uint8_t count = sp->movement_queue_count;
     while (consumed < count) {
         const movement_input_cmd_t *cmd = &sp->movement_queue[consumed];
         if (sim_tick_after(cmd->apply_tick, tick)) break;
         if (cmd->input_seq == 0 || sp->last_input_seq == 0 ||
             input_seq_after(cmd->input_seq, sp->last_input_seq)) {
+            /* Late press and release can share a tick. Simulate each edge
+             * once before acknowledging the next one. */
+            if (sp->input.tractor_hold != cmd->intent.tractor_hold) {
+                if (tractor_changed) break;
+                tractor_changed = true;
+            }
             apply_movement_intent(sp, &cmd->intent);
             sp->last_input_seq = cmd->input_seq;
             sp->last_input_tick = tick;
@@ -17723,6 +17712,7 @@ void world_sim_step(world_t *w, float dt) {
 
     SIM_PROFILE_BEGIN(prof_collisions);
     resolve_world_ship_collisions(w);
+    sim_limit_asteroid_speeds(w);
     SIM_PROFILE_END(SIM_PROF_COLLISIONS, prof_collisions);
 
     SIM_PROFILE_BEGIN(prof_sync);
@@ -17828,6 +17818,11 @@ void world_sim_step_player_only(world_t *w, int player_idx, float dt) {
     }
     sp->input = player_only_movement_intent(saved_input);
     step_player(w, sp, dt);
+    for (int t = 0; t < sp->ship->towed_count; ++t) {
+        int idx = sp->ship->towed_fragments[t];
+        if (idx >= 0 && idx < MAX_ASTEROIDS && w->asteroids[idx].active)
+            sim_limit_tow_velocity(&w->asteroids[idx].vel);
+    }
     w->player_only_mode = false;
     sp->input = saved_input;
 }
