@@ -570,6 +570,11 @@ static void digest_player(state_digest_ctx_t *ctx,
     digest_u32(ctx, player->ship_asset_id);
     digest_entity_ref(ctx, player->ship_ref);
     digest_input_intent(ctx, &player->input);
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        if (!player->sold_pod_generation[i]) continue;
+        digest_u8(ctx, (uint8_t)(i + 1));
+        digest_u16(ctx, player->sold_pod_generation[i]);
+    }
     digest_float(ctx, player->boost_hold_timer);
     digest_i32(ctx, player->current_station);
     digest_i32(ctx, player->nearby_station);

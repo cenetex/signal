@@ -3009,6 +3009,69 @@ TEST(test_bulk_sell_refuses_black_market_origin_at_lawful_station) {
     economy_chain_test_teardown();
 }
 
+TEST(test_held_pickup_keeps_dock_sale_until_next_press) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.contracts, 0, sizeof(w.contracts));
+    memset(w.cargo_pods, 0, sizeof(w.cargo_pods));
+    int station = SIGNAL_FREEPORT_STATION_INDEX;
+    station_t *st = &w.stations[station];
+    economy_force_black_market(&w, station);
+    int dock = test_first_dock_module_idx(st);
+    ASSERT(dock >= 0);
+    vec2 pos = module_world_pos_ring(st, st->modules[dock].ring,
+                                     st->modules[dock].slot);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = sp->session_ready = true;
+    memset(sp->session_token, 0xB1, sizeof(sp->session_token));
+    sp->docked = false;
+    sp->ship->pos = v2_add(pos, v2(70.0f, 0.0f));
+    int index = test_spawn_towed_exact_cargo_pod(&w, sp, COMMODITY_LASER_MODULE, 2);
+    ASSERT(index >= 0);
+    cargo_pod_t *pod = &w.cargo_pods[index];
+    pod->pos = pos;
+    int second = test_spawn_towed_exact_cargo_pod(&w, sp, COMMODITY_TRACTOR_MODULE, 1);
+    ASSERT(second >= 0);
+    w.cargo_pods[second].pos = v2_add(pos, v2(0.0f, 55.0f));
+    float before = ledger_balance(st, sp->session_token);
+    sp->input.tractor_hold = true;
+    world_sim_step(&w, SIM_DT);
+    float paid = ledger_balance(st, sp->session_token);
+    ASSERT(paid > before);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(pod), -1);
+    ASSERT(cargo_pod_is_tractored_by_module(pod, station, dock));
+    ASSERT_EQ_INT(cargo_pod_custody_station(&w.cargo_pods[second]), station);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[second]), -1);
+    uint32_t receipts = w.payout_journal.count;
+    world_cargo_pod_clear_tractor(&w, second);
+    w.cargo_pods[second].active = false;
+    int replacement = spawn_cargo_pod(&w, v2_add(sp->ship->pos, v2(80, 0)),
+                                     v2(0, 0), COMMODITY_CRYSTAL_ORE, 2, CARGO_POD_CARGO);
+    ASSERT_EQ_INT(replacement, second);
+    for (int i = 0; i < 60; i++) {
+        world_sim_step(&w, SIM_DT);
+        ASSERT_EQ_INT(cargo_pod_player_tractor(pod), -1);
+        ASSERT_EQ_INT(cargo_pod_custody_station(pod), station);
+    }
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(&w.cargo_pods[replacement]), 0);
+    sp->input.tractor_hold = false;
+    world_sim_step(&w, SIM_DT);
+    sp->input.tractor_hold = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(cargo_pod_player_tractor(pod), 0);
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), paid, 0.001f);
+    test_move_pod_past_station_charge_boundary(&w, station, index);
+    world_sim_step(&w, SIM_DT);
+    float charged = ledger_balance(st, sp->session_token);
+    ASSERT(charged < paid);
+    ASSERT_EQ_INT(cargo_pod_custody_station(pod), -1);
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(ledger_balance(st, sp->session_token), charged, 0.001f);
+    ASSERT_EQ_INT(w.payout_journal.count, receipts);
+}
+
 TEST(test_black_market_buys_unwanted_towed_pod_at_markdown) {
     WORLD_DECL;
     world_reset(&w);
@@ -5449,6 +5512,7 @@ void register_economy_contracts_tests(void) {
     RUN(test_cargo_legality_missing_receipt_is_policy_contraband);
     RUN(test_cargo_legality_black_market_authority_is_local_policy);
     RUN(test_bulk_sell_refuses_black_market_origin_at_lawful_station);
+    RUN(test_held_pickup_keeps_dock_sale_until_next_press);
     RUN(test_black_market_buys_unwanted_towed_pod_at_markdown);
     RUN(test_raw_ore_contract_prefers_starved_downstream_output);
     RUN(test_sell_price_uses_contract_price);

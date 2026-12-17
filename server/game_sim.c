@@ -8538,7 +8538,7 @@ static bool cargo_pod_module_tractor_player_collectible(const world_t *w,
                                                         const cargo_pod_t *pod);
 
 static bool station_input_pickup_allowed(const world_t *w, const cargo_pod_t *pod,
-                                         int player_idx, bool fresh_press) {
+                                         bool fresh_press) {
     int station = cargo_pod_custody_station(pod);
     if (station < 0) return true;
     int owner = -1, module = -1;
@@ -8548,13 +8548,13 @@ static bool station_input_pickup_allowed(const world_t *w, const cargo_pod_t *po
         module < w->stations[owner].module_count &&
         w->stations[owner].modules[module].type == MODULE_DOCK)
         return true;
-    if (!fresh_press) return false;
-    for (int i = 0; i < w->events.count; i++) {
-        const sim_event_t *ev = &w->events.events[i];
-        if (ev->type == SIM_EVENT_SELL && ev->player_id == player_idx &&
-            ev->sell.station == station) return false;
-    }
-    return true;
+    return fresh_press;
+}
+
+static bool pod_sold_during_pickup(const world_t *w, const server_player_t *sp,
+                                   int index) {
+    return sp->sold_pod_generation[index] &&
+           sp->sold_pod_generation[index] == w->cargo_pod_generation[index];
 }
 
 static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt,
@@ -8572,9 +8572,10 @@ static void step_cargo_pod_collection(world_t *w, server_player_t *sp, float dt,
         if (!pod->active) continue;
         int tractor_player = cargo_pod_player_tractor(pod);
         if (tractor_player >= 0 && tractor_player != player_idx) continue;
+        if (pod_sold_during_pickup(w, sp, i)) continue;
         int trade_owner = cargo_pod_station_trade_owner(w, pod);
         if (!cargo_pod_module_tractor_player_collectible(w, pod) &&
-            (trade_owner < 0 || !station_input_pickup_allowed(w, pod, player_idx, fresh_press))) {
+            (trade_owner < 0 || !station_input_pickup_allowed(w, pod, fresh_press))) {
             continue;
         }
         if (tow_filter != COMMODITY_COUNT && pod->commodity != tow_filter) continue;
@@ -8797,10 +8798,10 @@ tractor_feedback_t player_tractor_feedback(const world_t *w,
         if (distance_sq > nearby * nearby) continue;
         float distance = fixp_sqrtf(distance_sq);
         int owner = cargo_pod_player_tractor(pod);
-        bool held = (owner >= 0 && owner != player_idx) ||
+        bool held = (owner >= 0 && owner != player_idx) || pod_sold_during_pickup(w, sp, i) ||
             (!tractor_feedback_module_output_collectible(w, pod) &&
              (cargo_pod_station_trade_owner(w, pod) < 0 ||
-              !station_input_pickup_allowed(w, pod, player_idx, !sp->ship->tractor_active)));
+              !station_input_pickup_allowed(w, pod, !sp->ship->tractor_active)));
         tractor_feedback_kind_t kind = held ? TRACTOR_FEEDBACK_HELD
             : tractor_feedback_cargo_reserved(pod, sp) ? TRACTOR_FEEDBACK_RESERVED
             : distance > range ? TRACTOR_FEEDBACK_CLOSER
@@ -10346,6 +10347,7 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
             w, pod_idx, tractor_player);
         return false;
     }
+    sp->sold_pod_generation[pod_idx] = w->cargo_pod_generation[pod_idx];
     if (best_station >= 0 && best_station < MAX_STATIONS &&
         best_module >= 0 && best_module < MAX_MODULES_PER_STATION) {
         w->stations[best_station].modules[best_module].active_pulse = 1.0f;
@@ -12393,6 +12395,9 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
             }
         }
     }
+
+    if (!sp->input.tractor_hold || sp->input.release_tow)
+        memset(sp->sold_pod_generation, 0, sizeof(sp->sold_pod_generation));
 
     /* Clear one-shot action flags after the sim has consumed them. */
     sp->input.dock = false;
@@ -19592,6 +19597,7 @@ void server_player_reset_input_stream(server_player_t *sp) {
 
 void server_player_clear_transient_input(server_player_t *sp) {
     if (!sp) return;
+    memset(sp->sold_pod_generation, 0, sizeof(sp->sold_pod_generation));
     sp->input = (input_intent_t){
         .service_sell_only = COMMODITY_COUNT,
         .service_sell_grade = MINING_GRADE_COUNT,
