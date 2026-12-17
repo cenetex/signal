@@ -5083,6 +5083,7 @@ static int smoke_delayed_clock_updates(void) {
     if (g.net_motion.total_snap_samples == 1 && !g.net_replay_count &&
         g.net_prediction_tick == pose.server_tick)
         result |= 4096;
+    net_observe_direct_tick(1001);
     g.net_time = time + NET_LATENCY_STALE_SEC + 1.0f;
     net_record_input_ack(1, 1002, 1002);
     bool stale = g.net_motion.tick_skew == -1;
@@ -5090,6 +5091,18 @@ static int smoke_delayed_clock_updates(void) {
     net_latency_stats_observe(&g.net_ack_latency, 0.95f, g.net_time);
     net_record_input_ack(2, 1003, 1003);
     if (stale && g.net_motion.tick_skew == -4) result |= 8192;
+    net_reset_local_input_stream();
+    pose.server_tick = 1000;
+    apply_remote_player_state(&pose);
+    net_observe_direct_tick(1000);
+    g.net_time += 0.55f;
+    for (int i = 0; i < 66; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    net_record_input_ack(1, 1004, 1004);
+    pose.server_tick = 1005;
+    apply_remote_player_state(&pose);
+    if (!g.net_motion.total_snap_samples && g.net_replay_count == 61 &&
+        g.net_prediction_tick == 1066) result |= 16384;
     g.net_time = time;
     g.net_ping_latency = saved_ping;
     g.net_last_ping_rtt = saved_rtt;
@@ -5589,7 +5602,7 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
         if (status == NET_ACTION_RESULT_OK &&
             (action == NET_ACTION_DOCK || action == NET_ACTION_LAUNCH))
             net_note_dock_transition(server_tick);
-        net_observe_server_tick(server_tick);
+        net_observe_direct_tick(server_tick);
         if (!g.net_prediction_tick_valid) {
             net_anchor_prediction_tick(g.net_last_server_tick, false);
         }
@@ -5674,7 +5687,8 @@ void net_observe_transport_latency_sample(float rtt_ms,
     float transport_rtt_sec = net_latency_transport_rtt_sec(
         raw_rtt_sec, server_turnaround_ms / 1000.0f);
     if (transport_rtt_sec <= 0.0f) return;
-    net_observe_server_tick(server_tick);
+    if (from_input_ack) net_observe_server_tick(server_tick);
+    else net_observe_direct_tick(server_tick);
     bool dedicated_ping_fresh =
         g.net_last_dedicated_ping_sample_time > 0.0f &&
         g.net_time - g.net_last_dedicated_ping_sample_time <=

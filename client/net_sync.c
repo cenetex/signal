@@ -145,6 +145,16 @@ void net_observe_server_tick(uint32_t server_tick) {
     g.net_last_server_tick_time = g.net_time;
 }
 
+static uint32_t direct_tick;
+static float direct_tick_time;
+
+void net_observe_direct_tick(uint32_t tick) {
+    if (!tick || (direct_tick && !replay_tick_after(tick, direct_tick))) return;
+    direct_tick = tick;
+    direct_tick_time = g.net_time;
+    net_observe_server_tick(tick);
+}
+
 static uint32_t server_tick_with_elapsed_time(uint32_t server_tick) {
     uint32_t tick = server_tick;
     if (g.net_last_server_tick == server_tick &&
@@ -153,6 +163,12 @@ static uint32_t server_tick_with_elapsed_time(uint32_t server_tick) {
             (uint32_t)floorf((g.net_time - g.net_last_server_tick_time) /
                              SIM_DT);
         tick += elapsed_ticks;
+    }
+    /* A newer pose on a slow ACK stream can predate the projected PONG clock. */
+    float elapsed = g.net_time - direct_tick_time;
+    if (direct_tick && elapsed >= 0.0f && elapsed <= NET_LATENCY_STALE_SEC) {
+        uint32_t direct_now = direct_tick + (uint32_t)floorf(elapsed / SIM_DT);
+        if (replay_tick_after(direct_now, tick)) tick = direct_now;
     }
     return tick;
 }
@@ -204,8 +220,8 @@ static bool net_prediction_tick_skew_for_sample(uint32_t server_tick,
     if (g.net_last_server_tick &&
         replay_tick_after(g.net_last_server_tick, server_tick))
         server_tick = g.net_last_server_tick;
-    uint32_t estimated_tick = server_tick_with_elapsed_time(server_tick) +
-                              snapshot_transit_ticks();
+    uint32_t estimated_tick = server_tick_with_elapsed_time(server_tick);
+    estimated_tick += snapshot_transit_ticks();
     int32_t skew = (int32_t)(g.net_prediction_tick - estimated_tick);
     if (skew_out) *skew_out = skew;
     return true;
@@ -265,6 +281,7 @@ static void net_reset_position_replay(void) {
     g.net_replay_input_age = 0;
     g.net_replay_start = 0;
     g.net_replay_count = 0;
+    g.net_replay_applied = 0;
 }
 
 void net_replay_reset(void) {
@@ -277,6 +294,7 @@ static void net_replay_append(const input_replay_frame_t *frame) {
         g.net_replay_start =
             (uint16_t)((g.net_replay_start + 1u) % NET_REPLAY_FRAME_CAP);
         g.net_replay_count--;
+        if (g.net_replay_applied) g.net_replay_applied--;
     }
     int index = ((int)g.net_replay_start + (int)g.net_replay_count) %
                 NET_REPLAY_FRAME_CAP;
@@ -322,7 +340,7 @@ static bool replay_frame_has_motion(const input_replay_frame_t *frame) {
 static int net_replay_first_unapplied(const NetPlayerState *state) {
     uint32_t age = state->server_tick - state->input_tick_ack;
     int coast = -1;
-    for (int i = 0; i < g.net_replay_count; i++) {
+    for (int i = g.net_replay_applied; i < g.net_replay_count; i++) {
         const input_replay_frame_t *frame = net_replay_frame_at(i);
         /* Acknowledging an idle command cannot cover drift beyond the snapshot. */
         if (!replay_frame_has_motion(frame) && !frame->intent.tractor_hold &&
@@ -602,7 +620,8 @@ static bool net_replay_has_turn_after(uint32_t server_tick) {
     if (first_after < 0) return false;
     for (int i = first_after; i < (int)g.net_replay_count; i++) {
         const input_replay_frame_t *frame = net_replay_frame_at(i);
-        if (fabsf(frame->intent.turn) > 0.01f) return true;
+        if (i >= g.net_replay_applied && fabsf(frame->intent.turn) > 0.01f)
+            return true;
     }
     return false;
 }
@@ -611,7 +630,8 @@ static bool net_replay_has_motion_after(uint32_t server_tick) {
     int first_after = net_replay_first_after(server_tick);
     if (first_after < 0) return false;
     for (int i = first_after; i < (int)g.net_replay_count; i++) {
-        if (replay_frame_has_motion(net_replay_frame_at(i))) return true;
+        const input_replay_frame_t *frame = net_replay_frame_at(i);
+        if (i >= g.net_replay_applied && replay_frame_has_motion(frame)) return true;
     }
     return false;
 }
@@ -921,9 +941,10 @@ static void net_local_tow_replay_guard_restore(
     }
 }
 
-static bool net_replay_reconcile_local_player(const NetPlayerState *state,
-                                              server_player_t *sp,
-                                              int *out_replayed) {
+static bool net_replay_reconcile_player(const NetPlayerState *state,
+                                         server_player_t *sp,
+                                         int *out_replayed,
+                                         bool use_input_clock) {
     *out_replayed = 0;
     if (!net_replay_enabled()) return false;
     uint32_t server_tick = state->server_tick;
@@ -943,11 +964,12 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     if (first_after < 0 && replay_tick_after(g.net_prediction_tick, server_tick))
         return false;
     if (net_replay_missing_prefix(server_tick, first_after)) return false;
-    if (state->input_seq_ack && state->input_tick_ack &&
+    int first_tick = first_after;
+    if (use_input_clock && state->input_seq_ack && state->input_tick_ack &&
         !replay_tick_after(state->input_tick_ack, server_tick) &&
         !sp->autopilot_mode && !sp->docking_approach &&
         !sp->ship->towed_count && !sp->ship->towed_pod_count &&
-        sp->ship->towed_scaffold < 0 && !net_is_loopback()) {
+        sp->ship->towed_scaffold < 0) {
         first_after = net_replay_first_unapplied(state);
     }
 
@@ -961,6 +983,7 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     float live_boost_timer = sp->boost_hold_timer;
     for (int i = first_after; i >= 0 && i < replay_count; i++) {
         input_replay_frame_t *frame = net_replay_frame_at(i);
+        if (i < g.net_replay_applied) continue;
         sp->input = frame->intent;
         sp->boost_hold_timer = frame->boost_hold_timer;
         if (!replay_tick_after(frame->tick, server_tick)) {
@@ -987,9 +1010,55 @@ static bool net_replay_reconcile_local_player(const NetPlayerState *state,
     g.net_prediction_tick = last_tick;
     g.net_prediction_tick_valid = true;
     int consumed = replay_count - *out_replayed;
+    /* Keep contiguous tick coverage when the input ACK advances faster
+     * than the snapshot. Retained history must never apply a turn twice. */
+    g.net_replay_applied = 0;
+    if (*out_replayed && first_tick >= 0 && first_tick < consumed) {
+        g.net_replay_applied = (uint16_t)(consumed - first_tick);
+        consumed = first_tick;
+    }
     g.net_replay_start = (g.net_replay_start + consumed) % NET_REPLAY_FRAME_CAP;
-    g.net_replay_count = (uint16_t)*out_replayed;
+    g.net_replay_count = (uint16_t)(replay_count - consumed);
     return true;
+}
+
+static bool net_replay_reconcile_local_player(const NetPlayerState *state,
+                                              server_player_t *sp,
+                                              int *out_replayed) {
+    return net_replay_reconcile_player(state, sp, out_replayed, !net_is_loopback());
+}
+
+static bool smoke_acknowledged_turn_prefix(server_player_t *sp,
+                                            NetPlayerState state) {
+    sp->ship->towed_count = 0;
+    sp->ship->towed_pod_count = 0;
+    sp->ship->towed_scaffold = -1;
+    sp->autopilot_mode = false;
+    sp->docking_approach = false;
+    g.net_prediction_tick = 103;
+    g.net_replay_start = NET_REPLAY_FRAME_CAP - 1;
+    g.net_replay_count = 3;
+    for (int i = 0; i < 3; ++i) {
+        *net_replay_frame_at(i) = (input_replay_frame_t){
+            .tick = 101u + (uint32_t)i, .input_seq = (uint16_t)(5 + i),
+            .intent = {.turn = i == 2 ? -1.0f : 1.0f}, .dt = SIM_DT,
+        };
+    }
+    state.server_tick = state.input_tick_ack = 100;
+    state.input_seq_ack = 6;
+    int replayed;
+    if (!net_replay_reconcile_player(&state, sp, &replayed, true) ||
+        replayed != 1 || g.net_replay_count != 3) return false;
+    float heading = sp->ship->angle;
+    state.server_tick = 101;
+    state.input_seq_ack = 0;
+    if (!net_replay_reconcile_player(&state, sp, &replayed, true) ||
+        replayed != 1 || g.net_replay_count != 2 ||
+        sp->ship->angle != heading) return false;
+    g.net_replay_start = (g.net_replay_start + 1) % NET_REPLAY_FRAME_CAP;
+    --g.net_replay_count;
+    --g.net_replay_applied;
+    return !net_replay_reconcile_player(&state, sp, &replayed, true);
 }
 
 int net_smoke_local_tow_replay_stability_check(void) {
@@ -1005,6 +1074,7 @@ int net_smoke_local_tow_replay_stability_check(void) {
     bool saved_prediction_tick_valid = g.net_prediction_tick_valid;
     uint16_t saved_replay_start = g.net_replay_start;
     uint16_t saved_replay_count = g.net_replay_count;
+    uint16_t saved_replay_applied = g.net_replay_applied;
     input_replay_frame_t saved_replay[NET_REPLAY_FRAME_CAP];
     memcpy(saved_replay, g.net_replay, sizeof(saved_replay));
     server_player_t saved_player = *sp;
@@ -1049,6 +1119,7 @@ int net_smoke_local_tow_replay_stability_check(void) {
     g.net_prediction_tick_valid = true;
     g.net_replay_start = 0;
     g.net_replay_count = 2;
+    g.net_replay_applied = 0;
     memset(g.net_replay, 0, sizeof(g.net_replay));
     for (int i = 0; i < 2; i++) {
         g.net_replay[i].tick = (uint32_t)(101 + i);
@@ -1085,7 +1156,9 @@ int net_smoke_local_tow_replay_stability_check(void) {
     coast_once &= net_replay_first_unapplied(&authority) == -1;
     g.net_replay[1].intent.thrust = 1.0f;
     coast_once &= net_replay_first_unapplied(&authority) == 1;
-    int ok = coast_once && reconciled && replayed == 2 && pod_preserved &&
+    bool turn_once = smoke_acknowledged_turn_prefix(sp, authority);
+    int ok = turn_once && coast_once && reconciled && replayed == 2 &&
+        pod_preserved &&
         isfinite(sp->ship->pos.x) && isfinite(sp->ship->pos.y) &&
         isfinite(sp->ship->vel.x) && isfinite(sp->ship->vel.y);
 
@@ -1097,6 +1170,7 @@ int net_smoke_local_tow_replay_stability_check(void) {
     g.net_prediction_tick_valid = saved_prediction_tick_valid;
     g.net_replay_start = saved_replay_start;
     g.net_replay_count = saved_replay_count;
+    g.net_replay_applied = saved_replay_applied;
     memcpy(g.net_replay, saved_replay, sizeof(saved_replay));
     *sp = saved_player;
     if (sp->ship) *sp->ship = saved_ship;
@@ -1905,6 +1979,7 @@ void net_note_dock_transition(uint32_t server_tick) {
 void net_reset_local_input_stream(void) {
     pending_launch.id = 0;
     last_local_pose_tick = 0;
+    direct_tick = 0;
     dock_transition_tick = 0;
     awaiting_berth_pose = false;
     g.pending_net_action = NET_ACTION_NONE;

@@ -545,6 +545,7 @@ typedef struct {
     uint16_t net_replay_input_age;
     uint16_t net_replay_start;
     uint16_t net_replay_count;
+    uint16_t net_replay_applied;
     input_replay_frame_t net_replay[NET_REPLAY_FRAME_CAP];
     station_view_t station_view;
     uint8_t history_filter;

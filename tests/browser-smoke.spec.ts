@@ -3315,6 +3315,7 @@ test.describe('Browser smoke tests', () => {
     expect(result & 2048, '900ms RTT covers 54 flight ticks without raising input lead').toBe(2048);
     expect(result & 4096, 'excess drift beyond transit time still forces a rebase').toBe(4096);
     expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
+    expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
     expectNoFatalErrors(logs);
   });
 
