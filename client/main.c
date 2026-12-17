@@ -4380,6 +4380,23 @@ int signal_smoke_remote_towable_interp_check(void) {
     interpolate_world_for_render();
     float pod_blended_x = g.world.cargo_pods[5].pos.x;
 
+    NetCargoPodState replacement = pod;
+    replacement.shipment_id = 9;
+    replacement.pos_x = 114.0f;
+    apply_remote_cargo_pods(&replacement, 1);
+    interpolate_world_for_render();
+    bool replacements_ok = g.world.cargo_pods[5].pos.x == 114.0f;
+    replacement.pos_x = 1200.0f;
+    apply_remote_cargo_pods(&replacement, 1);
+    g.cargo_pod_interp.elapsed[5] = 0.05f;
+    interpolate_world_for_render();
+    replacements_ok &= g.world.cargo_pods[5].pos.x == 1200.0f &&
+                       g.world.cargo_pods[5].vel.x == 0.0f;
+    NetCargoPodLinearState relocated_pod = {.index = 5, .pos_x = 25.0f};
+    apply_remote_cargo_pod_linear(&relocated_pod, 1);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.cargo_pods[5].pos.x == 25.0f;
+
     memset(g.world.cargo_pods, 0, sizeof(g.world.cargo_pods));
     memset(&g.cargo_pod_interp, 0, sizeof(g.cargo_pod_interp));
     pod.pos_x = 0.0f;
@@ -4662,6 +4679,17 @@ int signal_smoke_remote_towable_interp_check(void) {
     interpolate_world_for_render();
     float asteroid_blended_x = g.world.asteroids[7].pos.x;
 
+    asteroid.x = 1200.0f;
+    apply_remote_asteroids(&asteroid, 1, 0);
+    g.asteroid_interp.elapsed[7] = 0.05f;
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].pos.x == 1200.0f &&
+                       g.world.asteroids[7].vel.x == 0.0f;
+    NetAsteroidMotionState relocated_rock = {.index = 7, .x = 25.0f};
+    apply_remote_asteroid_motion(&relocated_rock, 1, 0);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].pos.x == 25.0f;
+
     memset(g.world.asteroids, 0, sizeof(g.world.asteroids));
     memset(&g.asteroid_interp, 0, sizeof(g.asteroid_interp));
     asteroid.index = 7;
@@ -4899,7 +4927,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     bool loopback_prediction_ok =
         !net_is_loopback() || net_local_prediction_enabled();
 
-    int ok = smoke_remote_pilot_tether() && scaffold_cruise_ok &&
+    int ok = smoke_remote_pilot_tether() && replacements_ok && scaffold_cruise_ok &&
              scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
              npc_before_unrelated_visible &&
              npc_after_unrelated_visible &&
