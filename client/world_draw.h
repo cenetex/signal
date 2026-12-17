@@ -39,6 +39,10 @@ void draw_asteroids(void);
 void draw_cargo_pods(void);
 void draw_station(const station_t* station, bool is_current, bool is_nearby);
 void draw_station_rings(const station_t* station, bool is_current, bool is_nearby);
+bool local_tractor_visible(void);
+bool local_beam_visible(void);
+bool local_beam_contact_current(void);
+bool local_beam_hit_visible(void);
 void draw_ship_tractor_field(void);
 void draw_ship(void);
 void draw_hull_preview(hull_class_t hull, float cx, float cy,

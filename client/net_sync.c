@@ -683,6 +683,10 @@ static void sync_local_tow_state_from_authority(const NetPlayerState *state,
 
 static void apply_local_player_remote_flags(const NetPlayerState *state,
                                             server_player_t *sp) {
+    /* Private pose acks can arrive before the corresponding beam endpoints. */
+    if (g.net_pending_beam_seq && state->beam_input_seq &&
+        !net_input_seq_after(g.net_pending_beam_seq, state->beam_input_seq))
+        g.net_pending_beam_seq = 0;
     sp->beam_active      = (state->flags & 2) != 0;
     sp->beam_ineffective = (state->flags & 32) != 0;
     sp->beam_hit         = (state->flags & 64) != 0;
@@ -1851,6 +1855,7 @@ void net_reset_local_input_stream(void) {
     g.net_input_have_last = false;
     g.net_last_sent_flags = 0;
     g.net_last_sent_mining_target = 0xFFFFu;
+    g.net_pending_beam_seq = 0;
     g.net_input_seq = 0;
     g.net_last_server_ack = 0;
     g.net_last_server_tick = 0;

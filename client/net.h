@@ -56,6 +56,7 @@ typedef struct {
      * remote player beam visuals. */
     float beam_start_x, beam_start_y;
     float beam_end_x, beam_end_y;
+    uint16_t beam_input_seq;       /* input ack paired with these endpoints */
     uint16_t input_seq_ack;        /* last input seq the server accepted */
     uint32_t server_tick;          /* authoritative tick for this pose */
     uint32_t input_tick_ack;       /* tick where input_seq_ack was applied */

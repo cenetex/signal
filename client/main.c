@@ -3822,6 +3822,8 @@ const char *signal_smoke_tow_report_json(void) {
         "{\"finite\":%s,\"x\":%.3f,\"y\":%.3f,\"vx\":%.3f,\"vy\":%.3f,"
         "\"angle\":%.5f,\"docked\":%s,\"range\":%.3f,\"capacity\":%d,"
         "\"rocks\":%d,\"pods\":%d,\"scaffold\":%d,\"tractor\":%s,"
+        "\"beam\":%s,\"beamVisible\":%s,\"tractorVisible\":%s,"
+        "\"hitVisible\":%s,\"ack\":%u,"
         "\"keyHeld\":%s,\"sentFlags\":%u,\"autopilot\":%d,"
         "\"serverLinks\":%d,\"towSnapshot\":%s,\"towRevision\":%u,"
         "\"fragment\":{\"index\":%d,\"x\":%.3f,\"y\":%.3f,\"distance\":%.3f,\"radius\":%.3f},"
@@ -3834,6 +3836,10 @@ const char *signal_smoke_tow_report_json(void) {
         ship_tow_body_capacity(ship), ship_towed_fragment_count(ship),
         ship_towed_pod_count(ship), ship->towed_scaffold,
         ship->tractor_active ? "true" : "false",
+        LOCAL_PLAYER.beam_active ? "true" : "false",
+        local_beam_visible() ? "true" : "false",
+        local_tractor_visible() ? "true" : "false",
+        local_beam_hit_visible() ? "true" : "false", (unsigned)g.net_last_server_ack,
         is_key_down(SAPP_KEYCODE_SPACE) ? "true" : "false",
         (unsigned)g.net_last_sent_flags, LOCAL_PLAYER.autopilot_mode,
         links, g.tow_snapshot_received ? "true" : "false", g.tow_snapshot_revision,
@@ -6165,6 +6171,10 @@ static void frame(void) {
                     g.net_motion.turn_release_seq = 0;
                 else if (g.net_last_sent_flags & turn_flags)
                     g.net_motion.turn_release_seq = g.net_input_seq;
+                if (!(flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = 0;
+                else if (!g.net_input_have_last || !(g.net_last_sent_flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = g.net_input_seq;
                 g.net_input_have_last = true;
                 g.net_last_sent_flags = flags;
                 g.net_last_sent_mining_target = mining_target;

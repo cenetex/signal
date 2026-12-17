@@ -8948,12 +8948,15 @@ TEST(test_ticked_movement_input_applies_on_sim_tick) {
     intent.thrust = 1.0f;
     intent.mine = true;
     intent.mining_target_hint = 7;
+    ASSERT(sp->replication != NULL);
+    sp->replication->world_players_cache.valid = true;
     server_player_queue_movement_input(sp, &intent, 77, 2);
 
     world_sim_step(&w, SIM_DT);
     ASSERT_EQ_INT((int)w.tick, 1);
     ASSERT_EQ_INT((int)sp->last_input_seq, 0);
     ASSERT_EQ_FLOAT(sp->input.turn, 0.0f, 0.01f);
+    ASSERT(sp->replication->world_players_cache.valid);
 
     world_sim_step(&w, SIM_DT);
     ASSERT_EQ_INT((int)w.tick, 2);
@@ -8963,6 +8966,21 @@ TEST(test_ticked_movement_input_applies_on_sim_tick) {
     ASSERT_EQ_FLOAT(sp->input.thrust, 1.0f, 0.01f);
     ASSERT(sp->input.mine);
     ASSERT_EQ_INT(sp->input.mining_target_hint, 7);
+    ASSERT(!sp->replication->world_players_cache.valid);
+
+    sp->replication->world_players_cache.valid = true;
+    server_player_queue_movement_input(sp, &intent, 78, 3);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->replication->world_players_cache.valid);
+
+    intent.mine = false;
+    server_player_queue_movement_input(sp, &intent, 79, 4);
+    intent.mine = true;
+    server_player_queue_movement_input(sp, &intent, 80, 5);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->replication->world_players_cache.valid);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!sp->replication->world_players_cache.valid);
 
     world_cleanup(&w);
 }
