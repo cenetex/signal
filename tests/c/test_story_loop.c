@@ -134,10 +134,18 @@ TEST(test_corridor_survey_recovers_after_cancellation_and_reconnect)
     ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_REWARD);
     ASSERT(worker_story_survey(&story, false, CORRIDOR_NO_SITE));
     ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_APPROACH);
+    ASSERT_EQ_INT(story.flags, 31); /* Legacy saves retain the placement milestone. */
     ASSERT(!worker_story_mark_delivery(&story));
     ASSERT(worker_story_survey(&story, false, CORRIDOR_ONLINE));
     ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_ROAD_BACK);
     ASSERT(!worker_story_survey(&story, false, CORRIDOR_ONLINE));
+    story.watched_crossing = true;
+    ASSERT(worker_story_survey(&story, false, CORRIDOR_PLANNED));
+    ASSERT(!story.watched_crossing);
+    ASSERT_EQ_INT(story.flags, 63);
+    ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_REWARD);
+    ASSERT(!worker_story_mark_delivery(&story));
+    ASSERT(worker_story_survey(&story, false, CORRIDOR_ONLINE));
     ASSERT(worker_story_mark_delivery(&story));
     ASSERT(!worker_story_survey(&story, false, CORRIDOR_NO_SITE));
     ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_RETURN);

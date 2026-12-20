@@ -39,6 +39,7 @@ typedef struct {
     bool loaded;
     /* Live operator report. Only flags belong to the progress record. */
     bool survey_received;
+    uint8_t live_site;
     uint8_t frame_stock;
     uint8_t tug_tag; /* NPC slot + 1 while carrying Kepler frames. */
     bool watched_crossing;

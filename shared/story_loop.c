@@ -29,9 +29,14 @@ worker_story_beat_t worker_story_beat(const worker_story_state_t *story)
         return WORKER_STORY_THRESHOLD;
     if (!story_has(story, WORKER_STORY_BLACKGLASS_HAILED))
         return WORKER_STORY_ORDEAL;
-    if (!story_has(story, WORKER_STORY_OUTPOST_PLACED))
+    /* A missing site changes the next instruction, never earned progress.
+     * Once the route is proven the pilot can go home even after an outage. */
+    bool check_site = story->survey_received && !story_has(story, WORKER_STORY_ROUTE_PROVEN);
+    if (!story_has(story, WORKER_STORY_OUTPOST_PLACED) ||
+        (check_site && story->live_site == CORRIDOR_NO_SITE))
         return WORKER_STORY_APPROACH;
-    if (!story_has(story, WORKER_STORY_OUTPOST_ACTIVE))
+    if (!story_has(story, WORKER_STORY_OUTPOST_ACTIVE) ||
+        (check_site && story->live_site != CORRIDOR_ONLINE))
         return WORKER_STORY_REWARD;
     if (!story_has(story, WORKER_STORY_ROUTE_PROVEN))
         return WORKER_STORY_ROAD_BACK;
@@ -80,24 +85,15 @@ bool worker_story_mark_outpost_active(worker_story_state_t *story)
 bool worker_story_survey(worker_story_state_t *story, bool in_lane, uint8_t site)
 {
     if (!story || site > CORRIDOR_ONLINE) return false;
-    uint16_t before = story->flags;
+    uint16_t flags = story->flags;
+    worker_story_beat_t before = worker_story_beat(story);
+    story->survey_received = true;
+    story->live_site = site;
+    if (site != CORRIDOR_ONLINE) story->watched_crossing = false;
     if (in_lane) worker_story_mark_signal_gap(story);
-    worker_story_beat_t beat = worker_story_beat(story);
-    if (beat >= WORKER_STORY_APPROACH && beat <= WORKER_STORY_ROAD_BACK) {
-        /* A cancelled blueprint or a legacy outpost elsewhere must not
-         * strand a pilot on a delivery that cannot count. Preserve a
-         * completed run even if coverage later goes down. */
-        if (site != CORRIDOR_ONLINE) {
-            story->flags &= (uint16_t)~WORKER_STORY_OUTPOST_ACTIVE;
-            story->watched_crossing = false;
-        }
-        if (site == CORRIDOR_NO_SITE)
-            story->flags &= (uint16_t)~WORKER_STORY_OUTPOST_PLACED;
-        else
-            worker_story_mark_outpost_placed(story);
-        if (site == CORRIDOR_ONLINE) worker_story_mark_outpost_active(story);
-    }
-    return story->flags != before;
+    if (site != CORRIDOR_NO_SITE) worker_story_mark_outpost_placed(story);
+    if (site == CORRIDOR_ONLINE) worker_story_mark_outpost_active(story);
+    return story->flags != flags || worker_story_beat(story) != before;
 }
 
 bool worker_story_mark_delivery(worker_story_state_t *story)

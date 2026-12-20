@@ -67,13 +67,13 @@ void story_runtime_bulletin(const sim_event_t *ev)
     int frames = ev->operator_post.frames;
     if (ev->operator_post.phase == CORRIDOR_REPORT) {
         if (ev->player_id != g.local_player_slot) return;
-        story->survey_received = true;
+        uint16_t saved_flags = story->flags;
         story->frame_stock = (uint8_t)frames;
         uint8_t tag = npc < MAX_NPC_SHIPS ? (uint8_t)(npc + 1) : 0;
         if (tag != story->tug_tag) story->watched_crossing = false;
         story->tug_tag = tag;
         if (!worker_story_survey(story, ev->operator_post.in_lane, ev->operator_post.site)) return;
-        story_runtime_save();
+        if (story->flags != saved_flags) story_runtime_save();
         worker_story_beat_t after = worker_story_beat(story);
         if (after < before)
             set_notice("KEPLER // No working relay at the gap. Check the plan.");
