@@ -3023,6 +3023,9 @@ void apply_remote_station_identity(const NetStationIdentity* si) {
         local_rotation[a] = st->arm_rotation[a];
     bool smooth_rotation = station_ring_have_snapshot[si->index];
 
+    bool was_active = station_is_active(st);
+    bool coverage_changed = st->signal_range != si->signal_range ||
+        st->pos.x != si->pos_x || st->pos.y != si->pos_y;
     st->scaffold = (si->flags & 1) != 0;
     st->planned  = (si->flags & 2) != 0;
     st->scaffold_progress = si->scaffold_progress;
@@ -3115,6 +3118,10 @@ void apply_remote_station_identity(const NetStationIdentity* si) {
         st->policy_card_costs[i] = 0;
         st->policy_card_scores[i] = 0.0f;
     }
+    /* A commissioned relay changes both the map borders and local flight
+     * prediction. Avoid rebuilding the field on inventory or arm updates. */
+    if (was_active != station_is_active(st) || (coverage_changed && station_is_active(st)))
+        rebuild_signal_chain(&g.world);
 }
 
 void apply_remote_station_diag(uint8_t station_id, const uint8_t *diag,

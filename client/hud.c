@@ -16,6 +16,7 @@
 #include "manifest.h"
 #include "module_schema.h"
 #include "signal_model.h"
+#include "broken_corridor.h"
 #include "palette.h"
 #include "contract_fit.h"
 #include "ui_clarity.h"
@@ -1933,6 +1934,11 @@ static void hud_npc_label(const npc_ship_t *npc, int idx, char *out, size_t cap)
         char callsign[8];
         mining_callsign_from_pubkey(seed, callsign);
         snprintf(out, cap, "%.7s", callsign);
+        return;
+    }
+    if (g.worker_story.tug_tag == idx + 1 && npc->role == NPC_ROLE_TOW &&
+        npc->home_station == CORRIDOR_WORKS && npc->state == NPC_STATE_TRAVEL_TO_DEST) {
+        snprintf(out, cap, "GULL-7");
         return;
     }
     /* Everything else: runtime slot is presentation only. */
@@ -3877,6 +3883,11 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
             snprintf(message, message_size,
                      "%s planning. [R] changes type; [E] places; [B] exits.",
                      module_type_name((module_type_t)g.plan_type));
+        }
+        if (ghost && g.onboarding.story_focus && LOCAL_PLAYER.ship &&
+            worker_story_beat(&g.worker_story) == WORKER_STORY_APPROACH) {
+            bool covers = corridor_site(g.world.stations, LOCAL_PLAYER.ship->pos, OUTPOST_SIGNAL_RANGE);
+            snprintf(label, label_size, "%s", covers ? "COVERS GAP" : "OUTSIDE GAP");
         }
         if (ghost) { *r = 180; *g0 = 165; *b = 115; }
         else       { *r = 130; *g0 = 190; *b = 210; }

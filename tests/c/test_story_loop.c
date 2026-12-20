@@ -123,8 +123,29 @@ TEST(test_story_loop_names_each_character_at_their_turn)
                   "route-builder") != NULL);
 }
 
+TEST(test_corridor_survey_recovers_after_cancellation_and_reconnect)
+{
+    worker_story_state_t story = {.flags = WORKER_STORY_HELIOS_HAILED |
+                                          WORKER_STORY_KEPLER_HAILED};
+    ASSERT(!worker_story_survey(&story, false, CORRIDOR_ONLINE));
+    ASSERT(worker_story_survey(&story, true, CORRIDOR_NO_SITE));
+    ASSERT(worker_story_mark_hail(&story, SIGNAL_FREEPORT_STATION_INDEX));
+    ASSERT(worker_story_survey(&story, false, CORRIDOR_PLANNED));
+    ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_REWARD);
+    ASSERT(worker_story_survey(&story, false, CORRIDOR_NO_SITE));
+    ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_APPROACH);
+    ASSERT(!worker_story_mark_delivery(&story));
+    ASSERT(worker_story_survey(&story, false, CORRIDOR_ONLINE));
+    ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_ROAD_BACK);
+    ASSERT(!worker_story_survey(&story, false, CORRIDOR_ONLINE));
+    ASSERT(worker_story_mark_delivery(&story));
+    ASSERT(!worker_story_survey(&story, false, CORRIDOR_NO_SITE));
+    ASSERT_EQ_INT(worker_story_beat(&story), WORKER_STORY_RETURN);
+}
+
 void register_story_loop_tests(void)
 {
+    RUN(test_corridor_survey_recovers_after_cancellation_and_reconnect);
     RUN(test_corridor_requires_a_working_relay_at_the_weak_point);
     RUN(test_story_loop_guides_a_complete_worker_journey);
     RUN(test_story_loop_keeps_character_beats_in_story_order);

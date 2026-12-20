@@ -6607,7 +6607,7 @@ TEST(test_kepler_tug_carries_bare_billet_across_restart) {
     verify_tug_delivery(false, false);
 }
 
-TEST(test_helios_tug_delivers_verified_frames_across_relay) {
+static void check_helios_shuttle(bool fly) {
     WORLD_DECL;
     world_reset(&w);
     station_t *yard = &w.stations[CORRIDOR_YARD];
@@ -6667,6 +6667,35 @@ TEST(test_helios_tug_delivers_verified_frames_across_relay) {
     ASSERT_EQ_INT(npc->dest_station, CORRIDOR_YARD);
     ASSERT_EQ_INT(npc->ship->manifest.count, 0);
 
+    if (fly) {
+        /* Fixed ports, normal steering. Do not reposition the ship or
+         * advance its loading timer by hand on either leg. */
+        relay->pos = v2(0, 9000);
+        relay->radius = 36;
+        w.station_count = SIGNAL_FIRST_OUTPOST_INDEX + 1;
+        rebuild_signal_chain(&w);
+        bool arrived = false;
+        for (int tick = 0; tick < 120 * 420 && !arrived; tick++) {
+            w.events.count = 0;
+            w.tick++;
+            w.time = world_time_from_tick(w.tick);
+            step_npc_ships(&w, SIM_DT);
+            for (int i = 0; i < w.events.count; i++) {
+                const sim_event_t *ev = &w.events.events[i];
+                if (ev->type == SIM_EVENT_OPERATOR_POST &&
+                    ev->operator_post.phase == CORRIDOR_ARRIVED &&
+                    ev->operator_post.npc == tug) arrived = true;
+            }
+        }
+        if (!arrived)
+            fprintf(stderr, "Helios tug state=%d dest=%d pos=%.1f,%.1f loaded=%u crossed=%d active=%d\n",
+                    npc->state, npc->dest_station, npc->ship->pos.x, npc->ship->pos.y,
+                    (unsigned)npc->ship->manifest.count, npc->corridor_crossed, npc->active);
+        ASSERT(arrived);
+        ASSERT_EQ_INT(npc->ship->manifest.count, 0);
+        return;
+    }
+
     /* Stage the navigation waypoints. Only the normal NPC update may
      * move the cargo, certify the crossing or hand it to a hopper. */
     npc->ship->pos = pod->pos;
@@ -6717,6 +6746,14 @@ TEST(test_helios_tug_delivers_verified_frames_across_relay) {
         phase++;
     }
     ASSERT_EQ_INT(phase, CORRIDOR_ARRIVED + 1);
+}
+
+TEST(test_helios_tug_delivers_verified_frames_across_relay) {
+    check_helios_shuttle(false);
+}
+
+TEST(test_helios_tug_flies_both_legs_without_waypoint_teleports) {
+    check_helios_shuttle(true);
 }
 
 TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
@@ -14254,6 +14291,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_kepler_tug_carries_bare_billet_across_restart);
     RUN(test_helios_tug_delivers_verified_frames_across_relay);
+    RUN(test_helios_tug_flies_both_legs_without_waypoint_teleports);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
     RUN(test_station_hopper_accepts_player_towed_ingot_pod);
     RUN(test_frame_press_consumes_dock_held_ingot_pod);
