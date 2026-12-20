@@ -37,6 +37,12 @@ typedef enum {
 typedef struct {
     uint16_t flags;
     bool loaded;
+    /* Live operator report. Only flags belong to the progress record. */
+    bool survey_received;
+    uint8_t live_site;
+    uint8_t frame_stock;
+    uint8_t tug_tag; /* NPC slot + 1 while carrying Kepler frames. */
+    bool watched_crossing;
 } worker_story_state_t;
 
 worker_story_beat_t worker_story_beat(const worker_story_state_t *story);
@@ -46,6 +52,7 @@ bool worker_story_mark_hail(worker_story_state_t *story, int station_index);
 bool worker_story_mark_signal_gap(worker_story_state_t *story);
 bool worker_story_mark_outpost_placed(worker_story_state_t *story);
 bool worker_story_mark_outpost_active(worker_story_state_t *story);
+bool worker_story_survey(worker_story_state_t *story, bool in_lane, uint8_t site);
 bool worker_story_mark_delivery(worker_story_state_t *story);
 bool worker_story_mark_dock(worker_story_state_t *story, int station_index);
 

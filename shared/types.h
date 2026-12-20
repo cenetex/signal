@@ -1583,6 +1583,7 @@ typedef struct {
     int pickup_station;
     commodity_t pickup_commodity;
     uint8_t pickup_action;
+    bool corridor_crossed; /* Current loaded shuttle trip, runtime only. */
     uint8_t shuttle_pod_tag; /* Runtime pickup index + 1. Re-select on reload. */
     float state_timer;
     bool thrusting;
@@ -1837,6 +1838,17 @@ typedef enum {
 
 enum { SIM_MAX_EVENTS = 64 };
 
+/* Structured Helios operator bulletins. Phase zero is a plain post. */
+enum {
+    CORRIDOR_REPORT = 1,  /* private pilot survey and relay status */
+    CORRIDOR_DEPARTED,
+    CORRIDOR_CROSSED,
+    CORRIDOR_ARRIVED,
+    CORRIDOR_POD_PAID,
+};
+
+enum { CORRIDOR_NO_SITE, CORRIDOR_PLANNED, CORRIDOR_ONLINE };
+
 typedef enum {
     SIM_EVENT_FRACTURE,
     SIM_EVENT_PICKUP,
@@ -1933,7 +1945,7 @@ typedef struct {
         struct { int station; int module_idx; int module_type; } module_activated;
         struct { int slot; npc_role_t role; int home_station; } npc_spawned;
         struct { int connected_count; } station_connected;
-        struct { contract_action_t action; } contract_complete;
+        struct { contract_action_t action; bool corridor_paid; } contract_complete;
         struct {
             float ore_mined;
             float credits_earned;
@@ -1965,7 +1977,12 @@ typedef struct {
         struct { uint8_t reason; } order_rejected;
         /* SIM_EVENT_OPERATOR_POST: station operator authored content (e.g. motd).
          * text field carries the posted text content. */
-        struct { int station; char text[256]; } operator_post;
+        struct {
+            int station;
+            char text[256];
+            uint8_t phase, npc, site, frames;
+            bool in_lane;
+        } operator_post;
     };
 } sim_event_t;
 

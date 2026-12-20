@@ -1037,7 +1037,8 @@ static void sim_on_contract_complete(const sim_event_t *ev) {
     } else if (ev->contract_complete.action == CONTRACT_DELIVERY) {
         set_notice("Delivery complete: cargo accepted, payout posted, route trust increased.");
         char story_notice[192];
-        if (story_runtime_mark_delivery(story_notice,
+        if (ev->contract_complete.corridor_paid &&
+            story_runtime_mark_delivery(story_notice,
                                         sizeof(story_notice))) {
             set_notice("%s", story_notice);
         }
@@ -1061,11 +1062,6 @@ static void sim_on_outpost_placed(const sim_event_t *ev) {
     g.plan_target_station = ev->outpost_placed.slot;
     g.placement_target_station = ev->outpost_placed.slot;
     set_notice("Outpost blueprint placed. Bring relay material here to turn fringe space into signal.");
-    char story_notice[192];
-    if (story_runtime_mark_outpost_placed(story_notice,
-                                          sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 /* Recovery is presentation time. A slow frame may drop simulation ticks,
@@ -1414,16 +1410,11 @@ static void sim_on_module_activated(const sim_event_t *ev) {
 }
 
 static void sim_on_outpost_activated(const sim_event_t *ev) {
+    (void)ev;
     if (!episode_was_watched(&g.episode, 4))
         episode_trigger(&g.episode, 4); /* Ep 4: Naming */
     audio_play_commission(&g.audio);
     set_notice("Outpost online: local signal expanded. Add modules to make the stop useful.");
-    char story_notice[192];
-    if (story_runtime_mark_outpost_active(ev->outpost_activated.slot,
-                                          story_notice,
-                                          sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 static void sim_on_npc_spawned(const sim_event_t *ev) {
@@ -1438,11 +1429,6 @@ static void sim_on_signal_lost(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
     if (!episode_was_watched(&g.episode, 7))
         episode_trigger(&g.episode, 7); /* Ep 7: Dark Sector */
-    char story_notice[192];
-    if (story_runtime_mark_signal_gap(story_notice,
-                                      sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 static void sim_on_station_connected(const sim_event_t *ev) {
@@ -1518,6 +1504,7 @@ static const sim_event_handler_fn k_sim_event_handlers[SIM_EVENT_COUNT] = {
     [SIM_EVENT_MODULE_ACTIVATED]   = sim_on_module_activated,
     [SIM_EVENT_OUTPOST_ACTIVATED]  = sim_on_outpost_activated,
     [SIM_EVENT_NPC_SPAWNED]        = sim_on_npc_spawned,
+    [SIM_EVENT_OPERATOR_POST]      = story_runtime_bulletin,
     [SIM_EVENT_SIGNAL_LOST]        = sim_on_signal_lost,
     [SIM_EVENT_STATION_CONNECTED]  = sim_on_station_connected,
     [SIM_EVENT_ORDER_REJECTED]     = sim_on_order_rejected,

@@ -7979,6 +7979,9 @@ static inline void server_process_sim_event_transport(
 static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     if (!ev) return false;
     switch (ev->type) {
+    case SIM_EVENT_OPERATOR_POST:
+        return ev->operator_post.phase == CORRIDOR_REPORT ||
+               ev->operator_post.phase == CORRIDOR_POD_PAID;
     case SIM_EVENT_PICKUP:
     case SIM_EVENT_MINING_TICK:
     case SIM_EVENT_DOCK:
@@ -8063,6 +8066,15 @@ static inline void serialize_event_record(uint8_t *p,
         break;
     case SIM_EVENT_CONTRACT_COMPLETE:
         p[2] = (uint8_t)ev->contract_complete.action;
+        p[3] = ev->contract_complete.corridor_paid;
+        break;
+    case SIM_EVENT_OPERATOR_POST:
+        p[2] = ev->operator_post.phase;
+        p[3] = (uint8_t)ev->operator_post.station;
+        p[4] = ev->operator_post.npc;
+        p[5] = ev->operator_post.site;
+        p[6] = ev->operator_post.frames;
+        p[7] = ev->operator_post.in_lane;
         break;
     case SIM_EVENT_SCAFFOLD_READY:
         p[2] = (uint8_t)ev->scaffold_ready.station;

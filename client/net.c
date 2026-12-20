@@ -1250,6 +1250,15 @@ static void decode_event_payload(sim_event_t *ev,
     case SIM_EVENT_CONTRACT_COMPLETE:
         ev->contract_complete.action =
             (contract_action_t)payload[0];
+        ev->contract_complete.corridor_paid = payload[1] == 1;
+        break;
+    case SIM_EVENT_OPERATOR_POST:
+        ev->operator_post.phase = payload[0];
+        ev->operator_post.station = payload[1];
+        ev->operator_post.npc = payload[2];
+        ev->operator_post.site = payload[3];
+        ev->operator_post.frames = payload[4];
+        ev->operator_post.in_lane = payload[5] == 1;
         break;
     case SIM_EVENT_SCAFFOLD_READY:
         ev->scaffold_ready.station = (int)payload[0];

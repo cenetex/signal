@@ -4,17 +4,8 @@
 #include "story_loop.h"
 #include "progress_store.h"
 
-static bool story_runtime_is_local_outpost(const station_t *station)
-{
-    if (!station || !g.identity_ready) return false;
-    uint8_t combined = 0;
-    for (size_t i = 0; i < sizeof(station->outpost_founder_pubkey); i++)
-        combined |= station->outpost_founder_pubkey[i];
-    return combined != 0u &&
-        memcmp(station->outpost_founder_pubkey,
-               g.identity.pubkey,
-               sizeof(g.identity.pubkey)) == 0;
-}
+#include "input.h"
+#include "broken_corridor.h"
 
 static void story_runtime_save(void)
 {
@@ -52,39 +43,6 @@ bool story_runtime_mark_hail(int station_index,
     return story_runtime_finish_mark(changed, before, notice, notice_size);
 }
 
-bool story_runtime_mark_signal_gap(char *notice, size_t notice_size)
-{
-    worker_story_beat_t before = worker_story_beat(&g.worker_story);
-    bool changed = worker_story_mark_signal_gap(&g.worker_story);
-    return story_runtime_finish_mark(changed, before, notice, notice_size);
-}
-
-bool story_runtime_mark_outpost_placed(char *notice, size_t notice_size)
-{
-    worker_story_beat_t before = worker_story_beat(&g.worker_story);
-    bool changed = worker_story_mark_outpost_placed(&g.worker_story);
-    return story_runtime_finish_mark(changed, before, notice, notice_size);
-}
-
-bool story_runtime_mark_outpost_active(int station_index,
-                                       char *notice, size_t notice_size)
-{
-    if (station_index < SIGNAL_FIRST_OUTPOST_INDEX ||
-        station_index >= MAX_STATIONS) {
-        if (notice && notice_size > 0) notice[0] = '\0';
-        return false;
-    }
-    const station_t *station = &g.world.stations[station_index];
-    if (!story_runtime_is_local_outpost(station)) {
-        if (notice && notice_size > 0) notice[0] = '\0';
-        return false;
-    }
-
-    worker_story_beat_t before = worker_story_beat(&g.worker_story);
-    bool changed = worker_story_mark_outpost_active(&g.worker_story);
-    return story_runtime_finish_mark(changed, before, notice, notice_size);
-}
-
 bool story_runtime_mark_delivery(char *notice, size_t notice_size)
 {
     worker_story_beat_t before = worker_story_beat(&g.worker_story);
@@ -100,37 +58,137 @@ bool story_runtime_mark_dock(int station_index,
     return story_runtime_finish_mark(changed, before, notice, notice_size);
 }
 
-static void story_runtime_reconcile_outpost(void)
+void story_runtime_bulletin(const sim_event_t *ev)
 {
-    worker_story_beat_t beat = worker_story_beat(&g.worker_story);
-    if (beat != WORKER_STORY_APPROACH && beat != WORKER_STORY_REWARD)
-        return;
-
-    for (int i = SIGNAL_FIRST_OUTPOST_INDEX; i < MAX_STATIONS; i++) {
-        const station_t *station = &g.world.stations[i];
-        if (!story_runtime_is_local_outpost(station)) continue;
-        if (beat == WORKER_STORY_APPROACH && station_exists(station)) {
-            if (worker_story_mark_outpost_placed(&g.worker_story))
-                story_runtime_save();
-            beat = worker_story_beat(&g.worker_story);
-        }
-        if (beat == WORKER_STORY_REWARD && station_is_active(station)) {
-            if (worker_story_mark_outpost_active(&g.worker_story))
-                story_runtime_save();
-        }
+    if (ev->operator_post.station != CORRIDOR_WORKS) return;
+    worker_story_state_t *story = &g.worker_story;
+    worker_story_beat_t before = worker_story_beat(story);
+    int npc = ev->operator_post.npc;
+    int frames = ev->operator_post.frames;
+    if (ev->operator_post.phase == CORRIDOR_REPORT) {
+        if (ev->player_id != g.local_player_slot) return;
+        uint16_t saved_flags = story->flags;
+        story->frame_stock = (uint8_t)frames;
+        uint8_t tag = npc < MAX_NPC_SHIPS ? (uint8_t)(npc + 1) : 0;
+        if (tag != story->tug_tag) story->watched_crossing = false;
+        story->tug_tag = tag;
+        if (!worker_story_survey(story, ev->operator_post.in_lane, ev->operator_post.site)) return;
+        if (story->flags != saved_flags) story_runtime_save();
+        worker_story_beat_t after = worker_story_beat(story);
+        if (after < before)
+            set_notice("KEPLER // No working relay at the gap. Check the plan.");
+        else
+            set_notice("%s", worker_story_transition_line(after == WORKER_STORY_ROAD_BACK
+                                                          ? WORKER_STORY_REWARD : before));
         return;
     }
+    if (ev->operator_post.phase == CORRIDOR_POD_PAID) {
+        char notice[192];
+        if (ev->player_id == g.local_player_slot &&
+            story_runtime_mark_delivery(notice, sizeof(notice)))
+            set_notice("%s", notice);
+        return;
+    }
+    if (npc >= MAX_NPC_SHIPS || frames <= 0) return;
+    switch (ev->operator_post.phase) {
+    case CORRIDOR_DEPARTED:
+        story->tug_tag = (uint8_t)(npc + 1);
+        story->watched_crossing = false;
+        set_notice("GULL-7 // Leaving Kepler with %d frames for Helios.", frames);
+        break;
+    case CORRIDOR_CROSSED:
+        story->tug_tag = (uint8_t)(npc + 1);
+        story->watched_crossing = story->survey_received && before == WORKER_STORY_ROAD_BACK;
+        set_notice("GULL-7 // Passing Blackglass. I can hear Helios from here.");
+        break;
+    case CORRIDOR_ARRIVED: {
+        char notice[192];
+        if (story->watched_crossing && story->tug_tag == npc + 1 &&
+            story_runtime_mark_delivery(notice, sizeof(notice)))
+            set_notice("%s", notice);
+        else
+            set_notice("HELIOS // GULL-7 delivered %d frames to the yard.", frames);
+        story->tug_tag = 0;
+        story->watched_crossing = false;
+        break;
+    }
+    default: break;
+    }
+}
+
+static void story_bearing(vec2 target, char *out, size_t cap)
+{
+    vec2 delta = v2_sub(target, LOCAL_PLAYER.ship->pos);
+    vec2 forward = v2_from_angle(LOCAL_PLAYER.ship->angle);
+    float angle = atan2f(v2_cross(forward, delta), v2_dot(forward, delta));
+    int distance = (int)lroundf(v2_len(delta));
+    if (fabsf(angle) < 0.12f)
+        snprintf(out, cap, "%d u ahead", distance);
+    else
+        snprintf(out, cap, "%d u, %d deg %s", distance,
+                 (int)lroundf(fabsf(angle) * 180.0f / PI_F), angle > 0 ? "left" : "right");
 }
 
 bool story_runtime_hint(char *label, size_t label_size,
                         char *message, size_t message_size)
 {
-    /* A returning player can use relay work already present in the
-     * authoritative station snapshot. */
-    story_runtime_reconcile_outpost();
-    return worker_story_directive(&g.worker_story,
-                                  label, label_size,
-                                  message, message_size);
+    worker_story_state_t *story = &g.worker_story;
+    if (!worker_story_directive(story, label, label_size, message, message_size)) return false;
+    if (!LOCAL_PLAYER.ship) return true;
+    const station_t *stations = g.world.stations;
+    char bearing[64];
+    vec2 fix;
+    switch (worker_story_beat(story)) {
+    case WORKER_STORY_MENTOR:
+        if (story->survey_received) {
+            story_bearing(stations[CORRIDOR_YARD].pos, bearing, sizeof(bearing));
+            snprintf(message, message_size, "Helios has %u frames. Hail [H] Kepler Yard, %s.",
+                     (unsigned)story->frame_stock, bearing);
+        }
+        break;
+    case WORKER_STORY_THRESHOLD:
+        if (corridor_fix(stations, &fix)) {
+            story_bearing(fix, bearing, sizeof(bearing));
+            snprintf(message, message_size, "Cross the Kepler-Helios gap. Weak point %s.", bearing);
+        }
+        break;
+    case WORKER_STORY_ORDEAL:
+        story_bearing(stations[SIGNAL_FREEPORT_STATION_INDEX].pos, bearing, sizeof(bearing));
+        snprintf(message, message_size, "Blackglass %s. Hail [H] within docking range.", bearing);
+        break;
+    case WORKER_STORY_APPROACH:
+        if (corridor_site(stations, LOCAL_PLAYER.ship->pos, OUTPOST_SIGNAL_RANGE) &&
+            can_place_outpost(&g.world, LOCAL_PLAYER.ship->pos))
+            snprintf(message, message_size, "This site covers the gap. Plan a relay [B], then [E] to lock.");
+        else if (corridor_fix(stations, &fix)) {
+            /* Aim short of the fix so the freeport exclusion zone is clear. */
+            vec2 toward_yard = v2_norm(v2_sub(stations[CORRIDOR_YARD].pos, fix));
+            vec2 across = v2(-toward_yard.y, toward_yard.x);
+            static const int offsets[][2] = {
+                {1700, 0}, {1700, 1800}, {1700, -1800}, {0, 2200},
+                {-1700, 0}, {-1700, 1800}, {-1700, -1800}
+            };
+            snprintf(message, message_size, "Find open fringe within 3000 u of the gap. Check coverage with [B].");
+            for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+                vec2 site = v2_add(fix, v2_add(v2_scale(toward_yard, (float)offsets[i][0]),
+                                              v2_scale(across, (float)offsets[i][1])));
+                if (!can_place_outpost(&g.world, site)) continue;
+                story_bearing(site, bearing, sizeof(bearing));
+                snprintf(message, message_size, "Relay site %s. Plan [B].", bearing);
+                break;
+            }
+        }
+        break;
+    case WORKER_STORY_ROAD_BACK:
+        if (story->tug_tag)
+            snprintf(message, message_size, "GULL-7 inbound. Listen for its crossing and the Helios receipt.");
+        else if (story->survey_received)
+            snprintf(message, message_size, "Helios stock %u frames. Tow a Kepler frame pod through the gap to the Helios frame hopper.",
+                     (unsigned)story->frame_stock);
+        break;
+    default: break;
+    }
+    return true;
 }
 
 bool story_runtime_is_complete(void)

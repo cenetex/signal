@@ -16,6 +16,7 @@
 #include "manifest.h"
 #include "module_schema.h"
 #include "signal_model.h"
+#include "broken_corridor.h"
 #include "palette.h"
 #include "contract_fit.h"
 #include "ui_clarity.h"
@@ -1933,6 +1934,11 @@ static void hud_npc_label(const npc_ship_t *npc, int idx, char *out, size_t cap)
         char callsign[8];
         mining_callsign_from_pubkey(seed, callsign);
         snprintf(out, cap, "%.7s", callsign);
+        return;
+    }
+    if (g.worker_story.tug_tag == idx + 1 && npc->role == NPC_ROLE_TOW &&
+        npc->home_station == CORRIDOR_WORKS && npc->state == NPC_STATE_TRAVEL_TO_DEST) {
+        snprintf(out, cap, "GULL-7");
         return;
     }
     /* Everything else: runtime slot is presentation only. */
@@ -3878,6 +3884,11 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
                      "%s planning. [R] changes type; [E] places; [B] exits.",
                      module_type_name((module_type_t)g.plan_type));
         }
+        if (ghost && g.onboarding.story_focus && LOCAL_PLAYER.ship &&
+            worker_story_beat(&g.worker_story) == WORKER_STORY_APPROACH) {
+            bool covers = corridor_site(g.world.stations, LOCAL_PLAYER.ship->pos, OUTPOST_SIGNAL_RANGE);
+            snprintf(label, label_size, "%s", covers ? "COVERS GAP" : "OUTSIDE GAP");
+        }
         if (ghost) { *r = 180; *g0 = 165; *b = 115; }
         else       { *r = 130; *g0 = 190; *b = 210; }
         return true;
@@ -4144,6 +4155,9 @@ enum {
     SMOKE_LOOP_STATE_BUILDER_YARD = 63,
     SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
     SMOKE_LOOP_STATE_EMPTY_FURNACE = 65,
+    SMOKE_LOOP_STATE_CORRIDOR_COVERED = 66,
+    SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE = 67,
+    SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE = 68,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -5199,6 +5213,21 @@ static int smoke_apply_loop_state(int state) {
         g.hail_credits = 123.0f;
         g.hail_timer = 6.0f;
         g.hail_station_index = 0;
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_COVERED:
+    case SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_PLAN_GHOST)) return 0;
+        g.onboarding.story_focus = true;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        sp->ship->pos = state == SMOKE_LOOP_STATE_CORRIDOR_COVERED ? v2(0, 9000) : v2(0, 7000);
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        worker_story_survey(&g.worker_story, false, CORRIDOR_ONLINE);
+        g.worker_story.tug_tag = 1;
         return 1;
     case SMOKE_LOOP_STATE_PLAN_GHOST:
         g.plan_mode_active = true;

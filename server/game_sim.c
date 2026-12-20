@@ -31,6 +31,7 @@
  * slice of #285 in disguise — file it against #285, not as a refactor.
  */
 #include "game_sim.h"
+#include "broken_corridor.h"
 #include "tractor.h"
 #include "laser.h"
 #include "cargo_legality.h"
@@ -6757,7 +6758,8 @@ static float delivery_try_deliver_bound_cargo(world_t *w,
             delivery_emit_receipt_memory(w, sp, st, shipment, shipment_payout);
             emit_event(w, (sim_event_t){.type = SIM_EVENT_CONTRACT_COMPLETE,
                 .player_id = sp->id,
-                .contract_complete.action = CONTRACT_DELIVERY});
+                .contract_complete = {.action = CONTRACT_DELIVERY,
+                    .corridor_paid = shipment->corridor_crossed}});
         }
     }
     if (payout > 0.01f) {
@@ -6948,6 +6950,77 @@ static void delivery_clear_origin_proofs(world_t *w, server_player_t *sp,
     }
 }
 
+/* Only the authority knows the verified founder. Never broadcast a pilot's
+ * key or rely on a reusable player slot to recognize a returning builder. */
+static uint8_t corridor_pilot_site(const world_t *w, const server_player_t *sp) {
+    uint8_t founder[32];
+    if (!server_player_copy_verified_pubkey(sp, founder)) return CORRIDOR_NO_SITE;
+    uint8_t site = CORRIDOR_NO_SITE;
+    for (int i = SIGNAL_FIRST_OUTPOST_INDEX; i < MAX_STATIONS; i++) {
+        const station_t *st = &w->stations[i];
+        if (!station_exists(st) || memcmp(st->outpost_founder_pubkey, founder, 32)) continue;
+        if (corridor_relay(w->stations, i)) return CORRIDOR_ONLINE;
+        if ((st->planned || st->scaffold) &&
+            corridor_site(w->stations, st->pos, OUTPOST_SIGNAL_RANGE))
+            site = CORRIDOR_PLANNED;
+    }
+    return site;
+}
+
+static bool cargo_pod_manifest_origin_station(const cargo_pod_t *pod, int station_idx);
+
+/* Kepler's press fills physical pods. A pilot need not wait for the
+ * contract board to list a matching job to prove a paid crossing. */
+static void corridor_observe_tows(world_t *w, const server_player_t *sp) {
+    for (int t = 0; t < sp->ship->towed_pod_count && t < 10; t++) {
+        int idx = sp->ship->towed_pods[t];
+        if (idx < 0 || idx >= MAX_CARGO_PODS) continue;
+        const cargo_pod_t *pod = &w->cargo_pods[idx];
+        if (!pod->active || pod->shipment_id || cargo_pod_player_tractor(pod) != sp->id ||
+            !corridor_in_lane(w->stations, pod->pos) ||
+            !cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME) ||
+            !cargo_pod_manifest_origin_station(pod, CORRIDOR_YARD)) continue;
+        if (!cargo_pod_ordered_manifest_digest(pod, w->corridor_tows[idx].manifest)) continue;
+        w->corridor_tows[idx].generation = w->cargo_pod_generation[idx];
+        memcpy(w->corridor_tows[idx].pilot, sp->pubkey, 32);
+    }
+}
+
+/* Stagger reports over a second. Reconstruct the pilot's guide after a
+ * reconnect, cancelled blueprint or commissioning by another player. */
+static void corridor_report(world_t *w, int slot) {
+    const server_player_t *sp = &w->players[slot];
+    if (w->tick % 120u != (uint32_t)slot || !sp->ship) return;
+    const station_t *works = &w->stations[CORRIDOR_WORKS];
+    float frames = station_inventory_amount(works, COMMODITY_FRAME) -
+                   works->_physical_frame_shell_cache;
+    int tug = UINT8_MAX;
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) {
+        const npc_ship_t *npc = &w->npc_ships[i];
+        if (npc->active && npc->role == NPC_ROLE_TOW &&
+            npc->home_station == CORRIDOR_WORKS && npc->dest_station == CORRIDOR_WORKS &&
+            npc->state == NPC_STATE_TRAVEL_TO_DEST && npc->ship &&
+            npc->ship->manifest.count && npc->ship->manifest.units &&
+            npc->ship->manifest.units[0].commodity == COMMODITY_FRAME &&
+            npc->ship->manifest.units[0].origin_station == CORRIDOR_YARD) {
+            tug = i;
+            break;
+        }
+    }
+    uint8_t site = corridor_pilot_site(w, sp);
+    bool in_lane = !sp->docked && corridor_in_lane(w->stations, sp->ship->pos);
+    if (in_lane && site == CORRIDOR_ONLINE) corridor_observe_tows(w, sp);
+    emit_event(w, (sim_event_t){
+        .type = SIM_EVENT_OPERATOR_POST, .player_id = slot,
+        .operator_post = {
+            .station = CORRIDOR_WORKS, .phase = CORRIDOR_REPORT,
+            .npc = (uint8_t)tug, .site = site,
+            .frames = (uint8_t)clampf(frames, 0, UINT8_MAX),
+            .in_lane = in_lane,
+        },
+    });
+}
+
 static void step_delivery_shipments(world_t *w) {
     if (!w) return;
     for (int i = 0; i < MAX_DELIVERY_SHIPMENTS; i++) {
@@ -6993,6 +7066,23 @@ static void step_delivery_shipments(world_t *w) {
             !server_player_is_gameplay_ready(
                 &w->players[debtor.slot])) {
             continue;
+        }
+        if (!shipment->corridor_crossed &&
+            shipment->origin_station == CORRIDOR_YARD &&
+            shipment->destination_station == CORRIDOR_WORKS &&
+            shipment->commodity == COMMODITY_FRAME) {
+            const server_player_t *pilot = &w->players[debtor.slot];
+            if (pilot->ship && !pilot->docked &&
+                corridor_in_lane(w->stations, pilot->ship->pos)) {
+                int tow = delivery_towed_pod_slot_for_shipment(w, pilot, shipment);
+                if (tow >= 0) {
+                    const cargo_pod_t *pod = &w->cargo_pods[pilot->ship->towed_pods[tow]];
+                    if (cargo_pod_player_tractor(pod) == debtor.slot &&
+                        corridor_in_lane(w->stations, pod->pos) &&
+                        corridor_pilot_site(w, pilot) == CORRIDOR_ONLINE)
+                        shipment->corridor_crossed = true;
+                }
+            }
         }
         if (!delivery_shipment_pod_active(w, shipment) &&
             shipment->quantity_delivered == 0) {
@@ -10333,6 +10423,20 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
         return false;
     }
     sp->sold_pod_generation[pod_idx] = w->cargo_pod_generation[pod_idx];
+    if (best_station == CORRIDOR_WORKS && frame_pod &&
+        server_player_can_use_pubkey_persistence(sp) &&
+        w->corridor_tows[pod_idx].generation == w->cargo_pod_generation[pod_idx] &&
+        !memcmp(w->corridor_tows[pod_idx].pilot, sp->pubkey, 32)) {
+        uint8_t contents[32];
+        if (cargo_pod_ordered_manifest_digest(pod, contents) &&
+            !memcmp(contents, w->corridor_tows[pod_idx].manifest, 32)) {
+            emit_event(w, (sim_event_t){
+                .type = SIM_EVENT_OPERATOR_POST, .player_id = sp->id,
+                .operator_post = {.station = CORRIDOR_WORKS, .phase = CORRIDOR_POD_PAID},
+            });
+        }
+    }
+    memset(&w->corridor_tows[pod_idx], 0, sizeof(w->corridor_tows[pod_idx]));
     if (best_station >= 0 && best_station < MAX_STATIONS &&
         best_module >= 0 && best_module < MAX_MODULES_PER_STATION) {
         w->stations[best_station].modules[best_module].active_pulse = 1.0f;
@@ -11585,7 +11689,9 @@ static void emit_station_hail_response(
     int station_idx,
     const signal_intelligence_decision_reason_t *reason) {
     if (station_idx < 0 || station_idx >= MAX_STATIONS ||
-        !station_is_active(&w->stations[station_idx])) {
+        (!station_is_active(&w->stations[station_idx]) &&
+         !(station_idx == SIGNAL_FREEPORT_STATION_INDEX &&
+           station_provides_docking(&w->stations[station_idx])))) {
         emit_hail_miss(w, sp, reason);
         return;
     }
@@ -17714,6 +17820,7 @@ void world_sim_step(world_t *w, float dt) {
             w->players[p].connection->resume_deadline_ms) continue;
         server_player_apply_queued_movement(&w->players[p], w->tick);
         step_player(w, &w->players[p], dt);
+        corridor_report(w, p);
     }
     SIM_PROFILE_END(SIM_PROF_PLAYERS, prof_players);
 

@@ -1,4 +1,6 @@
 #include "test_harness.h"
+#include "broken_corridor.h"
+#include "signal_intelligence.h"
 #include "contract_fit.h"
 #include "cargo_legality.h"
 #include "cargo_receipt_issue.h"
@@ -4022,6 +4024,104 @@ TEST(test_delivery_credit_requires_exact_bound_cargo) {
     ASSERT(ledger_balance(helios, sp->session_token) > helios_before);
 }
 
+TEST(test_blackglass_answers_local_hails_without_a_relay) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = NULL;
+    test_setup_delivery_player(&w, &sp);
+    const int port = SIGNAL_FREEPORT_STATION_INDEX;
+    ASSERT(!station_is_active(&w.stations[port]));
+    sp->docked = false;
+    sp->ship->pos = w.stations[port].pos;
+    sp->nearby_station = port;
+    sp->in_dock_range = false;
+    ASSERT(signal_intelligence_choose_hail_station(&w, sp) != port);
+    sp->in_dock_range = true;
+    ASSERT_EQ_INT(signal_intelligence_choose_hail_station(&w, sp), port);
+    sp->docked = true;
+    sp->current_station = port;
+    sp->input.hail = true;
+    world_sim_step(&w, SIM_DT);
+    bool answered = false;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type == SIM_EVENT_HAIL_RESPONSE && ev->hail_response.station == port)
+            answered = true;
+    }
+    ASSERT(answered);
+}
+
+TEST(test_corridor_proof_follows_the_pilots_paid_frame_pod) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = NULL;
+    test_setup_delivery_player(&w, &sp);
+    ASSERT(test_set_station_finished_units(&w.stations[1], COMMODITY_FRAME, 8));
+    w.contracts[0] = (contract_t){
+        .active = true, .action = CONTRACT_DELIVERY,
+        .station_index = 2, .target_index = 1, .commodity = COMMODITY_FRAME,
+        .quantity_needed = 2, .base_price = 50, .claimed_by = -1,
+    };
+    sp->docked = true;
+    sp->current_station = sp->nearby_station = 1;
+    sp->in_dock_range = true;
+    sp->input.hail = true;
+    world_sim_step(&w, SIM_DT);
+    memset(&sp->input, 0, sizeof(sp->input));
+    delivery_shipment_t *shipment = test_find_delivery_shipment(&w, 0);
+    ASSERT(shipment != NULL);
+    int idx = test_find_delivery_shipment_pod(&w, sp, shipment);
+    ASSERT(idx >= 0);
+    station_t *relay = &w.stations[SIGNAL_FIRST_OUTPOST_INDEX];
+    relay->signal_range = OUTPOST_SIGNAL_RANGE;
+    relay->pos = v2(0, 9000);
+    relay->signal_connected = true;
+    w.station_count = SIGNAL_FIRST_OUTPOST_INDEX + 1;
+    ASSERT(corridor_open(w.stations));
+    sp->docked = false;
+    sp->current_station = sp->nearby_station = -1;
+    sp->in_dock_range = false;
+    sp->ship->pos = v2(0, 10600);
+    w.cargo_pods[idx].pos = v2(0, 10540);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!shipment->corridor_crossed);
+    memcpy(relay->outpost_founder_pubkey, sp->pubkey, 32);
+    w.tick = 119;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(shipment->corridor_crossed);
+    bool survey = false;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type != SIM_EVENT_OPERATOR_POST || ev->operator_post.phase != CORRIDOR_REPORT)
+            continue;
+        ASSERT(sim_event_visible_to_recipient(ev, 0));
+        ASSERT(!sim_event_visible_to_recipient(ev, 1));
+        ASSERT_EQ_INT(ev->operator_post.site, CORRIDOR_ONLINE);
+        ASSERT(ev->operator_post.in_lane);
+        survey = true;
+    }
+    ASSERT(survey);
+    sp->docked = true;
+    sp->current_station = sp->nearby_station = 2;
+    sp->in_dock_range = true;
+    sp->input.service_sell = true;
+    sp->input.service_sell_only = COMMODITY_FRAME;
+    ASSERT(test_stage_pod_at_station_dock_mouth(&w, 2, idx));
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_INT(shipment->status, DELIVERY_SHIPMENT_DELIVERED);
+    bool paid = false;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type == SIM_EVENT_CONTRACT_COMPLETE && ev->contract_complete.corridor_paid) {
+            uint8_t record[NET_EVENT_V2_RECORD_SIZE];
+            serialize_event_record_v2(record, ev);
+            ASSERT_EQ_INT(record[NET_EVENT_V2_PAYLOAD_OFFSET + 1], 1);
+            paid = true;
+        }
+    }
+    ASSERT(paid);
+}
+
 TEST(test_delivery_credit_row_sell_unloads_bound_pod) {
     WORLD_DECL;
     world_reset(&w);
@@ -5557,6 +5657,8 @@ void register_economy_mixed_cargo_tests(void) {
     RUN(test_delivery_credit_contract_pickup_deliver_and_clear);
     RUN(test_delivery_credit_dock_custody_does_not_teleport_far_pod);
     RUN(test_delivery_credit_requires_exact_bound_cargo);
+    RUN(test_blackglass_answers_local_hails_without_a_relay);
+    RUN(test_corridor_proof_follows_the_pilots_paid_frame_pod);
     RUN(test_delivery_credit_row_sell_unloads_bound_pod);
     RUN(test_delivery_credit_hail_ignores_empty_origin);
     RUN(test_delivery_credit_hail_requires_docking_to_pick_up);
