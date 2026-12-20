@@ -1493,6 +1493,24 @@ float signal_strength_at(const world_t *w, vec2 pos) {
 /* Station construction                                               */
 /* ================================================================== */
 
+int outpost_plan_slot(const world_t *w, vec2 pos) {
+    int slot = OUTPOST_PLAN_FULL;
+    for (int s = 0; s < MAX_STATIONS; s++) {
+        const station_t *st = &w->stations[s];
+        if (!station_exists(st) || st->planned) {
+            if (s >= SIGNAL_FIRST_OUTPOST_INDEX && slot < 0) slot = s;
+            continue;
+        }
+        if (v2_dist_sq(st->pos, pos) < OUTPOST_MIN_DISTANCE * OUTPOST_MIN_DISTANCE)
+            return OUTPOST_PLAN_TOO_CLOSE;
+    }
+    /* Overlap boosts ship handling, never the blueprint exclusion zone. */
+    float strength = signal_strength_unboosted(w, pos);
+    if (!(strength > 0.0f)) return OUTPOST_PLAN_NO_SIGNAL;
+    if (strength >= OUTPOST_MAX_SIGNAL) return OUTPOST_PLAN_TOO_DEEP;
+    return slot;
+}
+
 bool can_place_outpost(const world_t *w, vec2 pos) {
     /* Unboosted signal is the planning reference. The overlap boost
      * applies to player-facing signal quality; for placement it would
@@ -12307,85 +12325,65 @@ static void step_player(world_t *w, server_player_t *sp, float dt) {
     int just_created_planned_station = -1;
     if (sp->input.create_planned_outpost && !w->player_only_mode) {
         vec2 pos = sp->input.planned_outpost_pos;
-        /* Validate position */
-        bool too_close = false;
-        for (int s = 0; s < MAX_STATIONS; s++) {
-            if (!station_exists(&w->stations[s])) continue;
-            if (w->stations[s].planned) continue;
-            if (v2_dist_sq(w->stations[s].pos, pos) < OUTPOST_MIN_DISTANCE * OUTPOST_MIN_DISTANCE) {
-                too_close = true; break;
-            }
-        }
-        /* Planning uses the unboosted signal — same reason as can_place_outpost. */
-        float plan_sig = signal_strength_unboosted(w, pos);
-        /* Reject: too close, no signal, or deep in an existing station's
-         * core coverage (>= OPERATIONAL band). */
-        if (!too_close && plan_sig > 0.0f && plan_sig < OUTPOST_MAX_SIGNAL) {
-            int slot = -1;
+        int slot = outpost_plan_slot(w, pos);
+        if (slot >= 0) {
+            /* Faction-shared: only one planned outpost in the world at
+             * a time. Clear the old blueprint only after the replacement
+             * location has passed authoritative validation. */
             for (int s = SIGNAL_FIRST_OUTPOST_INDEX; s < MAX_STATIONS; s++) {
-                if (!station_exists(&w->stations[s]) || w->stations[s].planned) {
-                    slot = s; break;
+                station_t *old = &w->stations[s];
+                if (old->planned) {
+                    SIM_LOG("[sim] player %d cancelled blueprint at slot %d (was owner %d)\n",
+                        sp->id, s, old->planned_owner);
+                    station_cleanup(old);
+                    memset(old, 0, sizeof(*old));
+                    (void)station_manifest_bootstrap(old);
                 }
             }
-            if (slot >= 0) {
-                /* Faction-shared: only one planned outpost in the world at
-                 * a time. Clear the old blueprint only after the replacement
-                 * location has passed authoritative validation. */
-                for (int s = SIGNAL_FIRST_OUTPOST_INDEX; s < MAX_STATIONS; s++) {
-                    station_t *old = &w->stations[s];
-                    if (old->planned) {
-                        SIM_LOG("[sim] player %d cancelled blueprint at slot %d (was owner %d)\n",
-                            sp->id, s, old->planned_owner);
-                        station_cleanup(old);
-                        memset(old, 0, sizeof(*old));
-                        (void)station_manifest_bootstrap(old);
-                    }
-                }
-                if (slot >= w->station_count) w->station_count = slot + 1;
-                station_t *st = &w->stations[slot];
+            if (slot >= w->station_count) w->station_count = slot + 1;
+            station_t *st = &w->stations[slot];
+            station_cleanup(st);
+            memset(st, 0, sizeof(*st));
+            (void)station_manifest_bootstrap(st);
+            generate_outpost_name(st->name, sizeof(st->name), pos, slot);
+            st->pos = pos;
+            st->planned = true;
+            st->planned_owner = (int8_t)sp->id;
+            /* Layer B of #479: stamp the outpost's keypair at
+             * planning time. The founder's identity is locked in
+             * here — even if a different player later supplies the
+             * frames, the station's pubkey traces to the planner. */
+            uint8_t founder_pubkey[32];
+            bool founder_verified = server_player_copy_verified_pubkey(
+                sp, founder_pubkey);
+            station_authority_init_outpost(
+                st, founder_pubkey,
+                (uint64_t)(w->time * 128.0f));
+            if (!world_ensure_station_actor_ids(w)) {
                 station_cleanup(st);
                 memset(st, 0, sizeof(*st));
                 (void)station_manifest_bootstrap(st);
-                generate_outpost_name(st->name, sizeof(st->name), pos, slot);
-                st->pos = pos;
-                st->planned = true;
-                st->planned_owner = (int8_t)sp->id;
-                /* Layer B of #479: stamp the outpost's keypair at
-                 * planning time. The founder's identity is locked in
-                 * here — even if a different player later supplies the
-                 * frames, the station's pubkey traces to the planner. */
-                uint8_t founder_pubkey[32];
-                bool founder_verified = server_player_copy_verified_pubkey(
-                    sp, founder_pubkey);
-                station_authority_init_outpost(
-                    st, founder_pubkey,
-                    (uint64_t)(w->time * 128.0f));
-                if (!world_ensure_station_actor_ids(w)) {
-                    station_cleanup(st);
-                    memset(st, 0, sizeof(*st));
-                    (void)station_manifest_bootstrap(st);
-                    return;
-                }
-                chain_log_health_set(st, CHAIN_HEALTH_FRESH, false, 0, NULL,
-                                     "planned outpost chain; no log events yet");
-                outpost_record_planted(w, st, slot, founder_verified);
-                st->radius = 0.0f;
-                st->dock_radius = 0.0f;
-                st->signal_range = 0.0f;
-                st->arm_count = 0;
-                for (int r = 0; r < MAX_ARMS; r++) {
-                    st->arm_rotation[r] = 0.0f;
-                    st->ring_offset[r] = 0.0f;
-                    st->arm_speed[r] = 0.0f;
-                }
-                emit_event(w, (sim_event_t){
-                    .type = SIM_EVENT_OUTPOST_PLACED,
-                    .player_id = sp->id,
-                    .outpost_placed = { .slot = slot },
-                });
-                just_created_planned_station = slot;
-                SIM_LOG("[sim] player %d created planned outpost at slot %d\n", sp->id, slot);
+                return;
             }
+            chain_log_health_set(st, CHAIN_HEALTH_FRESH, false, 0, NULL,
+                                 "planned outpost chain; no log events yet");
+            outpost_record_planted(w, st, slot, founder_verified);
+            st->radius = 0.0f;
+            st->dock_radius = 0.0f;
+            st->signal_range = 0.0f;
+            st->arm_count = 0;
+            for (int r = 0; r < MAX_ARMS; r++) {
+                st->arm_rotation[r] = 0.0f;
+                st->ring_offset[r] = 0.0f;
+                st->arm_speed[r] = 0.0f;
+            }
+            emit_event(w, (sim_event_t){
+                .type = SIM_EVENT_OUTPOST_PLACED,
+                .player_id = sp->id,
+                .outpost_placed = { .slot = slot },
+            });
+            just_created_planned_station = slot;
+            SIM_LOG("[sim] player %d created planned outpost at slot %d\n", sp->id, slot);
         }
     }
 

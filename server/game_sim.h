@@ -1521,6 +1521,14 @@ void step_station_ring_dynamics(world_t *w, float dt);
  * to feel like "stations finding their place" rather than physics. */
 void step_station_jostle(world_t *w, float dt);
 bool can_place_outpost(const world_t *w, vec2 pos);
+/* Plans replace the previous shared blueprint. Physical placement does not. */
+enum {
+    OUTPOST_PLAN_TOO_CLOSE = -1,
+    OUTPOST_PLAN_NO_SIGNAL = -2,
+    OUTPOST_PLAN_TOO_DEEP = -3,
+    OUTPOST_PLAN_FULL = -4,
+};
+int outpost_plan_slot(const world_t *w, vec2 pos);
 void begin_module_construction(world_t *w, station_t *st, int station_idx, module_type_t type);
 void begin_module_construction_at(world_t *w, station_t *st, int station_idx, module_type_t type, int ring, int slot);
 /* Deliver build material from `ship` (player or NPC) into modules at

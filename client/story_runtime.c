@@ -158,7 +158,7 @@ bool story_runtime_hint(char *label, size_t label_size,
         break;
     case WORKER_STORY_APPROACH:
         if (corridor_site(stations, LOCAL_PLAYER.ship->pos, OUTPOST_SIGNAL_RANGE) &&
-            can_place_outpost(&g.world, LOCAL_PLAYER.ship->pos))
+            outpost_plan_slot(&g.world, LOCAL_PLAYER.ship->pos) >= 0)
             snprintf(message, message_size, "This site covers the gap. Plan a relay [B], then [E] to lock.");
         else if (corridor_fix(stations, &fix)) {
             /* Aim short of the fix so the freeport exclusion zone is clear. */
@@ -172,7 +172,7 @@ bool story_runtime_hint(char *label, size_t label_size,
             for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
                 vec2 site = v2_add(fix, v2_add(v2_scale(toward_yard, (float)offsets[i][0]),
                                               v2_scale(across, (float)offsets[i][1])));
-                if (!can_place_outpost(&g.world, site)) continue;
+                if (outpost_plan_slot(&g.world, site) < 0) continue;
                 story_bearing(site, bearing, sizeof(bearing));
                 snprintf(message, message_size, "Relay site %s. Plan [B].", bearing);
                 break;

@@ -1038,22 +1038,22 @@ static void plan_mode_handle_cycle_type(input_intent_t *intent) {
     intent->release_tow = false;
 }
 
+const char *outpost_plan_problem(int slot) {
+    switch (slot) {
+    case OUTPOST_PLAN_TOO_CLOSE: return "Too close to an existing station.";
+    case OUTPOST_PLAN_NO_SIGNAL: return "No signal here.";
+    case OUTPOST_PLAN_TOO_DEEP: return "Too deep in station coverage. Move to the fringe.";
+    case OUTPOST_PLAN_FULL: return "No outpost slots available.";
+    default: return NULL;
+    }
+}
+
 /* Plan mode E in ghost preview mode: lock the outpost. */
 static void plan_mode_handle_ghost_lock(input_intent_t *intent) {
     vec2 pos = LOCAL_PLAYER.ship->pos;
-    bool too_close = false;
-    for (int s = 0; s < MAX_STATIONS; s++) {
-        const station_t *st = &g.world.stations[s];
-        if (!station_exists(st)) continue;
-        if (v2_dist_sq(st->pos, pos) < OUTPOST_MIN_DISTANCE * OUTPOST_MIN_DISTANCE) {
-            too_close = true; break;
-        }
-    }
-    float here_sig = signal_strength_at(&g.world, pos);
-    if (too_close) { set_notice("Too close to an existing station."); return; }
-    if (here_sig <= 0.0f) { set_notice("No signal here."); return; }
-    if (here_sig >= OUTPOST_MAX_SIGNAL) {
-        set_notice("Too deep in station coverage. Move to the fringe.");
+    const char *problem = outpost_plan_problem(outpost_plan_slot(&g.world, pos));
+    if (problem) {
+        set_notice("%s", problem);
         return;
     }
     /* Atomic create + first plan */
@@ -1177,6 +1177,9 @@ static void sample_b_enter_plan(void) {
         g.placement_target_station = -1;
         g.placement_target_ring = 1;
         g.placement_target_slot = 0;
+        /* Keep live coverage visible instead of masking it with a generic notice. */
+        if (g.onboarding.story_focus &&
+            worker_story_beat(&g.worker_story) == WORKER_STORY_APPROACH) return;
         set_notice("Ghost preview: %s ring %d slot %d. R changes type; E locks outpost; B exits.",
                    module_type_name((module_type_t)g.plan_type),
                    g.placement_target_ring, g.placement_target_slot);
