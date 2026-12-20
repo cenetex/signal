@@ -1,6 +1,38 @@
 #include "test_harness.h"
 
 #include "story_loop.h"
+#include "broken_corridor.h"
+#include <stdlib.h>
+
+TEST(test_corridor_requires_a_working_relay_at_the_weak_point)
+{
+    station_t *stations = calloc(MAX_STATIONS, sizeof(*stations));
+    ASSERT(stations != NULL);
+    stations[1].pos = v2(0, 2400);
+    stations[2].pos = v2(0, 15000);
+    stations[1].signal_range = 8500;
+    stations[2].signal_range = 4500;
+    ASSERT(!corridor_open(stations));
+    ASSERT(corridor_in_lane(stations, v2(0, 10638)));
+    ASSERT(!corridor_in_lane(stations, v2(3000, 10638)));
+    station_t *relay = &stations[SIGNAL_FIRST_OUTPOST_INDEX];
+    relay->signal_range = 6000;
+    relay->pos = v2(0, 9000);
+    relay->signal_connected = true;
+    relay->planned = true;
+    ASSERT(!corridor_open(stations));
+    relay->planned = false;
+    relay->scaffold = true;
+    ASSERT(!corridor_open(stations));
+    relay->scaffold = false;
+    ASSERT(corridor_open(stations));
+    relay->signal_connected = false;
+    ASSERT(!corridor_open(stations));
+    relay->signal_connected = true;
+    relay->pos = v2(0, 7000);
+    ASSERT(!corridor_open(stations));
+    free(stations);
+}
 
 TEST(test_story_loop_guides_a_complete_worker_journey)
 {
@@ -93,6 +125,7 @@ TEST(test_story_loop_names_each_character_at_their_turn)
 
 void register_story_loop_tests(void)
 {
+    RUN(test_corridor_requires_a_working_relay_at_the_weak_point);
     RUN(test_story_loop_guides_a_complete_worker_journey);
     RUN(test_story_loop_keeps_character_beats_in_story_order);
     RUN(test_story_loop_requires_built_route_before_public_return);
