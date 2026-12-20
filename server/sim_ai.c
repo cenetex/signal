@@ -6650,8 +6650,9 @@ static float shuttle_free_frames(const station_t *station) {
 static int shuttle_pickup(const world_t *w, int station, int receiver,
                           const ship_t *ship, int pinned) {
     commodity_t c = station == 0 ? COMMODITY_FERRITE_INGOT : COMMODITY_FRAME;
-    for (int i = 0; i < MAX_CARGO_PODS; i++) {
-        if (pinned >= 0 && pinned != i) continue;
+    if (pinned >= MAX_CARGO_PODS) return -1;
+    int end = pinned >= 0 ? pinned + 1 : MAX_CARGO_PODS;
+    for (int i = pinned >= 0 ? pinned : 0; i < end; i++) {
         const cargo_pod_t *pod = &w->cargo_pods[i];
         int owner, module;
         if (!pod->active || pod->commodity != c ||
@@ -6800,8 +6801,14 @@ static bool corridor_tug_busy(const world_t *w) {
 static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) {
     int home = npc->home_station;
     bool helios = home == CORRIDOR_WORKS;
-    if (npc->role != NPC_ROLE_TOW || (home != CORRIDOR_YARD && !helios) ||
-        npc->ship->towed_scaffold >= 0 || npc_towed_fragment_index(npc) >= 0 ||
+    if (npc->role != NPC_ROLE_TOW || (home != CORRIDOR_YARD && !helios)) return false;
+    ship_t *ship = npc->ship;
+    bool loaded = ship->manifest.count > 0;
+    bool travelling = npc->state == NPC_STATE_TRAVEL_TO_DEST;
+    /* Only dispatch on whole seconds. Check the asset on every flight tick. */
+    if (!travelling && (w->tick % 120 != 0 || loaded ||
+        (npc->state != NPC_STATE_IDLE && npc->state != NPC_STATE_DOCKED))) return false;
+    if (ship->towed_scaffold >= 0 || npc_towed_fragment_index(npc) >= 0 ||
         npc->pickup_action == NPC_PICKUP_ACTION_SCAFFOLD_TOW ||
         (npc->brain_mode != SERVER_BRAIN_MODE_NEURAL_FLIGHT &&
          npc->brain_mode != SERVER_BRAIN_MODE_CONNECTOME) ||
@@ -6816,11 +6823,7 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     if (!actor_principal_from_station(w, home, &owner)) return false;
     if (!actor_principal_equal(&asset->owner_principal, &owner) &&
         !npc_has_paid_assignment(w, asset, home)) return false;
-    ship_t *ship = npc->ship;
-    bool loaded = ship->manifest.count > 0;
-    if (npc->state != NPC_STATE_TRAVEL_TO_DEST) {
-        if (loaded || (npc->state != NPC_STATE_IDLE && npc->state != NPC_STATE_DOCKED) ||
-            w->tick % 120 != 0) return false;
+    if (!travelling) {
         int idx = -1, source = 0;
         if (helios) {
             if (!corridor_needs_frames(w) || corridor_tug_busy(w)) return false;
