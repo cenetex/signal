@@ -831,6 +831,13 @@ typedef struct {
     uint32_t tow_revision;
     uint32_t tow_revision_tick;
     uint16_t asteroid_generation[MAX_ASTEROIDS];
+    /* Transient story observations for ordinary non-contract frame tows.
+     * Never consulted by custody, pricing or settlement. */
+    struct {
+        uint16_t generation;
+        uint8_t pilot[32];
+        uint8_t manifest[32];
+    } corridor_tows[MAX_CARGO_PODS];
     uint16_t cargo_pod_generation[MAX_CARGO_PODS];
     uint16_t scaffold_generation[MAX_SCAFFOLDS];
     uint16_t station_module_generation[MAX_STATIONS][MAX_MODULES_PER_STATION];

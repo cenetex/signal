@@ -6967,6 +6967,25 @@ static uint8_t corridor_pilot_site(const world_t *w, const server_player_t *sp) 
     return site;
 }
 
+static bool cargo_pod_manifest_origin_station(const cargo_pod_t *pod, int station_idx);
+
+/* Kepler's press fills physical pods. A pilot need not wait for the
+ * contract board to list a matching job to prove a paid crossing. */
+static void corridor_observe_tows(world_t *w, const server_player_t *sp) {
+    for (int t = 0; t < sp->ship->towed_pod_count && t < 10; t++) {
+        int idx = sp->ship->towed_pods[t];
+        if (idx < 0 || idx >= MAX_CARGO_PODS) continue;
+        const cargo_pod_t *pod = &w->cargo_pods[idx];
+        if (!pod->active || pod->shipment_id || cargo_pod_player_tractor(pod) != sp->id ||
+            !corridor_in_lane(w->stations, pod->pos) ||
+            !cargo_pod_has_exact_manifest(pod, COMMODITY_FRAME) ||
+            !cargo_pod_manifest_origin_station(pod, CORRIDOR_YARD)) continue;
+        if (!cargo_pod_ordered_manifest_digest(pod, w->corridor_tows[idx].manifest)) continue;
+        w->corridor_tows[idx].generation = w->cargo_pod_generation[idx];
+        memcpy(w->corridor_tows[idx].pilot, sp->pubkey, 32);
+    }
+}
+
 /* Stagger reports over a second. Reconstruct the pilot's guide after a
  * reconnect, cancelled blueprint or commissioning by another player. */
 static void corridor_report(world_t *w, int slot) {
@@ -6988,13 +7007,16 @@ static void corridor_report(world_t *w, int slot) {
             break;
         }
     }
+    uint8_t site = corridor_pilot_site(w, sp);
+    bool in_lane = !sp->docked && corridor_in_lane(w->stations, sp->ship->pos);
+    if (in_lane && site == CORRIDOR_ONLINE) corridor_observe_tows(w, sp);
     emit_event(w, (sim_event_t){
         .type = SIM_EVENT_OPERATOR_POST, .player_id = slot,
         .operator_post = {
             .station = CORRIDOR_WORKS, .phase = CORRIDOR_REPORT,
-            .npc = (uint8_t)tug, .site = corridor_pilot_site(w, sp),
+            .npc = (uint8_t)tug, .site = site,
             .frames = (uint8_t)clampf(frames, 0, UINT8_MAX),
-            .in_lane = !sp->docked && corridor_in_lane(w->stations, sp->ship->pos),
+            .in_lane = in_lane,
         },
     });
 }
@@ -10401,6 +10423,20 @@ static bool cargo_pod_try_handoff_to_matching_hopper(world_t *w,
         return false;
     }
     sp->sold_pod_generation[pod_idx] = w->cargo_pod_generation[pod_idx];
+    if (best_station == CORRIDOR_WORKS && frame_pod &&
+        server_player_can_use_pubkey_persistence(sp) &&
+        w->corridor_tows[pod_idx].generation == w->cargo_pod_generation[pod_idx] &&
+        !memcmp(w->corridor_tows[pod_idx].pilot, sp->pubkey, 32)) {
+        uint8_t contents[32];
+        if (cargo_pod_ordered_manifest_digest(pod, contents) &&
+            !memcmp(contents, w->corridor_tows[pod_idx].manifest, 32)) {
+            emit_event(w, (sim_event_t){
+                .type = SIM_EVENT_OPERATOR_POST, .player_id = sp->id,
+                .operator_post = {.station = CORRIDOR_WORKS, .phase = CORRIDOR_POD_PAID},
+            });
+        }
+    }
+    memset(&w->corridor_tows[pod_idx], 0, sizeof(w->corridor_tows[pod_idx]));
     if (best_station >= 0 && best_station < MAX_STATIONS &&
         best_module >= 0 && best_module < MAX_MODULES_PER_STATION) {
         w->stations[best_station].modules[best_module].active_pulse = 1.0f;

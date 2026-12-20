@@ -6766,6 +6766,14 @@ static bool shuttle_unload(world_t *w, ship_t *ship, int dest, int module) {
 }
 
 static void corridor_tug_post(world_t *w, int n, uint8_t phase, uint16_t frames) {
+    /* Only the successful custody handoff belongs in the station feed.
+     * Posting is best-effort. A failed radio log must never repeat a sale. */
+    if (phase == CORRIDOR_ARRIVED) {
+        char line[96];
+        snprintf(line, sizeof(line), "GULL-7 brought %u Kepler frames through the Blackglass gap.",
+                 (unsigned)frames);
+        (void)signal_channel_post(w, CORRIDOR_WORKS, line, "");
+    }
     emit_event(w, (sim_event_t){
         .type = SIM_EVENT_OPERATOR_POST, .player_id = -1,
         .operator_post = {.station = CORRIDOR_WORKS, .phase = phase,

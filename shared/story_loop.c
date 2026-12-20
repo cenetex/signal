@@ -160,7 +160,7 @@ bool worker_story_directive(const worker_story_state_t *story,
     case WORKER_STORY_ROAD_BACK:
         snprintf(label, label_size, "STORY // ROAD BACK");
         snprintf(message, message_size,
-                 "Watch GULL-7 cross, then unload at Helios. You can also haul a Kepler frame contract through the gap.");
+                 "Listen for GULL-7 or tow Kepler frames through the gap to Helios.");
         return true;
     case WORKER_STORY_RETURN:
         snprintf(label, label_size, "STORY // RETURN");

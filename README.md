@@ -49,6 +49,23 @@ is signal expansion: an outpost's first role is being a relay.
 
 Oh yeah and you kill each other with rocks.
 
+## The Broken Corridor
+
+After your first sale, press `G` to follow Story. Hail Helios, then Kepler.
+Follow the bearing through the weak signal near Blackglass. The freeport
+answers `H` within docking range. It has no long-range relay.
+
+Use `B` in open space. **Covers gap** means the proposed relay can supply
+at least half strength at the weakest point on the Kepler–Helios route.
+The normal spacing rules still apply. Lock the plan with `E`, tow in the
+relay scaffold, then supply the remaining frames.
+
+When Helios needs frames, its tug GULL-7 can now fetch surplus stock from
+Kepler. Listen for the crossing followed by the receipt at Helios. You
+can also prove the route yourself. Tow a Kepler frame pod through the weak
+point to the Helios frame hopper, keeping the load intact. A paid frame
+contract along the same route counts too. Dock at Prospect to finish.
+
 ## Stations
 
 Stations are ring structures that rotate, with module ports around the arc and

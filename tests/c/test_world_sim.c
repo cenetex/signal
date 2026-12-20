@@ -6607,6 +6607,73 @@ TEST(test_kepler_tug_carries_bare_billet_across_restart) {
     verify_tug_delivery(false, false);
 }
 
+static void make_corridor_stock(world_t *w, cargo_unit_t *frames) {
+    station_t *yard = &w->stations[CORRIDOR_YARD];
+    for (int i = 0; i < 3; i++) {
+        cargo_unit_t ingot = {0};
+        uint8_t fragment[32] = {0x9a, (uint8_t)i};
+        ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON, fragment, 0, &ingot));
+        ASSERT(test_anchor_smelt_unit(w, 0, &ingot));
+        for (int j = 0; j < CELL_STRUTS_PER_INGOT; j++) {
+            cargo_unit_t *frame = &frames[i * CELL_STRUTS_PER_INGOT + j];
+            ASSERT(hash_product(RECIPE_FRAME_BASIC, &ingot, 1, (uint16_t)j, frame));
+            frame->origin_station = CORRIDOR_YARD;
+            chain_payload_craft_t craft = {0};
+            ASSERT(chain_payload_craft_bind_output(&craft, &ingot, 1, frame));
+            ASSERT(chain_log_emit(w, yard, CHAIN_EVT_CRAFT, &craft, sizeof(craft)) != 0);
+        }
+    }
+}
+
+static void check_corridor_hopper_sale(bool replace) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *pilot = test_prepare_undocked_tractor_player(&w, v2(0, 10600));
+    actor_principal_t owner;
+    ASSERT(test_make_verified_player_principal(pilot, 0x74, &owner));
+    station_t *relay = &w.stations[SIGNAL_FIRST_OUTPOST_INDEX];
+    w.station_count = SIGNAL_FIRST_OUTPOST_INDEX + 1;
+    relay->signal_range = OUTPOST_SIGNAL_RANGE;
+    relay->pos = v2(0, 9000);
+    memcpy(relay->outpost_founder_pubkey, pilot->pubkey, 32);
+    rebuild_signal_chain(&w);
+    cargo_unit_t frames[12] = {0};
+    make_corridor_stock(&w, frames);
+    int slot = spawn_cargo_pod_with_manifest(&w, v2(0, 10540), v2(0, 0),
+        COMMODITY_FRAME, frames, 2, CARGO_POD_CARGO);
+    ASSERT(slot >= 0);
+    ASSERT(world_cargo_pod_set_player_tractor(&w, slot, 0));
+    w.tick = 119;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!memcmp(w.corridor_tows[slot].pilot, pilot->pubkey, 32));
+
+    station_t *works = &w.stations[CORRIDOR_WORKS];
+    int inlet = station_find_hopper_for(works, COMMODITY_FRAME);
+    ASSERT(inlet >= 0);
+    station_module_t *hopper = &works->modules[inlet];
+    cargo_pod_t *pod = &w.cargo_pods[slot];
+    if (replace) pod->manifest_units[1] = frames[3];
+    pod->pos = module_world_pos_ring(works, hopper->ring, hopper->slot);
+    pilot->ship->pos = v2_add(pod->pos, v2(0, 70));
+    float earned = pilot->ship->stat_credits_earned;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(pilot->ship->stat_credits_earned > earned);
+    bool proved = false;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type == SIM_EVENT_OPERATOR_POST && ev->operator_post.phase == CORRIDOR_POD_PAID) {
+            ASSERT(!sim_event_visible_to_recipient(ev, 1));
+            proved = true;
+        }
+    }
+    ASSERT(proved == !replace);
+}
+
+TEST(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment) {
+    check_corridor_hopper_sale(false);
+    check_corridor_hopper_sale(true);
+}
+
 static void check_helios_shuttle(bool fly) {
     WORLD_DECL;
     world_reset(&w);
@@ -6626,20 +6693,7 @@ static void check_helios_shuttle(bool fly) {
      * batches to the yard's chain, with half to spare for the new lane. */
     ASSERT_EQ_INT(station_finished_mint(&w.stations[0], COMMODITY_FRAME, 6, NULL), 6);
     cargo_unit_t frames[12] = {0};
-    for (int i = 0; i < 3; i++) {
-        cargo_unit_t ingot = {0};
-        uint8_t fragment[32] = {0x9a, (uint8_t)i};
-        ASSERT(hash_ingot(COMMODITY_FERRITE_INGOT, MINING_GRADE_COMMON, fragment, 0, &ingot));
-        ASSERT(test_anchor_smelt_unit(&w, 0, &ingot));
-        for (int j = 0; j < CELL_STRUTS_PER_INGOT; j++) {
-            cargo_unit_t *frame = &frames[i * CELL_STRUTS_PER_INGOT + j];
-            ASSERT(hash_product(RECIPE_FRAME_BASIC, &ingot, 1, (uint16_t)j, frame));
-            frame->origin_station = CORRIDOR_YARD;
-            chain_payload_craft_t craft = {0};
-            ASSERT(chain_payload_craft_bind_output(&craft, &ingot, 1, frame));
-            ASSERT(chain_log_emit(&w, yard, CHAIN_EVT_CRAFT, &craft, sizeof(craft)) != 0);
-        }
-    }
+    make_corridor_stock(&w, frames);
     int slot = spawn_cargo_pod_with_manifest(&w, yard->pos, v2(0, 0),
         COMMODITY_FRAME, frames, 12, CARGO_POD_CARGO);
     ASSERT(slot >= 0);
@@ -6735,6 +6789,12 @@ static void check_helios_shuttle(bool fly) {
         delivered++;
     }
     ASSERT_EQ_INT(delivered, 1);
+    const signal_channel_msg_t *report = signal_channel_at(&w, w.signal_channel.count - 1);
+    ASSERT(report != NULL && report->sender_station == CORRIDOR_WORKS);
+    ASSERT(strstr(report->text, "GULL-7 brought 6 Kepler frames") != NULL);
+    float prior_price = station_buy_price(works, COMMODITY_FRAME);
+    world_refresh_station_physical_inventories(&w);
+    ASSERT(station_buy_price(works, COMMODITY_FRAME) < prior_price);
     int phase = CORRIDOR_DEPARTED;
     for (int i = 0; i < w.events.count; i++) {
         const sim_event_t *ev = &w.events.events[i];
@@ -14290,6 +14350,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_sponsored_kepler_tug_replaces_lost_carrier_across_restart);
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_kepler_tug_carries_bare_billet_across_restart);
+    RUN(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment);
     RUN(test_helios_tug_delivers_verified_frames_across_relay);
     RUN(test_helios_tug_flies_both_legs_without_waypoint_teleports);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);

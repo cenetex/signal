@@ -7980,7 +7980,8 @@ static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     if (!ev) return false;
     switch (ev->type) {
     case SIM_EVENT_OPERATOR_POST:
-        return ev->operator_post.phase == CORRIDOR_REPORT;
+        return ev->operator_post.phase == CORRIDOR_REPORT ||
+               ev->operator_post.phase == CORRIDOR_POD_PAID;
     case SIM_EVENT_PICKUP:
     case SIM_EVENT_MINING_TICK:
     case SIM_EVENT_DOCK:

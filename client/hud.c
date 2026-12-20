@@ -4155,6 +4155,9 @@ enum {
     SMOKE_LOOP_STATE_BUILDER_YARD = 63,
     SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
     SMOKE_LOOP_STATE_EMPTY_FURNACE = 65,
+    SMOKE_LOOP_STATE_CORRIDOR_COVERED = 66,
+    SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE = 67,
+    SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE = 68,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -5210,6 +5213,21 @@ static int smoke_apply_loop_state(int state) {
         g.hail_credits = 123.0f;
         g.hail_timer = 6.0f;
         g.hail_station_index = 0;
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_COVERED:
+    case SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_PLAN_GHOST)) return 0;
+        g.onboarding.story_focus = true;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        sp->ship->pos = state == SMOKE_LOOP_STATE_CORRIDOR_COVERED ? v2(0, 9000) : v2(0, 7000);
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        worker_story_survey(&g.worker_story, false, CORRIDOR_ONLINE);
+        g.worker_story.tug_tag = 1;
         return 1;
     case SMOKE_LOOP_STATE_PLAN_GHOST:
         g.plan_mode_active = true;

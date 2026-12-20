@@ -19,6 +19,17 @@ async function fixture(page: Page, state: number) {
 async function hint(page: Page) { return call(page, 'get_hud_hint_text', 'string'); }
 
 for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) {
+  test(`relay siting and shuttle guidance at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await ready(page, viewport.width < 500);
+    await fixture(page, 67);
+    expect(await hint(page)).toContain('OUTSIDE GAP');
+    await fixture(page, 66);
+    expect(await hint(page)).toContain('COVERS GAP');
+    await fixture(page, 68);
+    expect(await hint(page)).toContain('GULL-7 inbound');
+  });
+
   test(`chosen work and story guide at ${viewport.width}px`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     await ready(page, viewport.width < 500);
