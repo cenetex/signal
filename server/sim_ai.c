@@ -6636,15 +6636,23 @@ static bool shuttle_payload_verified(const world_t *w, int source, int receiver,
     return count != 0;
 }
 
-static uint16_t shuttle_first_unit(const cargo_pod_t *pod, int source) {
-    if (source == 0) return 0;
-    int reserve = hauler_reserve_units();
-    return pod->quantity > reserve ? (uint16_t)(pod->quantity - reserve) : 0;
-}
-
 static float shuttle_free_frames(const station_t *station) {
     return station_inventory_amount(station, COMMODITY_FRAME) -
            station->_physical_frame_shell_cache;
+}
+
+/* The press produces four frames per batch. Ship the surplus immediately,
+ * even when there are only one or two frames above the reserve. */
+static uint16_t shuttle_first_unit(const world_t *w, const cargo_pod_t *pod,
+                                   int source, int receiver) {
+    if (source == 0) return 0;
+    int limit = hauler_reserve_units();
+    if (receiver == CORRIDOR_WORKS) {
+        float surplus = shuttle_free_frames(&w->stations[source]) - HAULER_RESERVE;
+        if (surplus < 1.0f) return pod->quantity;
+        if (surplus < (float)limit) limit = (int)surplus;
+    }
+    return pod->quantity > limit ? (uint16_t)(pod->quantity - limit) : 0;
 }
 
 static int shuttle_pickup(const world_t *w, int station, int receiver,
@@ -6664,16 +6672,14 @@ static int shuttle_pickup(const world_t *w, int station, int receiver,
             pod->custody_charge_total || !cargo_pod_custody_charge_anchor_valid(pod) ||
             !cargo_pod_has_exact_manifest(pod, c) ||
             !cargo_pod_module_tractor_arrived(w, pod, station, module)) continue;
-        int load = pod->quantity - shuttle_first_unit(pod, station) + (!station && pod->has_shell_frame ? 1 : 0);
+        uint16_t first = shuttle_first_unit(w, pod, station, receiver);
+        if (first >= pod->quantity) continue;
+        int load = pod->quantity - first + (!station && pod->has_shell_frame ? 1 : 0);
         if ((!station && pod->has_shell_frame &&
              (pod->shell_frame.commodity != COMMODITY_FRAME ||
               pod->shell_frame.quantity != 1)) ||
             (float)load > ship_cargo_capacity(ship) || load > SHIP_MANIFEST_DEFAULT_CAP) continue;
-        /* Leave Kepler a working reserve for Prospect's packaging run. */
-        if (receiver == CORRIDOR_WORKS &&
-            shuttle_free_frames(&w->stations[station]) < HAULER_RESERVE + (float)load) continue;
         if (pinned >= 0) return i;
-        uint16_t first = shuttle_first_unit(pod, station);
         if (shuttle_payload_verified(w, station, receiver, pod->manifest_units + first,
                                      (uint16_t)(pod->quantity - first))) return i;
     }
@@ -6685,13 +6691,10 @@ static bool shuttle_load(world_t *w, ship_t *ship, int idx, int source, int rece
     cargo_store_t load = {0};
     if (ship->manifest.count || !cargo_store_bootstrap(&load, SHIP_MANIFEST_DEFAULT_CAP))
         return false;
-    uint16_t first = shuttle_first_unit(pod, source);
-    if (receiver == CORRIDOR_WORKS) {
-        /* The Prospect tug may already have taken frames this tick. */
-        world_refresh_station_physical_inventories(w);
-        if (shuttle_free_frames(&w->stations[source]) <
-            HAULER_RESERVE + (float)(pod->quantity - first)) goto fail;
-    }
+    /* The Prospect tug may already have taken frames this tick. */
+    if (receiver == CORRIDOR_WORKS) world_refresh_station_physical_inventories(w);
+    uint16_t first = shuttle_first_unit(w, pod, source, receiver);
+    if (first >= pod->quantity) goto fail;
     if (!shuttle_payload_verified(w, source, receiver, pod->manifest_units + first,
                                   (uint16_t)(pod->quantity - first))) goto fail;
     for (uint16_t i = first; i < pod->quantity; i++) {
@@ -6771,8 +6774,8 @@ static void corridor_tug_post(world_t *w, int n, uint8_t phase, uint16_t frames)
      * Posting is best-effort. A failed radio log must never repeat a sale. */
     if (phase == CORRIDOR_ARRIVED) {
         char line[96];
-        snprintf(line, sizeof(line), "GULL-7 brought %u Kepler frames through the Blackglass gap.",
-                 (unsigned)frames);
+        snprintf(line, sizeof(line), "GULL-7 brought %u Kepler frame%s through the Blackglass gap.",
+                 (unsigned)frames, frames == 1 ? "" : "s");
         (void)signal_channel_post(w, CORRIDOR_WORKS, line, "");
     }
     emit_event(w, (sim_event_t){
