@@ -3872,7 +3872,8 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
             } else {
                 snprintf(label, label_size, "COVERS GAP");
                 snprintf(message, message_size, "Gap signal %d%%. [E] locks relay. [R] changes type. [B] exits.", percent);
-                PAL_UNPACK3(PAL_SIGNAL_MINT, *r, *g0, *b);
+                static const uint8_t mint[3] = { PAL_SIGNAL_MINT };
+                *r = mint[0]; *g0 = mint[1]; *b = mint[2];
             }
             return true;
         }
