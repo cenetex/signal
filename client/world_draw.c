@@ -10,6 +10,7 @@
 #include "net.h"
 #include "net_sync.h"
 #include "contract_objective.h"
+#include "story_runtime.h"
 #include "contract_fit.h"
 #include "station_voice.h"
 #include "signal_model.h"
@@ -3619,44 +3620,61 @@ void draw_tracked_contract_highlight(void) {
     world_signal_visual_leave_cue(cue_prev);
 }
 
+/* Rotate the chevron with the target unit vector. All ordinary pips
+ * share one pulse per frame, regardless of the number of nearby pilots. */
+static void compass_pip(vec2 ship, vec2 target, float radius, float pulse,
+                        float r, float green, float b) {
+    vec2 delta = v2_sub(target, ship);
+    if (v2_len_sq(delta) <= 2500.0f) return;
+    vec2 dir = v2_norm(delta);
+    vec2 tip = v2_add(ship, v2_scale(dir, radius));
+    vec2 base = v2_sub(tip, v2_scale(dir, 8.0f));
+    vec2 wing = v2_scale(v2(-dir.y, dir.x), 4.8f);
+    sgl_begin_lines();
+    sgl_c4f(r, green, b, pulse);
+    sgl_v2f(base.x + wing.x, base.y + wing.y); sgl_v2f(tip.x, tip.y);
+    sgl_v2f(tip.x, tip.y); sgl_v2f(base.x - wing.x, base.y - wing.y);
+    sgl_end();
+}
+
+/* The double chevron sits outside the ordinary traffic ring. Its shape
+ * distinguishes it from the nearby-station pip even without colour. */
+static void draw_story_compass(vec2 ship, float radius) {
+    if (!g.onboarding.complete || !g.onboarding.story_focus) return;
+    vec2 target;
+    if (!story_runtime_target(&target)) return;
+    vec2 delta = v2_sub(target, ship);
+    if (v2_len_sq(delta) <= 2500.0f) return;
+    vec2 dir = v2_norm(delta);
+    vec2 wing = v2_scale(v2(-dir.y, dir.x), 8.0f);
+    for (int i = 0; i < 2; i++) {
+        vec2 tip = v2_add(ship, v2_scale(dir, radius + 18.0f + 11.0f * i));
+        vec2 base = v2_sub(tip, v2_scale(dir, 9.0f));
+        vec2 left = v2_add(base, wing), right = v2_sub(base, wing);
+        draw_filled_strut(left, tip, 3.0f, PAL_UI_BG_DARK, 0.90f);
+        draw_filled_strut(right, tip, 3.0f, PAL_UI_BG_DARK, 0.90f);
+        draw_filled_strut(left, tip, 1.65f, PAL_F_SIGNAL_MINT, 1.0f);
+        draw_filled_strut(right, tip, 1.65f, PAL_F_SIGNAL_MINT, 1.0f);
+    }
+}
+
 void draw_compass_ring(void) {
     if (LOCAL_PLAYER.docked) return;
     float cue_prev = world_signal_visual_enter_cue();
     vec2 ship = LOCAL_PLAYER.ship->pos;
     float ring_r = 120.0f;
-    float pip_size = 8.0f;
-
-    /* Faint ring outline */
+    float pulse = 0.6f + 0.3f * sinf((float)g.world.time * 3.0f);
     draw_circle_outline(ship, ring_r, 32, 0.25f, 0.27f, 0.30f, 0.07f);
-
-    /* Local callsign rendered with sdtx — see draw_callsigns() pass below. */
-
-    /* Helper: draw a chevron pip at position on the ring */
-    #define COMPASS_PIP(target, pr, pg, pb) do { \
-        vec2 _to = v2_sub(target, ship); \
-        float _dsq = v2_len_sq(_to); \
-        if (_dsq > 2500.0f) { \
-            float _a = atan2f(_to.y, _to.x); \
-            float _px = ship.x + cosf(_a) * ring_r; \
-            float _py = ship.y + sinf(_a) * ring_r; \
-            float _ca = cosf(_a), _sa = sinf(_a); \
-            float _pulse = 0.6f + 0.3f * sinf((float)g.world.time * 3.0f); \
-            sgl_begin_lines(); sgl_c4f(pr, pg, pb, _pulse); \
-            sgl_v2f(_px+(-_ca*pip_size-_sa*pip_size*0.6f), _py+(-_sa*pip_size+_ca*pip_size*0.6f)); sgl_v2f(_px, _py); \
-            sgl_v2f(_px, _py); sgl_v2f(_px+(-_ca*pip_size+_sa*pip_size*0.6f), _py+(-_sa*pip_size-_ca*pip_size*0.6f)); \
-            sgl_end(); \
-        } \
-    } while(0)
 
     /* Nearest station pip (green) */
     {
         const station_t *nav = navigation_station_ptr();
-        if (nav) COMPASS_PIP(nav->pos, 0.34f, 0.96f, 0.76f);
+        if (nav) compass_pip(ship, nav->pos, ring_r, pulse, 0.34f, 0.96f, 0.76f);
     }
 
     /* Nav pip (yellow, blueprint placement) */
     if (g.nav_pip_active && g.nav_pip_is_blueprint)
-        COMPASS_PIP(g.nav_pip_pos, 1.0f, 0.87f, 0.20f);
+        compass_pip(ship, g.nav_pip_pos, ring_r, pulse, 1.0f, 0.87f, 0.20f);
 
     /* Nearest minable asteroid pip (red) — filtered by mining level
      * so the pip matches what the autopilot would target. */
@@ -3671,7 +3689,7 @@ void draw_compass_ring(void) {
             float d = v2_dist_sq(a->pos, ship);
             if (d < best_d) { best_d = d; best_pos = a->pos; found = true; }
         }
-        if (found) COMPASS_PIP(best_pos, 0.9f, 0.25f, 0.2f);
+        if (found) compass_pip(ship, best_pos, ring_r, pulse, 0.9f, 0.25f, 0.2f);
     }
 
     /* Tracked contract pip. Uses the same resolver/color policy as the
@@ -3684,7 +3702,7 @@ void draw_compass_ring(void) {
         if (resolve_tracked_contract_target(&target, &radius, &kind)) {
             float cr, cg, cb;
             contract_target_color(kind, &cr, &cg, &cb);
-            COMPASS_PIP(target, cr, cg, cb);
+            compass_pip(ship, target, ring_r, pulse, cr, cg, cb);
         }
     }
 
@@ -3712,14 +3730,14 @@ void draw_compass_ring(void) {
             if (pi < 0) continue;
             int ci = pi % 6;
             bool scanned = net_remote_player_scanned(pi);
-            COMPASS_PIP(v2(rp[pi].x, rp[pi].y),
+            compass_pip(ship, v2(rp[pi].x, rp[pi].y), ring_r, pulse,
                         scanned ? pcols[ci][0] : 0.45f,
                         scanned ? pcols[ci][1] : 0.50f,
                         scanned ? pcols[ci][2] : 0.56f);
         }
     }
 
-    #undef COMPASS_PIP
+    draw_story_compass(ship, ring_r);
     world_signal_visual_leave_cue(cue_prev);
 }
 

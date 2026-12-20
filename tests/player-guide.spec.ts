@@ -32,6 +32,10 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     expect(preview).toContain(viewport.width < 500 ? '[Lock]' : '[E]');
     await fixture(page, 68);
     expect(await hint(page)).toContain('GULL-7 inbound');
+    await fixture(page, 70);
+    expect(await hint(page)).toContain('GULL-7 cleared Blackglass. Wait for the Helios receipt.');
+    await fixture(page, 71);
+    expect(await hint(page)).toMatch(/Weak point \d+ u, 90 deg left/);
   });
 
   test(`chosen work and story guide at ${viewport.width}px`, async ({ page }, info) => {

@@ -15,8 +15,9 @@ static void story_runtime_save(void)
 void story_runtime_load(void)
 {
     if (g.worker_story.loaded) return;
-    g.worker_story.loaded = true;
-    g.worker_story.flags = client_progress_current().story;
+    g.worker_story = (worker_story_state_t){
+        .loaded = true, .flags = client_progress_current().story,
+    };
 }
 
 static bool story_runtime_finish_mark(bool changed,
@@ -94,7 +95,8 @@ void story_runtime_bulletin(const sim_event_t *ev)
     case CORRIDOR_DEPARTED:
         story->tug_tag = (uint8_t)(npc + 1);
         story->watched_crossing = false;
-        set_notice("GULL-7 // Leaving Kepler with %d frames for Helios.", frames);
+        set_notice("GULL-7 // Leaving Kepler with %d frame%s for Helios.", frames,
+                   frames == 1 ? "" : "s");
         break;
     case CORRIDOR_CROSSED:
         story->tug_tag = (uint8_t)(npc + 1);
@@ -107,13 +109,63 @@ void story_runtime_bulletin(const sim_event_t *ev)
             story_runtime_mark_delivery(notice, sizeof(notice)))
             set_notice("%s", notice);
         else
-            set_notice("HELIOS // GULL-7 delivered %d frames to the yard.", frames);
+            set_notice("HELIOS // GULL-7 delivered %d frame%s to the yard.", frames,
+                       frames == 1 ? "" : "s");
         story->tug_tag = 0;
         story->watched_crossing = false;
         break;
     }
     default: break;
     }
+}
+
+/* Stop pointing as soon as the current position works. Other pilots may
+ * have built at the preferred site, so try the shoulders of the gap too. */
+static bool story_relay_target(vec2 *target)
+{
+    const station_t *stations = g.world.stations;
+    vec2 fix;
+    if (!corridor_fix(stations, &fix)) return false;
+    vec2 here = LOCAL_PLAYER.ship->pos;
+    if (corridor_site(stations, here, OUTPOST_SIGNAL_RANGE) &&
+        outpost_plan_slot(&g.world, here) >= 0) {
+        *target = here;
+        return true;
+    }
+    vec2 toward_yard = v2_norm(v2_sub(stations[CORRIDOR_YARD].pos, fix));
+    vec2 across = v2(-toward_yard.y, toward_yard.x);
+    static const int offsets[][2] = {
+        {1700, 0}, {1700, 1800}, {1700, -1800}, {0, 2200},
+        {-1700, 0}, {-1700, 1800}, {-1700, -1800}
+    };
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+        vec2 site = v2_add(fix, v2_add(v2_scale(toward_yard, (float)offsets[i][0]),
+                                      v2_scale(across, (float)offsets[i][1])));
+        if (!corridor_site(stations, site, OUTPOST_SIGNAL_RANGE) ||
+            outpost_plan_slot(&g.world, site) < 0) continue;
+        *target = site;
+        return true;
+    }
+    return false;
+}
+
+bool story_runtime_target(vec2 *target)
+{
+    if (!target || !LOCAL_PLAYER.ship) return false;
+    const station_t *stations = g.world.stations;
+    int station;
+    switch (worker_story_beat(&g.worker_story)) {
+    case WORKER_STORY_CALL:      station = CORRIDOR_WORKS; break;
+    case WORKER_STORY_MENTOR:    station = CORRIDOR_YARD; break;
+    case WORKER_STORY_THRESHOLD: return corridor_fix(stations, target);
+    case WORKER_STORY_ORDEAL:    station = SIGNAL_FREEPORT_STATION_INDEX; break;
+    case WORKER_STORY_APPROACH:  return story_relay_target(target);
+    case WORKER_STORY_RETURN:    station = 0; break;
+    default: return false;
+    }
+    if (!station_exists(&stations[station])) return false;
+    *target = stations[station].pos;
+    return true;
 }
 
 static void story_bearing(vec2 target, char *out, size_t cap)
@@ -135,56 +187,48 @@ bool story_runtime_hint(char *label, size_t label_size,
     worker_story_state_t *story = &g.worker_story;
     if (!worker_story_directive(story, label, label_size, message, message_size)) return false;
     if (!LOCAL_PLAYER.ship) return true;
-    const station_t *stations = g.world.stations;
+    worker_story_beat_t beat = worker_story_beat(story);
+    if (beat == WORKER_STORY_ROAD_BACK) {
+        if (story->watched_crossing)
+            snprintf(message, message_size, "GULL-7 cleared Blackglass. Wait for the Helios receipt.");
+        else if (story->tug_tag)
+            snprintf(message, message_size, "GULL-7 inbound. Listen for the Blackglass crossing.");
+        else if (story->survey_received)
+            snprintf(message, message_size, "Helios stock %u. Tow Kepler frames through the gap to the Helios hopper.",
+                     (unsigned)story->frame_stock);
+        return true;
+    }
+    vec2 target;
+    if (!story_runtime_target(&target)) {
+        if (beat == WORKER_STORY_APPROACH)
+            snprintf(message, message_size, "Find open fringe near the gap. Check coverage with [B].");
+        return true;
+    }
     char bearing[64];
-    vec2 fix;
-    switch (worker_story_beat(story)) {
+    story_bearing(target, bearing, sizeof(bearing));
+    switch (beat) {
+    case WORKER_STORY_CALL:
+        snprintf(message, message_size, "KRX-472 missed a corridor check-in. Hail [H] Helios, %s.", bearing);
+        break;
     case WORKER_STORY_MENTOR:
-        if (story->survey_received) {
-            story_bearing(stations[CORRIDOR_YARD].pos, bearing, sizeof(bearing));
-            snprintf(message, message_size, "Helios has %u frames. Hail [H] Kepler Yard, %s.",
+        if (story->survey_received)
+            snprintf(message, message_size, "Helios stock %u. Hail [H] Kepler Yard, %s.",
                      (unsigned)story->frame_stock, bearing);
-        }
         break;
     case WORKER_STORY_THRESHOLD:
-        if (corridor_fix(stations, &fix)) {
-            story_bearing(fix, bearing, sizeof(bearing));
-            snprintf(message, message_size, "Cross the Kepler-Helios gap. Weak point %s.", bearing);
-        }
+        snprintf(message, message_size, "Cross the Kepler-Helios gap. Weak point %s.", bearing);
         break;
     case WORKER_STORY_ORDEAL:
-        story_bearing(stations[SIGNAL_FREEPORT_STATION_INDEX].pos, bearing, sizeof(bearing));
         snprintf(message, message_size, "Blackglass %s. Hail [H] within docking range.", bearing);
         break;
     case WORKER_STORY_APPROACH:
-        if (corridor_site(stations, LOCAL_PLAYER.ship->pos, OUTPOST_SIGNAL_RANGE) &&
-            outpost_plan_slot(&g.world, LOCAL_PLAYER.ship->pos) >= 0)
+        if (v2_dist_sq(target, LOCAL_PLAYER.ship->pos) == 0.0f)
             snprintf(message, message_size, "This site covers the gap. Plan a relay [B], then [E] to lock.");
-        else if (corridor_fix(stations, &fix)) {
-            /* Aim short of the fix so the freeport exclusion zone is clear. */
-            vec2 toward_yard = v2_norm(v2_sub(stations[CORRIDOR_YARD].pos, fix));
-            vec2 across = v2(-toward_yard.y, toward_yard.x);
-            static const int offsets[][2] = {
-                {1700, 0}, {1700, 1800}, {1700, -1800}, {0, 2200},
-                {-1700, 0}, {-1700, 1800}, {-1700, -1800}
-            };
-            snprintf(message, message_size, "Find open fringe within 3000 u of the gap. Check coverage with [B].");
-            for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
-                vec2 site = v2_add(fix, v2_add(v2_scale(toward_yard, (float)offsets[i][0]),
-                                              v2_scale(across, (float)offsets[i][1])));
-                if (outpost_plan_slot(&g.world, site) < 0) continue;
-                story_bearing(site, bearing, sizeof(bearing));
-                snprintf(message, message_size, "Relay site %s. Plan [B].", bearing);
-                break;
-            }
-        }
+        else
+            snprintf(message, message_size, "Relay site %s. Plan [B].", bearing);
         break;
-    case WORKER_STORY_ROAD_BACK:
-        if (story->tug_tag)
-            snprintf(message, message_size, "GULL-7 inbound. Listen for its crossing and the Helios receipt.");
-        else if (story->survey_received)
-            snprintf(message, message_size, "Helios stock %u frames. Tow a Kepler frame pod through the gap to the Helios frame hopper.",
-                     (unsigned)story->frame_stock);
+    case WORKER_STORY_RETURN:
+        snprintf(message, message_size, "Prospect %s. Dock [E] to report the crossing.", bearing);
         break;
     default: break;
     }

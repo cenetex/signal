@@ -10,6 +10,7 @@
 #include "inspect_labels.h"
 #include "onboarding.h"
 #include "input.h"
+#include "story_runtime.h"
 #include "world_draw.h"
 #include "avatar.h"
 #include "mining_client.h"
@@ -3871,7 +3872,7 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
             } else {
                 snprintf(label, label_size, "COVERS GAP");
                 snprintf(message, message_size, "Gap signal %d%%. [E] locks relay. [R] changes type. [B] exits.", percent);
-                *r = 112; *g0 = 255; *b = 214;
+                PAL_UNPACK3(PAL_SIGNAL_MINT, *r, *g0, *b);
             }
             return true;
         }
@@ -4183,6 +4184,8 @@ enum {
     SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE = 67,
     SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE = 68,
     SMOKE_LOOP_STATE_CORRIDOR_BLOCKED = 69,
+    SMOKE_LOOP_STATE_CORRIDOR_CROSSED = 70,
+    SMOKE_LOOP_STATE_CORRIDOR_HEADING = 71,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -5251,12 +5254,28 @@ static int smoke_apply_loop_state(int state) {
             ? g.world.stations[SIGNAL_FREEPORT_STATION_INDEX].pos
             : state == SMOKE_LOOP_STATE_CORRIDOR_COVERED ? v2(0, 9000) : v2(0, 7000);
         return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_HEADING:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        sp->docked = false;
+        sp->ship->pos = v2(0, 6000);
+        sp->ship->angle = 0;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED;
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_CROSSED:
     case SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE:
         if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
         g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
                                WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
         worker_story_survey(&g.worker_story, false, CORRIDOR_ONLINE);
-        g.worker_story.tug_tag = 1;
+        story_runtime_bulletin(&(sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = -1,
+            .operator_post = {
+                .station = CORRIDOR_WORKS, .npc = 0, .frames = 2,
+                .phase = state == SMOKE_LOOP_STATE_CORRIDOR_CROSSED
+                    ? CORRIDOR_CROSSED : CORRIDOR_DEPARTED,
+            },
+        });
+        g.notice_timer = 0.0f;
         return 1;
     case SMOKE_LOOP_STATE_PLAN_GHOST:
         g.plan_mode_active = true;
@@ -5502,8 +5521,7 @@ static int smoke_apply_loop_state(int state) {
         sp->docked = true;
         g.station_view = STATION_VIEW_TRADE;
         g.onboarding.welcomed = true;
-        g.worker_story.flags = 0u;
-        g.worker_story.loaded = true;
+        g.worker_story = (worker_story_state_t){.loaded = true};
         g.onboarding.story_focus = true;
         return 1;
     case SMOKE_LOOP_STATE_SCAN_LASER_FAB: {
