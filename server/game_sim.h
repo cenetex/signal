@@ -560,6 +560,9 @@ typedef struct {
 typedef struct {
     bool active;
     uint16_t shipment_id;
+    /* A runtime observation, never a payment authority. A server restart
+     * before delivery requires passing the fix again for story credit. */
+    bool corridor_crossed;
     uint8_t origin_station;
     uint8_t destination_station;
     uint8_t contract_index;
