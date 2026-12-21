@@ -6671,10 +6671,14 @@ static void check_corridor_hopper_sale(bool replace) {
 
 TEST(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment) {
     check_corridor_hopper_sale(false);
+}
+
+TEST(test_corridor_hopper_sale_rejects_substituted_frame_for_story_credit) {
     check_corridor_hopper_sale(true);
 }
 
-static void check_helios_shuttle(bool fly) {
+static void check_helios_shuttle(bool fly, int stock) {
+    int load = stock - 6;
     WORLD_DECL;
     world_reset(&w);
     station_t *yard = &w.stations[CORRIDOR_YARD];
@@ -6689,13 +6693,12 @@ static void check_helios_shuttle(bool fly) {
     }
     ASSERT(tug >= 0 && rack >= 0 && inlet >= 0);
     npc_ship_t *npc = &w.npc_ships[tug];
-    /* Keep the separate Prospect shuttle supplied. Bind three press
-     * batches to the yard's chain, with half to spare for the new lane. */
+    /* Keep Prospect supplied while varying Kepler's physical stock. */
     ASSERT_EQ_INT(station_finished_mint(&w.stations[0], COMMODITY_FRAME, 6, NULL), 6);
     cargo_unit_t frames[12] = {0};
     make_corridor_stock(&w, frames);
     int slot = spawn_cargo_pod_with_manifest(&w, yard->pos, v2(0, 0),
-        COMMODITY_FRAME, frames, 12, CARGO_POD_CARGO);
+        COMMODITY_FRAME, frames, stock, CARGO_POD_CARGO);
     ASSERT(slot >= 0);
     cargo_pod_t *pod = &w.cargo_pods[slot];
     cargo_pod_set_station_custody(pod, CORRIDOR_YARD);
@@ -6712,10 +6715,22 @@ static void check_helios_shuttle(bool fly) {
     relay->signal_range = OUTPOST_SIGNAL_RANGE;
     relay->signal_connected = true;
     ASSERT(corridor_open(w.stations));
-    pod->manifest_units[11].pub[0] ^= 1;
+    if (!load) {
+        step_npc_ships(&w, SIM_DT);
+        ASSERT(npc->state != NPC_STATE_TRAVEL_TO_DEST);
+        ASSERT_EQ_INT(pod->manifest_count, 6);
+        return;
+    }
+    pod->manifest_units[stock - 1].pub[0] ^= 1;
     step_npc_ships(&w, SIM_DT);
     ASSERT(npc->state != NPC_STATE_TRAVEL_TO_DEST);
-    pod->manifest_units[11] = frames[11];
+    pod->manifest_units[stock - 1] = frames[stock - 1];
+    ASSERT_EQ_FLOAT(station_inventory_amount(yard, COMMODITY_FRAME) -
+                    yard->_physical_frame_shell_cache, (float)stock, 0.001f);
+    for (int i = 6; i < stock; i++) {
+        ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+            &w, CORRIDOR_WORKS, &pod->manifest_units[i]).accepted);
+    }
     step_npc_ships(&w, SIM_DT);
     ASSERT_EQ_INT(npc->state, NPC_STATE_TRAVEL_TO_DEST);
     ASSERT_EQ_INT(npc->dest_station, CORRIDOR_YARD);
@@ -6757,8 +6772,8 @@ static void check_helios_shuttle(bool fly) {
     step_npc_ships(&w, SIM_DT);
     ASSERT_EQ_INT(npc->dest_station, CORRIDOR_WORKS);
     ASSERT_EQ_INT(pod->manifest_count, 6);
-    ASSERT_EQ_INT(npc->ship->manifest.count, 6);
-    ASSERT(!memcmp(npc->ship->manifest.units, frames + 6, 6 * sizeof(frames[0])));
+    ASSERT_EQ_INT(npc->ship->manifest.count, load);
+    ASSERT(!memcmp(npc->ship->manifest.units, frames + 6, load * sizeof(frames[0])));
     npc->ship->pos = relay->pos;
     step_npc_ships(&w, SIM_DT);
     step_npc_ships(&w, SIM_DT);
@@ -6771,7 +6786,7 @@ static void check_helios_shuttle(bool fly) {
     npc->ship->manifest.units[0].pub[0] ^= 1;
     step_npc_ships(&w, SIM_DT);
     ASSERT(npc->corridor_crossed);
-    ASSERT_EQ_INT(npc->ship->manifest.count, 6);
+    ASSERT_EQ_INT(npc->ship->manifest.count, load);
     npc->ship->manifest.units[0] = frames[6];
     npc->ship->pos = berth;
     npc->state_timer = 0;
@@ -6784,14 +6799,17 @@ static void check_helios_shuttle(bool fly) {
         if (!arrival->active || cargo_pod_custody_station(arrival) != CORRIDOR_WORKS ||
             arrival->commodity != COMMODITY_FRAME) continue;
         ASSERT(cargo_pod_is_tractored_by_module(arrival, CORRIDOR_WORKS, inlet));
-        ASSERT_EQ_INT(arrival->manifest_count, 6);
-        ASSERT(!memcmp(arrival->manifest_units, frames + 6, 6 * sizeof(frames[0])));
+        ASSERT_EQ_INT(arrival->manifest_count, load);
+        ASSERT(!memcmp(arrival->manifest_units, frames + 6, load * sizeof(frames[0])));
         delivered++;
     }
     ASSERT_EQ_INT(delivered, 1);
     const signal_channel_msg_t *report = signal_channel_at(&w, w.signal_channel.count - 1);
     ASSERT(report != NULL && report->sender_station == CORRIDOR_WORKS);
-    ASSERT(strstr(report->text, "GULL-7 brought 6 Kepler frames") != NULL);
+    char expected[64];
+    snprintf(expected, sizeof(expected), "GULL-7 brought %d Kepler frame%s through",
+             load, load == 1 ? "" : "s");
+    ASSERT(strstr(report->text, expected) != NULL);
     float prior_price = station_buy_price(works, COMMODITY_FRAME);
     world_refresh_station_physical_inventories(&w);
     ASSERT(station_buy_price(works, COMMODITY_FRAME) < prior_price);
@@ -6802,18 +6820,32 @@ static void check_helios_shuttle(bool fly) {
         ASSERT_EQ_INT(ev->operator_post.phase, phase);
         ASSERT_EQ_INT(ev->operator_post.npc, tug);
         ASSERT_EQ_INT(ev->operator_post.station, CORRIDOR_WORKS);
-        ASSERT_EQ_INT(ev->operator_post.frames, 6);
+        ASSERT_EQ_INT(ev->operator_post.frames, load);
         phase++;
     }
     ASSERT_EQ_INT(phase, CORRIDOR_ARRIVED + 1);
 }
 
 TEST(test_helios_tug_delivers_verified_frames_across_relay) {
-    check_helios_shuttle(false);
+    check_helios_shuttle(false, 12);
 }
 
 TEST(test_helios_tug_flies_both_legs_without_waypoint_teleports) {
-    check_helios_shuttle(true);
+    check_helios_shuttle(true, 12);
+}
+
+/* Each stock level needs its own station history. The harness allocates
+ * one directory per test, and each fixture issues the same press batches. */
+TEST(test_helios_tug_waits_at_prospect_reserve) {
+    check_helios_shuttle(false, 6);
+}
+
+TEST(test_helios_tug_takes_one_spare_frame) {
+    check_helios_shuttle(false, 7);
+}
+
+TEST(test_helios_tug_takes_two_spare_frames) {
+    check_helios_shuttle(false, 8);
 }
 
 TEST(test_frame_press_recovers_unclaimed_verified_ingots) {
@@ -14351,7 +14383,11 @@ void register_world_sim_basic_tests(void) {
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_kepler_tug_carries_bare_billet_across_restart);
     RUN(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment);
+    RUN(test_corridor_hopper_sale_rejects_substituted_frame_for_story_credit);
     RUN(test_helios_tug_delivers_verified_frames_across_relay);
+    RUN(test_helios_tug_waits_at_prospect_reserve);
+    RUN(test_helios_tug_takes_one_spare_frame);
+    RUN(test_helios_tug_takes_two_spare_frames);
     RUN(test_helios_tug_flies_both_legs_without_waypoint_teleports);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
     RUN(test_station_hopper_accepts_player_towed_ingot_pod);

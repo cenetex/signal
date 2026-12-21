@@ -23,11 +23,19 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     await page.setViewportSize(viewport);
     await ready(page, viewport.width < 500);
     await fixture(page, 67);
-    expect(await hint(page)).toContain('OUTSIDE GAP');
+    expect(await hint(page)).toMatch(/OUTSIDE GAP .*Gap signal [0-4]?\d%.*50%/);
+    await fixture(page, 69);
+    expect(await hint(page)).toContain('SITE BLOCKED :: Too close');
     await fixture(page, 66);
-    expect(await hint(page)).toContain('COVERS GAP');
+    const preview = await hint(page);
+    expect(preview).toMatch(/COVERS GAP .*Gap signal [5-9]\d%/);
+    expect(preview).toContain(viewport.width < 500 ? '[Lock]' : '[E]');
     await fixture(page, 68);
     expect(await hint(page)).toContain('GULL-7 inbound');
+    await fixture(page, 70);
+    expect(await hint(page)).toContain('GULL-7 cleared Blackglass. Wait for the Helios receipt.');
+    await fixture(page, 71);
+    expect(await hint(page)).toMatch(/Weak point \d+ u, 90 deg left/);
   });
 
   test(`chosen work and story guide at ${viewport.width}px`, async ({ page }, info) => {

@@ -5573,6 +5573,29 @@ TEST(test_frontier_virtual_pilots_plan_and_order_relay) {
                                         v2(OUTPOST_MIN_DISTANCE * 0.5f, 0.0f))) == false);
 }
 
+TEST(test_blueprint_uses_unboosted_signal_in_overlapping_coverage) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    sp->id = 0;
+    player_init_ship(sp, &w);
+    vec2 site = v2_add(w.stations[1].pos, v2(4000.0f, 0.0f));
+    w.stations[2].pos = v2_add(site, v2(3000.0f, 0.0f));
+    rebuild_signal_chain(&w);
+    ASSERT(signal_strength_at(&w, site) >= OUTPOST_MAX_SIGNAL);
+    int slot = outpost_plan_slot(&w, site);
+    ASSERT(slot >= SIGNAL_FIRST_OUTPOST_INDEX);
+    ASSERT_EQ_INT(outpost_plan_slot(&w, w.stations[1].pos), OUTPOST_PLAN_TOO_CLOSE);
+    ASSERT_EQ_INT(outpost_plan_slot(&w, v2(90000, 90000)), OUTPOST_PLAN_NO_SIGNAL);
+    sp->input.create_planned_outpost = true;
+    sp->input.planned_outpost_pos = site;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(w.stations[slot].planned);
+    ASSERT_EQ_INT(outpost_plan_slot(&w, site), slot);
+    ASSERT(!can_place_outpost(&w, site));
+}
+
 TEST(test_invalid_outpost_plan_preserves_existing_blueprint) {
     WORLD_DECL;
     world_reset(&w);
@@ -8024,6 +8047,7 @@ void register_construction_scaffold_tests(void) {
     RUN(test_build_outpost_full_economy);
     RUN(test_scaffold_ship_drag);
     RUN(test_frontier_virtual_pilots_plan_and_order_relay);
+    RUN(test_blueprint_uses_unboosted_signal_in_overlapping_coverage);
     RUN(test_invalid_outpost_plan_preserves_existing_blueprint);
     RUN(test_frontier_virtual_pilots_scale_planned_queue);
     RUN(test_frontier_virtual_pilots_execute_growth_loop);
