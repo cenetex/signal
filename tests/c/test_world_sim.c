@@ -6671,6 +6671,9 @@ static void check_corridor_hopper_sale(bool replace) {
 
 TEST(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment) {
     check_corridor_hopper_sale(false);
+}
+
+TEST(test_corridor_hopper_sale_rejects_substituted_frame_for_story_credit) {
     check_corridor_hopper_sale(true);
 }
 
@@ -6722,6 +6725,12 @@ static void check_helios_shuttle(bool fly, int stock) {
     step_npc_ships(&w, SIM_DT);
     ASSERT(npc->state != NPC_STATE_TRAVEL_TO_DEST);
     pod->manifest_units[stock - 1] = frames[stock - 1];
+    ASSERT_EQ_FLOAT(station_inventory_amount(yard, COMMODITY_FRAME) -
+                    yard->_physical_frame_shell_cache, (float)stock, 0.001f);
+    for (int i = 6; i < stock; i++) {
+        ASSERT(cargo_receipt_evaluate_physical_origin_at_station(
+            &w, CORRIDOR_WORKS, &pod->manifest_units[i]).accepted);
+    }
     step_npc_ships(&w, SIM_DT);
     ASSERT_EQ_INT(npc->state, NPC_STATE_TRAVEL_TO_DEST);
     ASSERT_EQ_INT(npc->dest_station, CORRIDOR_YARD);
@@ -6825,9 +6834,17 @@ TEST(test_helios_tug_flies_both_legs_without_waypoint_teleports) {
     check_helios_shuttle(true, 12);
 }
 
-TEST(test_helios_tug_takes_only_surplus_above_prospect_reserve) {
+/* Each stock level needs its own station history. The harness allocates
+ * one directory per test, and each fixture issues the same press batches. */
+TEST(test_helios_tug_waits_at_prospect_reserve) {
     check_helios_shuttle(false, 6);
+}
+
+TEST(test_helios_tug_takes_one_spare_frame) {
     check_helios_shuttle(false, 7);
+}
+
+TEST(test_helios_tug_takes_two_spare_frames) {
     check_helios_shuttle(false, 8);
 }
 
@@ -14366,8 +14383,11 @@ void register_world_sim_basic_tests(void) {
     RUN(test_kepler_tug_carries_verified_pod_across_restart);
     RUN(test_kepler_tug_carries_bare_billet_across_restart);
     RUN(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment);
+    RUN(test_corridor_hopper_sale_rejects_substituted_frame_for_story_credit);
     RUN(test_helios_tug_delivers_verified_frames_across_relay);
-    RUN(test_helios_tug_takes_only_surplus_above_prospect_reserve);
+    RUN(test_helios_tug_waits_at_prospect_reserve);
+    RUN(test_helios_tug_takes_one_spare_frame);
+    RUN(test_helios_tug_takes_two_spare_frames);
     RUN(test_helios_tug_flies_both_legs_without_waypoint_teleports);
     RUN(test_frame_press_recovers_unclaimed_verified_ingots);
     RUN(test_station_hopper_accepts_player_towed_ingot_pod);
