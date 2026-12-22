@@ -3010,15 +3010,20 @@ static void hud_draw_signal_lost_warning(float screen_w, float screen_h, float s
 
 /* Render the post-classify shared panels common to compact + wide.
  * Called once per frame after each layout's top-status section. */
-/* Directional hit indicator removed — the rendered triangle didn't
- * read well in practice. Symbol kept (no-op) so the call site doesn't
- * need surgery, and damage_dir_{x,y,timer} keep updating in case a
- * future replacement (audio panning? a 3D-style "incoming" callout?)
- * wants to consume them. The kill-feed + popup + screen shake + audio
- * already cover the "you got hit" telemetry. */
+/* Only a potentially fatal trajectory gets a text warning. Keep the
+ * ordinary approach arc local to the hull. */
 static void hud_draw_hit_indicator(float screen_w, float screen_h) {
-    (void)screen_w;
-    (void)screen_h;
+    const collision_warning_t *warn = &g.impact.warning;
+    if (!warn->lethal || LOCAL_PLAYER.docked || g.death_cinematic.active) return;
+    const char *cause = impact_cause_name(warn->cause);
+    if (!cause) return;
+    char line[48];
+    snprintf(line, sizeof(line), "EVADE // %s", cause);
+    float cell = 8.0f;
+    sdtx_canvas(screen_w, screen_h);
+    sdtx_origin(0, 0);
+    sdtx_color4b(255, 141, 80, 255);
+    sdtx_centered_text(screen_w * 0.5f, screen_h * 0.30f / cell, cell, line);
 }
 
 /* PvP kill-feed — single line at top-center, fades on the timer.
@@ -6212,6 +6217,15 @@ static bool draw_death_overlay(float screen_w, float screen_h) {
     /* Title. */
     sdtx_color4b(PAL_DEATH_TITLE, a8);
     sdtx_centered_text(cx, (cy - 60.0f) / cell, cell, "SHIP DESTROYED");
+    const char *cause = impact_cause_name(g.impact.fatal_cause);
+    if (cause) {
+        char line[56];
+        if (g.impact.fatal_damage > 0)
+            snprintf(line, sizeof(line), "%s  //  %.1f DAMAGE", cause, g.impact.fatal_damage);
+        else snprintf(line, sizeof(line), "%s", cause);
+        sdtx_color4b(PAL_DEATH_PROMPT, a8);
+        sdtx_centered_text(cx, (cy - 39.0f) / cell, cell, line);
+    }
 
     /* Stats. */
     float row = (cy - 16.0f) / cell;

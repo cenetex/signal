@@ -59,6 +59,7 @@
  */
 #include <stdarg.h>
 #include "input.h"
+#include "audio.h"
 #include "music.h"
 #include "net.h"
 #include "net_sync.h"
@@ -1322,6 +1323,13 @@ void submit_input(const input_intent_t *intent, float dt) {
         ship_t *ship = LOCAL_PLAYER.ship;
         float before = ship->angle;
         world_sim_step_player_only(&g.world, g.local_player_slot, dt);
+        /* Consume only forward prediction. Reconciliation may replay the
+         * same contact many times without replaying its sound or kick. */
+        float speed = g.world.predicted_bump.speed;
+        if (speed >= 12.0f && !g.death_cinematic.active &&
+            impact_pulse(&g.impact, g.world.predicted_bump.direction,
+                         clampf(speed / 170.0f, 0.22f, 1.0f), false))
+            audio_play_hit_thunk(&g.audio);
         if (g.net_input_tick_protocol && !LOCAL_PLAYER.autopilot_mode &&
             !intent->toggle_autopilot) {
             ship->angle = net_turn_predict(&g.net_turn, g.net_input_seq,

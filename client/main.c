@@ -779,6 +779,7 @@ static void sim_on_dock(const sim_event_t *ev) {
 
 static void sim_on_launch(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
+    g.impact = (impact_feedback_t){0};
     audio_play_launch(&g.audio);
     g.screen_shake = fmaxf(g.screen_shake, 5.0f); /* launch kick */
     if (g.onboarding.complete)
@@ -949,34 +950,26 @@ static void sim_on_upgrade(const sim_event_t *ev) {
 
 static void sim_on_damage(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
-    audio_play_damage(&g.audio, ev->damage.amount);
-    /* Sharper "thunk" overlay so a rock impact reads as a single hit
-     * over the broader damage hiss. */
-    audio_play_hit_thunk(&g.audio);
-    /* Screen shake scales with damage. Tunables chosen so a minor scrape
-     * (~2 hp) wiggles a few pixels and a full ramming hit (~30 hp)
-     * noticeably jolts. */
-    float kick = sqrtf(ev->damage.amount) * 4.0f;
-    if (kick > 40.0f) kick = 40.0f;
-    if (kick > g.screen_shake) g.screen_shake = kick;
-    /* Hit feedback: floating "-N" popup near the receiver's ship + red
-     * vignette pulse on the HUD. Both decay independently of the audio. */
-    int amount = (int)lroundf(ev->damage.amount);
-    if (amount > 0) spawn_damage_fx(&LOCAL_PLAYER.ship->pos, amount);
-    g.damage_flash_timer = 0.4f;
-    /* Directional indicator — chevron at the screen edge pointing at
-     * the threat. Source = (0,0) means "unknown" (legacy / environmental);
-     * skip the indicator for those so it doesn't flicker at world origin. */
-    if (ev->damage.source_x != 0.0f || ev->damage.source_y != 0.0f) {
-        float dx = ev->damage.source_x - LOCAL_PLAYER.ship->pos.x;
-        float dy = ev->damage.source_y - LOCAL_PLAYER.ship->pos.y;
-        float d = sqrtf(dx * dx + dy * dy);
-        if (d > 1.0f) {
-            g.damage_dir_x = dx / d;
-            g.damage_dir_y = dy / d;
-            g.damage_dir_timer = 1.5f;
-        }
+    if (!(ev->damage.amount > 0.0f) || !isfinite(ev->damage.amount)) return;
+    /* NET_MSG_DEATH can precede this batch. The live ship may already
+     * be back at a dock, far from where the collision happened. */
+    vec2 origin = g.death_cinematic.active ? g.death_cinematic.pos : LOCAL_PLAYER.ship->pos;
+    vec2 direction = ev->damage.direction;
+    if (v2_len_sq(direction) < 0.5f &&
+        (ev->damage.source_x != 0.0f || ev->damage.source_y != 0.0f))
+        direction = v2_norm(v2_sub(v2(ev->damage.source_x, ev->damage.source_y), origin));
+    if (ev->damage.fatal) {
+        g.impact.fatal_cause = ev->damage.cause;
+        g.impact.fatal_damage = ev->damage.amount;
     }
+    float force = sqrtf(ev->damage.amount);
+    audio_play_damage(&g.audio, ev->damage.amount);
+    if (impact_pulse(&g.impact, direction, clampf(0.5f + force * 0.12f, 0.5f, 1.25f), true))
+        audio_play_hit_thunk(&g.audio);
+    g.screen_shake = fmaxf(g.screen_shake, fminf(16.0f, force * 2.0f));
+    int amount = (int)lroundf(ev->damage.amount);
+    if (amount > 0) spawn_damage_fx(&origin, amount);
+    g.damage_flash_timer = 0.4f;
 }
 
 bool client_local_public_actor_id(public_actor_id_t *out) {
@@ -1159,6 +1152,7 @@ static void sim_on_death(const sim_event_t *ev) {
 
     if (!victim_is_local) return;
     g.death_count_session++;
+    if (!g.impact.fatal_cause) g.impact.fatal_cause = ev->death.cause;
     /* Under network authority the cinematic + payload come via
      * NET_MSG_DEATH (only the victim receives that). The broadcast
      * SIM_EVENT_DEATH stream exists only for kill-confirm + scoreboard
@@ -1873,10 +1867,7 @@ static void sim_step(float dt) {
     step_notice_timer(dt);
     update_sell_fx(dt);
     update_damage_fx(dt);
-    if (g.damage_dir_timer > 0.0f) {
-        g.damage_dir_timer -= dt;
-        if (g.damage_dir_timer < 0.0f) g.damage_dir_timer = 0.0f;
-    }
+
     if (g.kill_feed_timer > 0.0f) {
         g.kill_feed_timer -= dt;
         if (g.kill_feed_timer < 0.0f) {
@@ -2282,6 +2273,13 @@ static void render_world(void) {
         }
     }
     vec2 camera = g.camera_pos;
+    /* A short recoil in screen space, never a second physics impulse. */
+    if (g.impact.strength > 0.0f && g.impact.age < IMPACT_PULSE_SEC &&
+        (!LOCAL_PLAYER.docked || g.death_cinematic.active)) {
+        float t = g.impact.age / IMPACT_PULSE_SEC;
+        float kick = 10.0f * g.impact.strength * (1.0f - t) * (1.0f - t) * cosf(t * 7.0f);
+        camera = v2_add(camera, v2_scale(g.impact.direction, kick));
+    }
 
     /* Screen shake: chaotic offset overlay that decays exponentially.
      * Uses a pair of phase-shifted sines so the motion is biaxial and
@@ -2843,6 +2841,7 @@ static void render_frame(void) {
 
     double world_render_started = gameplay_observability_phase_begin();
     render_world();
+    g.impact.age += frame_dt;
     if (apply_visual_pose) {
         restore_local_towed_asteroid_render_pose(saved_asteroids,
                                                  saved_asteroid_count);
