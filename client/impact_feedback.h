@@ -97,6 +97,7 @@ static inline const char *impact_cause_name(uint8_t cause) {
     case DEATH_CAUSE_THROWN_ROCK: return "THROWN ROCK";
     case DEATH_CAUSE_ASTEROID: return "ASTEROID";
     case DEATH_CAUSE_STATION: return "STATION IMPACT";
+    case DEATH_CAUSE_CRUSH: return "HULL CRUSH";
     case DEATH_CAUSE_SELF: return "SELF DESTRUCT";
     default: return NULL;
     }

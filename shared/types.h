@@ -1892,6 +1892,7 @@ typedef enum {
     DEATH_CAUSE_ASTEROID    = 3,  /* unattributed asteroid collision */
     DEATH_CAUSE_STATION     = 4,  /* corridor / module crush */
     DEATH_CAUSE_SELF        = 5,  /* X-key reset / self-destruct */
+    DEATH_CAUSE_CRUSH       = 6,  /* simultaneous contacts, no single bearing */
 } death_cause_t;
 
 typedef struct {

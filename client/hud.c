@@ -27,6 +27,7 @@
 #include "hud_attention.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "net_protocol.h"
 #endif
 
 #define HUD_LATENCY_WARN_MS 100.0f
@@ -4217,6 +4218,8 @@ enum {
     SMOKE_LOOP_STATE_RESCUE_GATE = 80,
     SMOKE_LOOP_STATE_RESCUED = 81,
     SMOKE_LOOP_STATE_RESCUE_TAKEN = 82,
+    SMOKE_LOOP_STATE_INCOMING_ROCK = 83,
+    SMOKE_LOOP_STATE_PASSING_ROCK = 84,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4535,7 +4538,9 @@ void smoke_apply_loop_state_for_frame(void) {
     /* Most fixtures intentionally allow input and timers to evolve after
      * setup. Interaction fixtures must overwrite streamed state at the
      * render boundary to keep their visual telemetry stable. */
-    if ((smoke_loop_state_override >= SMOKE_LOOP_STATE_GUIDE_FIRST_ROCK &&
+    if (smoke_loop_state_override == SMOKE_LOOP_STATE_INCOMING_ROCK ||
+        smoke_loop_state_override == SMOKE_LOOP_STATE_PASSING_ROCK ||
+        (smoke_loop_state_override >= SMOKE_LOOP_STATE_GUIDE_FIRST_ROCK &&
          smoke_loop_state_override <= SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED) ||
         smoke_loop_state_override ==
             SMOKE_LOOP_STATE_MODULE_CARGO_TRACTOR ||
@@ -4775,6 +4780,18 @@ static int smoke_apply_loop_state(int state) {
     switch (state) {
     case SMOKE_LOOP_STATE_CLEAR:
         return 1;
+    case SMOKE_LOOP_STATE_INCOMING_ROCK:
+    case SMOKE_LOOP_STATE_PASSING_ROCK: {
+        g.local_server.active = false;
+        sp->ship->pos = g.camera_pos = v2(2100, 2400);
+        sp->ship->vel = v2(0, 0);
+        sp->ship->hull = 5;
+        float offset = state == SMOKE_LOOP_STATE_INCOMING_ROCK ? 0 : 120;
+        smoke_seed_asteroid(0, ASTEROID_TIER_M, COMMODITY_FERRITE_ORE,
+                            v2_add(sp->ship->pos, v2(160, offset)), 30, 1, 42);
+        g.world.asteroids[0].vel = v2(-300, 0);
+        return 1;
+    }
     case SMOKE_LOOP_STATE_STOCKED_YARD:
     case SMOKE_LOOP_STATE_BUILDER_YARD:
     case SMOKE_LOOP_STATE_TRIANGLE_YARD: {
@@ -5837,6 +5854,39 @@ int set_smoke_loop_state(int state) {
     int ok = smoke_apply_loop_state(state);
     smoke_loop_state_override = ok ? state : 0;
     return ok;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_impact_warning(void) {
+    if (!smoke_hooks_enabled()) return -1;
+    const collision_warning_t *warn = &g.impact.warning;
+    if (warn->damage <= 0) return 0;
+    return warn->lethal && warn->direction.x > 0.99f && warn->cause == DEATH_CAUSE_ASTEROID ? 2 : 1;
+}
+
+/* Exercise the actual packet decoder and event dispatch in one browser
+ * turn. A soft bump must not alter HP. Confirmation must keep its age. */
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_impact_packets(void) {
+    if (!smoke_hooks_enabled() || smoke_loop_state_override != SMOKE_LOOP_STATE_PASSING_ROCK)
+        return 0;
+    uint8_t buf[NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE];
+    int slot = g.local_player_slot;
+    g.impact = (impact_feedback_t){0};
+    g.world.bumps[slot] = (ship_bump_t){v2(-1, 0), 45, DEATH_CAUSE_RAM};
+    int len = serialize_owner_bump_v2(buf, &g.world, slot);
+    if (len <= 0) return 0;
+    net_loopback_receive(buf, len);
+    if (g.impact.strength <= 0 || g.impact.confirmed || g.impact.direction.x > -0.99f) return 0;
+    g.impact.age = 0.08f;
+    sim_event_t hit = {
+        .type = SIM_EVENT_DAMAGE, .player_id = slot,
+        .damage = {.amount = 3, .direction = v2(-1, 0), .cause = DEATH_CAUSE_RAM},
+    };
+    serialize_event_record_v2(buf + NET_EVENT_V2_HEADER_SIZE, &hit);
+    net_loopback_receive(buf, len);
+    return g.impact.confirmed && g.impact.age == 0.08f &&
+           g.impact.direction.x < -0.99f && LOCAL_PLAYER.ship->hull == 5;
 }
 
 EMSCRIPTEN_KEEPALIVE

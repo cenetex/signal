@@ -1898,7 +1898,6 @@ void anchor_ship_in_station(server_player_t *sp, world_t *w) {
     sp->ship->vel = v2(0.0f, 0.0f);
 }
 
-static void apply_ship_damage(world_t *w, server_player_t *sp, float damage);
 static void release_towed_scaffold(world_t *w, server_player_t *sp);
 static void player_detach_all_tow_targets(world_t *w, server_player_t *sp);
 static void sync_docked_towed_pods(world_t *w, server_player_t *sp);
@@ -5801,19 +5800,12 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
         .damage = {
             .amount = damage, .source_x = source.x, .source_y = source.y,
             .direction = v2_dist_sq(source, sp->ship->pos) > 0.0001f &&
-                         (source.x != 0.0f || source.y != 0.0f)
+                         cause != DEATH_CAUSE_CRUSH
                 ? v2_norm(v2_sub(source, sp->ship->pos)) : v2(0, 0),
             .cause = cause, .fatal = sp->ship->hull <= 0.01f,
         },
     });
     if (sp->ship->hull <= 0.01f) emergency_recover_ship(w, sp);
-}
-
-static void apply_ship_damage(world_t *w, server_player_t *sp, float damage) {
-    /* Environmental, unsourced — caller doesn't know where the hit
-     * came from. Client treats source = (0,0) as "unknown" and skips
-     * the directional indicator. */
-    apply_ship_damage_attributed(w, sp, damage, NULL, DEATH_CAUSE_ASTEROID, v2(0.0f, 0.0f));
 }
 
 /* ================================================================== */
@@ -8093,7 +8085,7 @@ static void resolve_world_collisions(world_t *w, server_player_t *sp) {
      * on the same ring is normal, only crush when truly trapped) */
     if (!w->player_only_mode && !sp->docked && collision_count >= 3) {
         float crush = (float)(collision_count - 2) * 2.0f;
-        apply_ship_damage(w, sp, crush);
+        apply_ship_damage_attributed(w, sp, crush, NULL, DEATH_CAUSE_CRUSH, v2(0, 0));
     }
 }
 
@@ -17978,7 +17970,6 @@ static void step_player_only_towed_body_drift(world_t *w,
 
 void world_sim_step_player_only(world_t *w, int player_idx, float dt) {
     w->events.count = 0;
-    if ((unsigned)player_idx < MAX_PLAYERS) w->bumps[player_idx].speed = 0.0f;
     /* `w->interactions` is an authoritative presentation stream. Local
      * player prediction never emits interactions, so clearing it here
      * erased station tractor beams immediately after their packet arrived.
@@ -17986,6 +17977,7 @@ void world_sim_step_player_only(world_t *w, int player_idx, float dt) {
      * stream until the network replaces it. */
     /* Do NOT advance w->time or w->tick — both are server-authoritative. */
     if (player_idx < 0 || player_idx >= MAX_PLAYERS) return;
+    w->bumps[player_idx].speed = 0.0f;
     server_player_t *sp = &w->players[player_idx];
     if (!server_player_is_gameplay_ready(sp)) return;
     input_intent_t saved_input = sp->input;
