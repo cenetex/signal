@@ -5394,14 +5394,15 @@ static void npc_choose_assignment(world_t *w, int npc_slot, npc_ship_t *npc, flo
                                                   NPC_HAULER_CANDIDATE_CAP);
         haul_choice = npc_choose_hauler_job_offer(w, npc, ship, haul_offers, count);
     }
-    npc_job_offer_t mine_offer, tow_offer, scout_offer, proof_offer;
+    npc_job_offer_t mine_offer = {0}, scout_offer = {0};
+    npc_job_offer_t tow_offer = {0}, proof_offer = {0};
     bool has_mine = can_mine && npc_make_mining_job_offer(w, npc, &mine_offer);
     bool has_tow = can_haul && npc_make_tow_job_offer(w, npc, &tow_offer);
     bool has_scout = can_mine && npc_make_scout_job_offer(w, npc, &scout_offer);
     bool has_proof = can_haul && npc_make_delivery_proof_job_offer(w, npc, ship, &proof_offer);
     npc_job_offer_t repair_offer;
     bool has_repair = npc_make_repair_job_offer(w, npc, ship, &repair_offer);
-    npc_job_offer_t courier_offer;
+    npc_job_offer_t courier_offer = {0};
     bool has_courier = can_haul && npc_make_gossip_courier_job_offer(w, npc, &courier_offer);
 
     npc_job_offer_t *best = NULL;
