@@ -6944,6 +6944,10 @@ TEST(test_helios_distress_requires_a_real_blocked_freight_run) {
     actor_principal_t owner;
     ASSERT(test_make_verified_player_principal(pilot, 0x74, &owner));
     ASSERT(contract_ownership_try_claim_player(call, &w, pilot->id));
+    corridor_on_fracture(&w, 0, -1);
+    corridor_on_fracture(&w, 0, 1);
+    ASSERT_EQ_INT(w.gull.rescues, 0);
+    ASSERT(call->active && npc->rescue_contract_tag);
     w.events.count = 0;
     fracture_asteroid(&w, 0, v2(0, 1), pilot->id);
     ASSERT_EQ_INT(w.gull.rescues, 1);

@@ -4,6 +4,7 @@
  */
 #include "client.h"
 #include "story_runtime.h"
+#include "broken_corridor.h"
 #include "onboarding.h"
 #include "render.h"
 #include "world_draw.h"
@@ -3579,6 +3580,12 @@ static bool station_known_for_line(const station_t *st,
     if (!st || !out || cap == 0) return false;
     out[0] = '\0';
     int station_idx = station_index_of(st);
+    if (station_idx == CORRIDOR_WORKS && (g.worker_story.flights || g.worker_story.remembered)) {
+        snprintf(out, cap, "GULL-7 // %u completed run%s%s", (unsigned)g.worker_story.flights,
+                 g.worker_story.flights == 1 ? "" : "s",
+                 g.worker_story.remembered ? " // You cleared my lane" : "");
+        return true;
+    }
     route_history_aggregate_row_t aggregate[8];
     int count = collect_route_history_aggregates(
         aggregate, (int)(sizeof(aggregate) / sizeof(aggregate[0])));

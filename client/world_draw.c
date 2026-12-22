@@ -2898,16 +2898,16 @@ static void draw_gull_outriggers(void) {
                       (g.worker_story.remembered ? hull_mint : hull_amber);
     float prev = world_signal_visual_enter_cue();
     for (int side = -1; side <= 1; side += 2) {
-        vec2 root = v2(14, side * 11);
-        vec2 elbow = v2(2, side * 24);
-        vec2 tip = v2(-22, side * 29);
-        vec2 heel = v2(-12, side * 18);
+        vec2 root = v2(14, side * 11.0f);
+        vec2 elbow = v2(2, side * 24.0f);
+        vec2 tip = v2(-22, side * 29.0f);
+        vec2 heel = v2(-12, side * 18.0f);
         hull_facet(root, elbow, heel, hull_dark);
         hull_facet(elbow, tip, heel, hull_dark);
         hull_stroke(root, elbow, 3.2f, hull_white);
         hull_stroke(elbow, tip, 3.2f, hull_white);
         hull_stroke(tip, heel, 2.2f, hull_amber);
-        hull_stroke(heel, v2(-15, side * 11), 2.2f, hull_amber);
+        hull_stroke(heel, v2(-15, side * 11.0f), 2.2f, hull_amber);
         if (stalled && phase < 1.0f)
             draw_circle_outline(tip, 5 + phase * 10, 16, lamp.r, lamp.g, lamp.b,
                                 0.9f * (1.0f - phase));
@@ -3685,6 +3685,18 @@ static void draw_story_compass(vec2 ship, float radius) {
     vec2 target;
     if (!story_runtime_target(&target)) return;
     vec2 delta = v2_sub(target, ship);
+    if (g.worker_story.beacon && v2_len_sq(delta) < 1200.0f * 1200.0f) {
+        /* A pair of brackets stays distinct from ordinary mining rings. */
+        float r = 34.0f + 3.0f * sinf((float)g.world.time * 4.0f);
+        for (int side = -1; side <= 1; side += 2) {
+            vec2 top = v2_add(target, v2(side * r, 13.0f));
+            vec2 bottom = v2_add(target, v2(side * r, -13.0f));
+            vec2 cap = v2(-side * 9.0f, 0);
+            draw_filled_strut(top, bottom, 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+            draw_filled_strut(top, v2_add(top, cap), 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+            draw_filled_strut(bottom, v2_add(bottom, cap), 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+        }
+    }
     if (v2_len_sq(delta) <= 2500.0f) return;
     vec2 dir = v2_norm(delta);
     vec2 wing = v2_scale(v2(-dir.y, dir.x), 8.0f);

@@ -41,6 +41,20 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     expect(await hint(page)).toContain(`Supply ${touch ? '[Sell]' : '[S]'} at Outpost 4`);
   });
 
+  test(`GULL-7 rescue returns to the route at ${viewport.width}px`, async ({ page }) => {
+    const touch = viewport.width < 500;
+    await page.setViewportSize(viewport);
+    await ready(page, touch);
+    await fixture(page, 79);
+    expect(await hint(page)).toContain(`marked rock 350 u, 90 deg left. Hold ${touch ? '[Mine]' : '[M]'}`);
+    await fixture(page, 80);
+    expect(await hint(page)).toContain('requires L3 laser');
+    await fixture(page, 82);
+    expect(await hint(page)).toContain('Another pilot has the call');
+    await fixture(page, 81);
+    expect(await hint(page)).toContain('GULL-7 inbound');
+  });
+
   test(`relay siting and shuttle guidance at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await ready(page, viewport.width < 500);

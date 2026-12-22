@@ -7501,6 +7501,8 @@ static bool corridor_blocker(const npc_ship_t *npc, vec2 direction, const astero
            (contract_fit_has_bytes(rock->rock_pub) || contract_fit_has_bytes(rock->fragment_pub));
 }
 
+static bool corridor_distress_direction(world_t *w, int n, vec2 *direction);
+
 /* A normal fracture job can outlive the emergency. Detach the rescue if
  * either slot has changed hands or the tug has found its own way clear. */
 static bool corridor_distress_live(world_t *w, int n, bool loaded) {
@@ -7510,12 +7512,15 @@ static bool corridor_distress_live(world_t *w, int n, bool loaded) {
         contract_t *ct = &w->contracts[slot];
         if (ct->rescue_tug_tag == n + 1) {
             int idx = ct->target_index;
+            vec2 direction;
             if (loaded && ct->active && ct->action == CONTRACT_FRACTURE &&
                 ct->station_index == CORRIDOR_WORKS && idx >= 0 && idx < MAX_ASTEROIDS &&
                 w->asteroids[idx].active && contract_target_pub_is_set(ct) &&
                 contract_asteroid_target_matches(ct, &w->asteroids[idx]) &&
                 v2_dist_sq(npc->ship->pos, w->asteroids[idx].pos) < 250.0f * 250.0f &&
-                v2_len_sq(npc->ship->vel) < 35.0f * 35.0f) {
+                v2_len_sq(npc->ship->vel) < 35.0f * 35.0f &&
+                corridor_distress_direction(w, n, &direction) &&
+                corridor_blocker(npc, direction, &w->asteroids[idx])) {
                 /* Keep an open call on the board without spamming radio.
                  * Claimed jobs expire normally so a missing pilot cannot lock the rock. */
                 if (ct->age >= 59.0f && contract_ownership_is_open(ct) &&
@@ -7559,11 +7564,8 @@ void corridor_on_fracture(world_t *w, int idx, int pilot) {
             !contract_ownership_matches_player(ct, w, pilot)) continue;
         npc_ship_t *npc = &w->npc_ships[n];
         uint8_t key[32];
-        vec2 direction;
         if (npc->rescue_contract_tag != k + 1 || !corridor_tug_verified(w, n) ||
             !corridor_distress_live(w, n, true) ||
-            !corridor_distress_direction(w, n, &direction) ||
-            !corridor_blocker(npc, direction, &w->asteroids[idx]) ||
             !server_player_copy_verified_pubkey(&w->players[pilot], key)) continue;
 
         ct->active = false;

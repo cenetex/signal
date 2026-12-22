@@ -3979,7 +3979,8 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
     }
 
     /* Nearby plans must not displace a selected founder's own job. */
-    if (guiding_relay && onboarding_hint(label, label_size, message, message_size)) {
+    if ((guiding_relay || (g.onboarding.complete && g.onboarding.story_focus && g.worker_story.beacon)) &&
+        onboarding_hint(label, label_size, message, message_size)) {
         static const uint8_t mint[3] = { PAL_SIGNAL_MINT };
         *r = mint[0]; *g0 = mint[1]; *b = mint[2];
         return true;
@@ -4207,6 +4208,10 @@ enum {
     SMOKE_LOOP_STATE_RELAY_SUPPLY = 76,
     SMOKE_LOOP_STATE_RELAY_UNVERIFIED = 77,
     SMOKE_LOOP_STATE_RELAY_DOCK = 78,
+    SMOKE_LOOP_STATE_RESCUE = 79,
+    SMOKE_LOOP_STATE_RESCUE_GATE = 80,
+    SMOKE_LOOP_STATE_RESCUED = 81,
+    SMOKE_LOOP_STATE_RESCUE_TAKEN = 82,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -5329,6 +5334,49 @@ static int smoke_apply_loop_state(int state) {
             ? g.world.stations[SIGNAL_FREEPORT_STATION_INDEX].pos
             : state == SMOKE_LOOP_STATE_CORRIDOR_COVERED ? v2(0, 9000) : v2(0, 7000);
         return 1;
+    case SMOKE_LOOP_STATE_RESCUE:
+    case SMOKE_LOOP_STATE_RESCUE_GATE:
+    case SMOKE_LOOP_STATE_RESCUED:
+    case SMOKE_LOOP_STATE_RESCUE_TAKEN: {
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE)) return 0;
+        g.local_server.active = false;
+        sp->docked = false;
+        sp->ship->pos = v2(0, 10200);
+        sp->ship->angle = 0;
+        sp->ship->mining_level = 0;
+        sim_event_t survey = {
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = g.local_player_slot,
+            .operator_post = {.station = CORRIDOR_WORKS, .npc = 0, .phase = CORRIDOR_REPORT,
+                .site = CORRIDOR_ONLINE, .rescue_contract_tag = 1, .flights = 12},
+        };
+        story_runtime_bulletin(&survey);
+        vec2 rock = v2_add(sp->ship->pos, v2(0, 350));
+        sim_event_t beacon = survey;
+        beacon.operator_post.phase = CORRIDOR_BEACON;
+        beacon.operator_post.blocker = rock;
+        beacon.operator_post.laser_level = state == SMOKE_LOOP_STATE_RESCUE_GATE ? 2 : 0;
+        story_runtime_bulletin(&beacon);
+        vec2 target;
+        if (!story_runtime_target(&target) || v2_dist_sq(target, rock) > 1.0f ||
+            g.worker_story.flights != 12) return 0;
+        if (state == SMOKE_LOOP_STATE_RESCUE_TAKEN) {
+            story_runtime_bulletin(&survey);
+            return !story_runtime_target(&target) && !g.worker_story.remembered;
+        }
+        if (state == SMOKE_LOOP_STATE_RESCUED) {
+            uint16_t before = g.worker_story.flags;
+            beacon.operator_post.phase = CORRIDOR_RESCUED;
+            beacon.player_id = (g.local_player_slot + 1) % MAX_PLAYERS;
+            story_runtime_bulletin(&beacon);
+            if (!g.worker_story.beacon || g.worker_story.remembered) return 0;
+            beacon.player_id = g.local_player_slot;
+            story_runtime_bulletin(&beacon);
+            g.notice_timer = 0;
+            return g.worker_story.remembered && !story_runtime_target(&target) &&
+                   g.worker_story.flags == before;
+        }
+        return 1;
+    }
     case SMOKE_LOOP_STATE_CORRIDOR_HEADING:
         if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
         sp->docked = false;

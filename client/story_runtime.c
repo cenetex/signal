@@ -5,6 +5,7 @@
 #include "progress_store.h"
 
 #include "input.h"
+#include "onboarding.h"
 #include "broken_corridor.h"
 #include "manifest.h"
 #include "module_schema.h"
@@ -72,6 +73,11 @@ void story_runtime_bulletin(const sim_event_t *ev)
         if (ev->player_id != g.local_player_slot) return;
         uint16_t saved_flags = story->flags;
         story->frame_stock = (uint8_t)frames;
+        story->flights = ev->operator_post.flights;
+        story->remembered = ev->operator_post.remembered;
+        story->rescue_contract_tag = ev->operator_post.rescue_contract_tag;
+        /* Only an open call or our own claim gets a fresh waypoint. */
+        story->beacon = false;
         story->site_tag = ev->operator_post.site_tag;
         story->scaffold_placed = ev->operator_post.scaffold_placed;
         story->frames_needed = ev->operator_post.frames_needed;
@@ -96,9 +102,44 @@ void story_runtime_bulletin(const sim_event_t *ev)
             set_notice("%s", notice);
         return;
     }
-    if (npc >= MAX_NPC_SHIPS || frames <= 0) return;
+    if (npc >= MAX_NPC_SHIPS) return;
+    if (ev->operator_post.phase == CORRIDOR_BEACON) {
+        vec2 pos = ev->operator_post.blocker;
+        if (ev->player_id != g.local_player_slot || story->tug_tag != npc + 1 ||
+            !story->rescue_contract_tag ||
+            story->rescue_contract_tag != ev->operator_post.rescue_contract_tag ||
+            !isfinite(pos.x) || !isfinite(pos.y)) return;
+        story->blocker_x = pos.x;
+        story->blocker_y = pos.y;
+        story->laser_level = ev->operator_post.laser_level;
+        story->beacon = true;
+        return;
+    }
+    if (ev->operator_post.phase == CORRIDOR_RESCUED) {
+        if (ev->player_id != g.local_player_slot) return;
+        story->beacon = false;
+        story->rescue_contract_tag = 0;
+        story->remembered = true;
+        set_notice("%s", ev->operator_post.remembered
+            ? "GULL-7 // Knew that beam was yours. Thanks again."
+            : "GULL-7 // That was close. I owe you one, pilot.");
+        return;
+    }
+    if (frames <= 0) return;
     switch (ev->operator_post.phase) {
+    case CORRIDOR_DISTRESS: {
+        story->tug_tag = (uint8_t)(npc + 1);
+        story->rescue_contract_tag = ev->operator_post.rescue_contract_tag;
+        char call[128];
+        snprintf(call, sizeof(call), "GULL-7 // Rock across my bow. %s",
+                 g.onboarding.story_focus ? "Clear my lane, pilot." : "[G] Story for bearing.");
+        onboarding_format_controls(call, sizeof(call));
+        set_notice("%s", call);
+        break;
+    }
     case CORRIDOR_DEPARTED:
+        story->beacon = false;
+        story->rescue_contract_tag = 0;
         story->tug_tag = (uint8_t)(npc + 1);
         story->watched_crossing = false;
         set_notice("GULL-7 // Leaving Kepler with %d frame%s for Helios.", frames,
@@ -118,6 +159,8 @@ void story_runtime_bulletin(const sim_event_t *ev)
             set_notice("HELIOS // GULL-7 delivered %d frame%s to the yard.", frames,
                        frames == 1 ? "" : "s");
         story->tug_tag = 0;
+        story->beacon = false;
+        story->rescue_contract_tag = 0;
         story->watched_crossing = false;
         break;
     }
@@ -323,6 +366,10 @@ static bool construction_target(vec2 *target, char *message, size_t size)
 bool story_runtime_target(vec2 *target)
 {
     if (!target || !LOCAL_PLAYER.ship) return false;
+    if (g.onboarding.story_focus && g.worker_story.beacon) {
+        *target = v2(g.worker_story.blocker_x, g.worker_story.blocker_y);
+        return true;
+    }
     const station_t *stations = g.world.stations;
     int station;
     switch (worker_story_beat(&g.worker_story)) {
@@ -357,6 +404,19 @@ bool story_runtime_hint(char *label, size_t label_size,
                         char *message, size_t message_size)
 {
     worker_story_state_t *story = &g.worker_story;
+    if (g.onboarding.story_focus && story->beacon && LOCAL_PLAYER.ship) {
+        char bearing[64];
+        story_bearing(v2(story->blocker_x, story->blocker_y), bearing, sizeof(bearing));
+        snprintf(label, label_size, "STORY // FIRST RESCUE");
+        if (LOCAL_PLAYER.ship->mining_level < story->laser_level)
+            snprintf(message, message_size, "GULL-7 blocked. Rock %s requires L%u laser.",
+                     bearing, (unsigned)story->laser_level + 1);
+        else if (LOCAL_PLAYER.docked)
+            snprintf(message, message_size, "GULL-7 blocked. Launch [E] to reach the rock %s.", bearing);
+        else
+            snprintf(message, message_size, "GULL-7 blocked. Fracture the marked rock %s. Hold [M].", bearing);
+        return true;
+    }
     if (!worker_story_directive(story, label, label_size, message, message_size)) return false;
     if (!LOCAL_PLAYER.ship) return true;
     worker_story_beat_t beat = worker_story_beat(story);
@@ -369,6 +429,8 @@ bool story_runtime_hint(char *label, size_t label_size,
     if (beat == WORKER_STORY_ROAD_BACK) {
         if (story->watched_crossing)
             snprintf(message, message_size, "GULL-7 cleared Blackglass. Wait for the Helios receipt.");
+        else if (story->rescue_contract_tag)
+            snprintf(message, message_size, "GULL-7 blocked. Another pilot has the call.");
         else if (story->tug_tag)
             snprintf(message, message_size, "GULL-7 inbound. Listen for the Blackglass crossing.");
         else if (story->survey_received)
