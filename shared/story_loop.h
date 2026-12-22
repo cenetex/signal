@@ -41,6 +41,12 @@ typedef struct {
     bool survey_received;
     uint8_t live_site;
     uint8_t frame_stock;
+    uint8_t site_tag; /* Verified founder's relay slot + 1. */
+    uint16_t frames_needed, frames_supplied; /* Total cost and delivered units. */
+    bool scaffold_placed;
+    uint8_t rescue_contract_tag;
+    bool remembered;
+    uint16_t flights;
     uint8_t tug_tag; /* NPC slot + 1 while carrying Kepler frames. */
     bool watched_crossing;
 } worker_story_state_t;
