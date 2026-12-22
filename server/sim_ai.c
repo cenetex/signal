@@ -1245,14 +1245,6 @@ static int hauler_unload_ship_units_for_contract(world_t *w, int npc_slot,
     return moved;
 }
 
-static bool npc_home_has_smelt_endpoint(const world_t *w, const npc_ship_t *npc,
-                                        commodity_t ore, vec2 *drop_point) {
-    if (!w || !npc) return false;
-    if (npc->home_station < 0 || npc->home_station >= MAX_STATIONS) return false;
-    return sim_smelt_drop_point(&w->stations[npc->home_station],
-                                npc->home_station, ore, NULL, drop_point);
-}
-
 static bool npc_home_has_smelt_endpoint_for_fragment(const world_t *w,
                                                      const npc_ship_t *npc,
                                                      const asteroid_t *fragment,
@@ -1889,17 +1881,15 @@ static bool npc_target_valid(const world_t *w, const npc_ship_t *npc) {
     return mining_level_can_fracture_asteroid(npc->ship->mining_level, a);
 }
 
-/* Asteroid-already-taken check. Target state has one authority on the NPC
- * actor; the character registry no longer mirrors it. */
-static bool miner_target_taken(const world_t *w, int target_idx,
-                               int self_npc_slot) {
+/* Build once per decision. Earlier pilots can change assignments during
+ * this same tick, so never carry this snapshot across pilots. */
+static void miner_reserved_targets(const world_t *w, int self, bool reserved[MAX_ASTEROIDS]) {
     for (int i = 0; i < MAX_NPC_SHIPS; i++) {
-        if (i == self_npc_slot) continue;
         const npc_ship_t *other = &w->npc_ships[i];
-        if (!other->active || other->role != NPC_ROLE_MINER) continue;
-        if (other->target_asteroid == target_idx) return true;
+        if (i == self || !other->active || other->role != NPC_ROLE_MINER) continue;
+        int idx = other->target_asteroid;
+        if (idx >= 0 && idx < MAX_ASTEROIDS) reserved[idx] = true;
     }
-    return false;
 }
 
 /* Look for a free-floating S-tier fragment within `range_sq` of the
@@ -1921,11 +1911,13 @@ static int npc_find_loose_fragment(const world_t *w, const npc_ship_t *self, flo
     for (int fi = 0; fi < MAX_ASTEROIDS; fi++) {
         const asteroid_t *f = &w->asteroids[fi];
         if (!f->active || f->tier != ASTEROID_TIER_S) continue;
-        if (!npc_home_has_smelt_endpoint_for_fragment(w, self, f, NULL)) continue;
-        if (station_raw_ore_need_score(home, f->commodity) <= 0.0f) continue;
         if (f->smelt_progress > 0.0f || asteroid_has_tractor(f)) continue;
         float d2 = v2_dist_sq(self->ship->pos, f->pos);
-        if (d2 < best_d) { best_d = d2; best = fi; }
+        if (!(d2 < best_d)) continue;
+        if (!npc_home_has_smelt_endpoint_for_fragment(w, self, f, NULL)) continue;
+        if (station_raw_ore_need_score(home, f->commodity) <= 0.0f) continue;
+        best_d = d2;
+        best = fi;
     }
     return best;
 }
@@ -2002,7 +1994,8 @@ static bool npc_home_has_no_ore_need(const world_t *w, const npc_ship_t *npc) {
 }
 
 static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
-    int self_npc_slot = (int)(npc - w->npc_ships);
+    bool reserved[MAX_ASTEROIDS] = {false};
+    miner_reserved_targets(w, (int)(npc - w->npc_ships), reserved);
     /* Priority: DESTROY contract targets first — but only if reasonably
      * nearby. Without the distance cap, a Helios miner would pick up a
      * FRACTURE distress posted near Prospect and drift halfway across
@@ -2013,12 +2006,17 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
         const contract_t *contract = &w->contracts[k];
         if (!contract->active ||
             contract->action != CONTRACT_FRACTURE) continue;
-        if (!npc_contract_can_claim(w, npc, contract)) continue;
         int idx = contract->target_index;
-        if (idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active) continue;
+        if (idx < 0 || idx >= MAX_ASTEROIDS || reserved[idx] ||
+            !w->asteroids[idx].active ||
+            !contract_asteroid_target_matches(contract, &w->asteroids[idx])) continue;
+        if (!npc_contract_can_claim(w, npc, contract)) {
+            reserved[idx] = true;
+            continue;
+        }
         if (!mining_level_can_fracture_asteroid(npc->ship->mining_level, &w->asteroids[idx])) continue;
         if (v2_dist_sq(npc->ship->pos, w->asteroids[idx].pos) > MAX_DISTRESS_DIST_SQ) continue;
-        if (!miner_target_taken(w, idx, self_npc_slot)) return idx;
+        return idx;
     }
 
     /* Local sightings win. An idle worker can also take a contact
@@ -2039,16 +2037,23 @@ static int npc_find_mineable_asteroid(const world_t *w, const npc_ship_t *npc) {
     int best = -1;
     float best_need = 0.0f;
     float best_d = 1e18f;
+    float demand[COMMODITY_RAW_ORE_COUNT] = {0};
+    bool evaluated[COMMODITY_RAW_ORE_COUNT] = {false};
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         const asteroid_t *a = &w->asteroids[i];
-        if (!mining_level_can_fracture_asteroid(npc->ship->mining_level, a)) continue;
+        if (reserved[i] || !mining_level_can_fracture_asteroid(npc->ship->mining_level, a)) continue;
         float d = v2_dist_sq(npc->ship->pos, a->pos);
         if (d > sight_sq && (!linked || best >= 0 || d >= contact_d ||
                              v2_dist_sq(home->pos, a->pos) > range_sq)) continue;
         if (signal_npc_confidence(signal_strength_at(w, a->pos)) < 0.1f) continue;
-        if (miner_target_taken(w, i, self_npc_slot)) continue;
-        if (!sim_smelt_drop_point(home, npc->home_station, a->commodity, NULL, NULL)) continue;
-        float need = station_raw_ore_need_score(home, a->commodity);
+        unsigned ore = (unsigned)a->commodity;
+        if (ore >= COMMODITY_RAW_ORE_COUNT) continue;
+        if (!evaluated[ore]) {
+            evaluated[ore] = true;
+            if (sim_smelt_drop_point(home, npc->home_station, a->commodity, NULL, NULL))
+                demand[ore] = station_raw_ore_need_score(home, a->commodity);
+        }
+        float need = demand[ore];
         if (need <= 0.0f) continue;
         if (d > sight_sq) {
             contact = i;
@@ -7291,36 +7296,10 @@ void step_npc_ships(world_t *w, float dt) {
             if (mb.fractured) {
                 npc->target_asteroid = -1;
 
-                /* Grab the nearest S-tier fragment to tow home */
-                float tractor_r = ship_tractor_range(npc->ship);
-                float best_frag_d = tractor_r * tractor_r;
-                int best_frag = -1;
-                if (tractor_r > 0.0f) {
-                    for (int fi = 0; fi < MAX_ASTEROIDS; fi++) {
-                        asteroid_t *f = &w->asteroids[fi];
-                        if (!f->active || f->tier != ASTEROID_TIER_S) continue;
-                        if (!npc_home_has_smelt_endpoint(w, npc, f->commodity, NULL)) continue;
-                        float fd = v2_dist_sq(npc->ship->pos, f->pos);
-                        if (fd < best_frag_d) { best_frag_d = fd; best_frag = fi; }
-                    }
-                }
-                if (best_frag >= 0 &&
-                    npc_attach_fragment(w, n, npc, best_frag)) {
+                /* The closest shard may already be towed or smelting.
+                 * Use the same demand and custody checks as idle miners. */
+                if (npc_try_claim_loose_fragment(w, n, npc, 0.0f))
                     npc->state = NPC_STATE_RETURN_TO_STATION;
-                    /* Stamp the NPC's token onto the towed fragment so
-                     * the eventual smelt-payout credits the NPC's ledger.
-                     * Skip if a non-NPC token is already there — the
-                     * player who first towed this fragment keeps the
-                     * payout claim. */
-                    asteroid_t *frag = &w->asteroids[best_frag];
-                    bool stamped = false;
-                    for (int b = 0; b < 8 && !stamped; b++)
-                        if (frag->last_towed_token[b]) stamped = true;
-                    if (!stamped || token_is_npc(frag->last_towed_token)) {
-                        memcpy(frag->last_towed_token, npc->session_token,
-                               sizeof(frag->last_towed_token));
-                    }
-                }
             }
             break;
         }
