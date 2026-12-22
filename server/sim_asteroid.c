@@ -3,6 +3,7 @@
  * maintenance, and per-frame dynamics.  Extracted from game_sim.c.
  */
 #include "sim_asteroid.h"
+#include "sim_ai.h"
 #include "chunk.h"
 #include "rng.h"
 #include "mining.h"  /* fracture_seed_compute */
@@ -538,6 +539,7 @@ static int desired_child_count(world_t *w, asteroid_tier_t tier) {
 
 void fracture_asteroid(world_t *w, int idx, vec2 outward_dir, int8_t fractured_by) {
     asteroid_t parent = w->asteroids[idx];
+    corridor_on_fracture(w, idx, fractured_by);
     /* Permanent floating terrain (#285 slice 1): retire the parent's
      * rock_pub forever. Children inherit fracture_seed but get fresh
      * fragment_pubs once their claim resolves; the parent's pub is a

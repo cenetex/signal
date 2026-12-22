@@ -7981,7 +7981,9 @@ static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     switch (ev->type) {
     case SIM_EVENT_OPERATOR_POST:
         return ev->operator_post.phase == CORRIDOR_REPORT ||
-               ev->operator_post.phase == CORRIDOR_POD_PAID;
+               ev->operator_post.phase == CORRIDOR_POD_PAID ||
+               ev->operator_post.phase == CORRIDOR_BEACON ||
+               ev->operator_post.phase == CORRIDOR_RESCUED;
     case SIM_EVENT_PICKUP:
     case SIM_EVENT_MINING_TICK:
     case SIM_EVENT_DOCK:
@@ -8075,6 +8077,20 @@ static inline void serialize_event_record(uint8_t *p,
         p[5] = ev->operator_post.site;
         p[6] = ev->operator_post.frames;
         p[7] = ev->operator_post.in_lane;
+        if (ev->operator_post.phase == CORRIDOR_BEACON) {
+            write_f32_le(&p[8], ev->operator_post.blocker.x);
+            write_f32_le(&p[12], ev->operator_post.blocker.y);
+            p[16] = ev->operator_post.laser_level;
+            p[17] = ev->operator_post.rescue_contract_tag;
+            break;
+        }
+        p[8] = ev->operator_post.site_tag;
+        write_u16_le(&p[9], ev->operator_post.frames_needed);
+        write_u16_le(&p[11], ev->operator_post.frames_supplied);
+        p[13] = ev->operator_post.scaffold_placed;
+        p[14] = ev->operator_post.rescue_contract_tag;
+        p[15] = ev->operator_post.remembered;
+        write_u16_le(&p[16], ev->operator_post.flights);
         break;
     case SIM_EVENT_SCAFFOLD_READY:
         p[2] = (uint8_t)ev->scaffold_ready.station;

@@ -62,12 +62,33 @@ would provide at the weakest point between Kepler and Helios. Aim for
 chevron to open space. Select Signal Relay with `R`, lock the plan
 with `E`, tow in the scaffold, then supply the remaining frames.
 
+Keep Story selected after locking the plan. The chevron follows your
+relay order, loose scaffold, then the tow back to your site. Once placed,
+the guide counts frames delivered, aboard, and still to collect. Follow it
+to a frame press for supplies. Dock at your scaffold to supply frames.
+
 When Helios needs frames, its tug GULL-7 can now fetch surplus stock from
 Kepler. It leaves six frames for Prospect, even on a partial run.
 Listen for the crossing followed by the receipt at Helios. You
 can also prove the route yourself. Tow a Kepler frame pod through the weak
 point to the Helios frame hopper, keeping the load intact. A paid frame
 contract along the same route counts too. Dock at Prospect to finish.
+
+## The First Rescue
+
+Watch for the swept tow arms of GULL-7. If a rock stalls a loaded run for
+six seconds, the lamps flash orange. Select Story with `G` for a bearing.
+Aim at the rock between the mint brackets. Hold `M` (Mine on touch) to
+fracture it. The guide shows the laser level you need. A distress call
+can be picked up after joining mid-flight. If someone else takes it,
+your guide returns to the route.
+
+Clearing the rock earns a personal hail. Helios still waits for the cargo
+before counting a successful run. Look in Station Memory at Helios for
+GULL-7's completed runs. The pilot remembers the 32 most recent distinct
+verified rescuers across replacement hulls. World saves from v89 start
+with an empty flight log. After a server restart the tug checks for a
+fresh obstruction before calling again.
 
 ## Stations
 

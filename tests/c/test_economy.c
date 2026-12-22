@@ -4051,6 +4051,54 @@ TEST(test_blackglass_answers_local_hails_without_a_relay) {
     ASSERT(answered);
 }
 
+TEST(test_corridor_private_relay_progress_and_pilot_memory) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = NULL;
+    test_setup_delivery_player(&w, &sp);
+    station_t *site = &w.stations[SIGNAL_FIRST_OUTPOST_INDEX];
+    w.station_count = SIGNAL_FIRST_OUTPOST_INDEX + 1;
+    site->pos = v2(0, 9000);
+    site->planned = true;
+    site->outpost_founder_pubkey[0] = 7;
+    w.gull.flights = 401;
+    w.gull.rescues = 1;
+    w.gull.count = 1;
+    w.gull.pilots[0][0] = 7;
+    for (int phase = 0; phase < 3; phase++) {
+        if (phase == 1) {
+            memcpy(site->outpost_founder_pubkey, sp->pubkey, 32);
+            memcpy(w.gull.pilots[0], sp->pubkey, 32);
+        } else if (phase == 2) {
+            site->planned = false;
+            site->scaffold = true;
+            site->scaffold_progress = scaffold_progress_for_units(7);
+        }
+        w.events.count = 0;
+        w.tick = (uint32_t)((phase + 1) * 120 - 1);
+        world_sim_step(&w, SIM_DT);
+        int reports = 0;
+        for (int i = 0; i < w.events.count; i++) {
+            const sim_event_t *ev = &w.events.events[i];
+            if (ev->type != SIM_EVENT_OPERATOR_POST || ev->operator_post.phase != CORRIDOR_REPORT)
+                continue;
+            ASSERT(sim_event_visible_to_recipient(ev, 0));
+            ASSERT(!sim_event_visible_to_recipient(ev, 1));
+            uint8_t record[NET_EVENT_V2_RECORD_SIZE];
+            serialize_event_record_v2(record, ev);
+            const uint8_t *payload = record + NET_EVENT_V2_PAYLOAD_OFFSET;
+            ASSERT_EQ_INT(payload[6], phase ? SIGNAL_FIRST_OUTPOST_INDEX + 1 : 0);
+            ASSERT_EQ_INT(read_u16_le(&payload[7]), phase ? scaffold_units_total() : 0);
+            ASSERT_EQ_INT(read_u16_le(&payload[9]), phase == 2 ? 7 : 0);
+            ASSERT_EQ_INT(payload[11], phase == 2);
+            ASSERT_EQ_INT(payload[13], phase > 0);
+            ASSERT_EQ_INT(read_u16_le(&payload[14]), 401);
+            reports++;
+        }
+        ASSERT_EQ_INT(reports, 1);
+    }
+}
+
 TEST(test_corridor_proof_follows_the_pilots_paid_frame_pod) {
     WORLD_DECL;
     world_reset(&w);
@@ -5658,6 +5706,7 @@ void register_economy_mixed_cargo_tests(void) {
     RUN(test_delivery_credit_dock_custody_does_not_teleport_far_pod);
     RUN(test_delivery_credit_requires_exact_bound_cargo);
     RUN(test_blackglass_answers_local_hails_without_a_relay);
+    RUN(test_corridor_private_relay_progress_and_pilot_memory);
     RUN(test_corridor_proof_follows_the_pilots_paid_frame_pod);
     RUN(test_delivery_credit_row_sell_unloads_bound_pod);
     RUN(test_delivery_credit_hail_ignores_empty_origin);

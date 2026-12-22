@@ -6970,19 +6970,37 @@ static void delivery_clear_origin_proofs(world_t *w, server_player_t *sp,
 
 /* Only the authority knows the verified founder. Never broadcast a pilot's
  * key or rely on a reusable player slot to recognize a returning builder. */
-static uint8_t corridor_pilot_site(const world_t *w, const server_player_t *sp) {
+static uint8_t corridor_pilot_site(const world_t *w, const server_player_t *sp,
+                                   sim_event_t *report) {
     uint8_t founder[32];
     if (!server_player_copy_verified_pubkey(sp, founder)) return CORRIDOR_NO_SITE;
-    uint8_t site = CORRIDOR_NO_SITE;
+    if (report) {
+        for (int i = 0; i < w->gull.count; i++)
+            if (!memcmp(w->gull.pilots[i], founder, 32)) {
+                report->operator_post.remembered = true;
+                break;
+            }
+    }
+    int site = -1;
     for (int i = SIGNAL_FIRST_OUTPOST_INDEX; i < MAX_STATIONS; i++) {
         const station_t *st = &w->stations[i];
         if (!station_exists(st) || memcmp(st->outpost_founder_pubkey, founder, 32)) continue;
         if (corridor_relay(w->stations, i)) return CORRIDOR_ONLINE;
         if ((st->planned || st->scaffold) &&
+            (site < 0 || (st->scaffold && !w->stations[site].scaffold)) &&
             corridor_site(w->stations, st->pos, OUTPOST_SIGNAL_RANGE))
-            site = CORRIDOR_PLANNED;
+            site = i;
     }
-    return site;
+    if (site < 0) return CORRIDOR_NO_SITE;
+    if (report) {
+        const station_t *st = &w->stations[site];
+        report->operator_post.site_tag = (uint8_t)(site + 1);
+        report->operator_post.frames_needed = (uint16_t)scaffold_units_total();
+        report->operator_post.scaffold_placed = st->scaffold;
+        if (st->scaffold)
+            report->operator_post.frames_supplied = (uint16_t)scaffold_units_delivered(st);
+    }
+    return CORRIDOR_PLANNED;
 }
 
 static bool cargo_pod_manifest_origin_station(const cargo_pod_t *pod, int station_idx);
@@ -7025,18 +7043,44 @@ static void corridor_report(world_t *w, int slot) {
             break;
         }
     }
-    uint8_t site = corridor_pilot_site(w, sp);
     bool in_lane = !sp->docked && corridor_in_lane(w->stations, sp->ship->pos);
-    if (in_lane && site == CORRIDOR_ONLINE) corridor_observe_tows(w, sp);
-    emit_event(w, (sim_event_t){
+    sim_event_t report = {
         .type = SIM_EVENT_OPERATOR_POST, .player_id = slot,
         .operator_post = {
             .station = CORRIDOR_WORKS, .phase = CORRIDOR_REPORT,
-            .npc = (uint8_t)tug, .site = site,
+            .npc = (uint8_t)tug, .flights = w->gull.flights,
             .frames = (uint8_t)clampf(frames, 0, UINT8_MAX),
             .in_lane = in_lane,
         },
-    });
+    };
+    uint8_t site = corridor_pilot_site(w, sp, &report);
+    report.operator_post.site = site;
+    if (in_lane && site == CORRIDOR_ONLINE) corridor_observe_tows(w, sp);
+    /* A board index is local to the server. Send the moving obstruction's
+     * position separately so late arrivals need no client-side slot lookup. */
+    int k = tug < MAX_NPC_SHIPS ? w->npc_ships[tug].rescue_contract_tag - 1 : -1;
+    const contract_t *ct = k >= 0 && k < MAX_CONTRACTS ? &w->contracts[k] : NULL;
+    if (ct && ct->active && ct->action == CONTRACT_FRACTURE &&
+        ct->rescue_tug_tag == tug + 1 && ct->target_index >= 0 &&
+        ct->target_index < MAX_ASTEROIDS && contract_target_pub_is_set(ct) &&
+        w->asteroids[ct->target_index].active &&
+        contract_asteroid_target_matches(ct, &w->asteroids[ct->target_index]))
+        report.operator_post.rescue_contract_tag = (uint8_t)(k + 1);
+    emit_event(w, report);
+    if (report.operator_post.rescue_contract_tag &&
+        (contract_ownership_is_open(ct) || contract_ownership_matches_player(ct, w, slot))) {
+        const asteroid_t *rock = &w->asteroids[ct->target_index];
+        int level = 0;
+        while (level < 3 && !mining_level_can_fracture_asteroid(level, rock)) level++;
+        emit_event(w, (sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = slot,
+            .operator_post = {
+                .station = CORRIDOR_WORKS, .phase = CORRIDOR_BEACON,
+                .npc = (uint8_t)tug, .blocker = rock->pos,
+                .laser_level = (uint8_t)level, .rescue_contract_tag = (uint8_t)(k + 1),
+            },
+        });
+    }
 }
 
 static void step_delivery_shipments(world_t *w) {
@@ -7097,7 +7141,7 @@ static void step_delivery_shipments(world_t *w) {
                     const cargo_pod_t *pod = &w->cargo_pods[pilot->ship->towed_pods[tow]];
                     if (cargo_pod_player_tractor(pod) == debtor.slot &&
                         corridor_in_lane(w->stations, pod->pos) &&
-                        corridor_pilot_site(w, pilot) == CORRIDOR_ONLINE)
+                        corridor_pilot_site(w, pilot, NULL) == CORRIDOR_ONLINE)
                         shipment->corridor_crossed = true;
                 }
             }

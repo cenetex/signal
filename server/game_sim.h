@@ -838,6 +838,14 @@ typedef struct {
         uint8_t pilot[32];
         uint8_t manifest[32];
     } corridor_tows[MAX_CARGO_PODS];
+    /* GULL-7 is the Helios freight pilot. This log follows the callsign
+     * across replacement hulls. Only the server sees the rescuer keys. */
+    struct {
+        uint16_t flights;
+        uint16_t rescues;
+        uint8_t count;
+        uint8_t pilots[32][32]; /* Most recent distinct rescuers first. */
+    } gull;
     uint16_t cargo_pod_generation[MAX_CARGO_PODS];
     uint16_t scaffold_generation[MAX_SCAFFOLDS];
     uint16_t station_module_generation[MAX_STATIONS][MAX_MODULES_PER_STATION];
@@ -1711,6 +1719,7 @@ bool world_save_legacy_v80_for_test(
 bool world_save_legacy_v81_for_test(
     const world_t *w,
     const char *path);
+bool world_save_legacy_v89_for_test(const world_t *w, const char *path);
 bool world_save_legacy_v88_for_test(const world_t *w, const char *path);
 bool world_save_legacy_v84_for_test(const world_t *w, const char *path);
 #endif

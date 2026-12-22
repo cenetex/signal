@@ -10,6 +10,7 @@
 #include "net.h"
 #include "net_sync.h"
 #include "contract_objective.h"
+#include "broken_corridor.h"
 #include "story_runtime.h"
 #include "contract_fit.h"
 #include "station_voice.h"
@@ -246,6 +247,16 @@ static const char *world_npc_role_label(npc_role_t role) {
     case NPC_ROLE_TOW:    return "TOW";
     default:              return "NPC";
     }
+}
+
+/* Remote hulls lack the full freight manifest. Match the flight tag to
+ * the same live outbound tug fields the inspection HUD can see. */
+static bool world_is_gull(const npc_ship_t *npc) {
+    int slot = (int)g.worker_story.tug_tag - 1;
+    return slot >= 0 && slot < MAX_NPC_SHIPS &&
+           npc == &g.world.npc_ships[slot] && npc->active && npc->ship &&
+           npc->role == NPC_ROLE_TOW && npc->home_station == CORRIDOR_WORKS &&
+           npc->state == NPC_STATE_TRAVEL_TO_DEST && !client_npc_worker_id(slot);
 }
 
 static void world_npc_scan_label(const npc_ship_t *npc, int idx,
@@ -2877,6 +2888,35 @@ void draw_death_wreckage(void) {
     }
 }
 
+/* Swept tow arms in the cell graph's local frame. Only the wingtip lamps
+ * animate, leaving the cargo tint and engine state readable underneath. */
+static void draw_gull_outriggers(void) {
+    bool stalled = g.worker_story.rescue_contract_tag != 0;
+    float phase = fmodf((float)g.world.time, 1.6f);
+    bool flash = stalled && (phase < 0.16f || (phase >= 0.32f && phase < 0.48f));
+    hull_ink_t lamp = stalled ? (hull_ink_t){1.0f, 0.36f, 0.12f} :
+                      (g.worker_story.remembered ? hull_mint : hull_amber);
+    float prev = world_signal_visual_enter_cue();
+    for (int side = -1; side <= 1; side += 2) {
+        vec2 root = v2(14, side * 11.0f);
+        vec2 elbow = v2(2, side * 24.0f);
+        vec2 tip = v2(-22, side * 29.0f);
+        vec2 heel = v2(-12, side * 18.0f);
+        hull_facet(root, elbow, heel, hull_dark);
+        hull_facet(elbow, tip, heel, hull_dark);
+        hull_stroke(root, elbow, 3.2f, hull_white);
+        hull_stroke(elbow, tip, 3.2f, hull_white);
+        hull_stroke(tip, heel, 2.2f, hull_amber);
+        hull_stroke(heel, v2(-15, side * 11.0f), 2.2f, hull_amber);
+        if (stalled && phase < 1.0f)
+            draw_circle_outline(tip, 5 + phase * 10, 16, lamp.r, lamp.g, lamp.b,
+                                0.9f * (1.0f - phase));
+        hull_beacon(tip, flash ? 5.4f : 3.2f, lamp);
+        if (flash) hull_beacon(tip, 2.8f, hull_white);
+    }
+    world_signal_visual_leave_cue(prev);
+}
+
 void draw_npc_ship(const npc_ship_t* npc) {
     /* NPC hulls keep cleaner, colder lines than the player ship while
      * still absorbing manifest rarity/cargo tint from the server. */
@@ -2889,6 +2929,7 @@ void draw_npc_ship(const npc_ship_t* npc) {
     sgl_rotate(npc->ship->angle, 0.0f, 0.0f, 1.0f);
     draw_ship_cell_graph(npc->ship, npc->ship->hull_class, npc->thrusting,
                          (hull_ink_t){hull_r,hull_g,hull_b}, hull_amber);
+    if (world_is_gull(npc)) draw_gull_outriggers();
 
     sgl_pop_matrix();
 }
@@ -3644,6 +3685,18 @@ static void draw_story_compass(vec2 ship, float radius) {
     vec2 target;
     if (!story_runtime_target(&target)) return;
     vec2 delta = v2_sub(target, ship);
+    if (g.worker_story.beacon && v2_len_sq(delta) < 1200.0f * 1200.0f) {
+        /* A pair of brackets stays distinct from ordinary mining rings. */
+        float r = 34.0f + 3.0f * sinf((float)g.world.time * 4.0f);
+        for (int side = -1; side <= 1; side += 2) {
+            vec2 top = v2_add(target, v2(side * r, 13.0f));
+            vec2 bottom = v2_add(target, v2(side * r, -13.0f));
+            vec2 cap = v2(-side * 9.0f, 0);
+            draw_filled_strut(top, bottom, 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+            draw_filled_strut(top, v2_add(top, cap), 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+            draw_filled_strut(bottom, v2_add(bottom, cap), 2.0f, PAL_F_SIGNAL_MINT, 1.0f);
+        }
+    }
     if (v2_len_sq(delta) <= 2500.0f) return;
     vec2 dir = v2_norm(delta);
     vec2 wing = v2_scale(v2(-dir.y, dir.x), 8.0f);
@@ -4243,7 +4296,9 @@ void draw_npc_chatter(void) {
         if (LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_NPC &&
             LOCAL_PLAYER.scan_target_index == i)
             relevance += hail_range_sq * 4.0f;
-        if (hail_conversation_entry_for_npc(i))
+        if (g.worker_story.rescue_contract_tag && world_is_gull(npc))
+            relevance += hail_range_sq * 3.0f;
+        else if (hail_conversation_entry_for_npc(i))
             relevance += hail_range_sq * 2.0f;
         if (npc_tag_count < npc_budget) {
             npc_tags[npc_tag_count++] = (hail_npc_tag_t){i, relevance};
@@ -4300,12 +4355,26 @@ void draw_npc_chatter(void) {
         if (entry && entry->line[0]) line = entry->line;
 
         char ident[32];
-        world_npc_scan_label(npc, i, ident);
+        bool gull = world_is_gull(npc);
+        if (gull) {
+            snprintf(ident, sizeof(ident), "GULL-7");
+            if (g.worker_story.rescue_contract_tag)
+                line = "Rock ahead. Clear my lane.";
+            else if (g.worker_story.remembered)
+                line = "You cleared my lane. Thanks.";
+            else
+                line = "Kepler frames for Helios.";
+        } else {
+            world_npc_scan_label(npc, i, ident);
+        }
         int ident_len = (int)strlen(ident);
         uint8_t ident_alpha = (uint8_t)(220.0f * reveal);
-        sdtx_color4b(PAL_WORLD_STATION_CYAN, ident_alpha);
+        if (gull && g.worker_story.rescue_contract_tag)
+            sdtx_color4b(255, 168, 83, ident_alpha);
+        else
+            sdtx_color4b(PAL_WORLD_STATION_CYAN, ident_alpha);
         sdtx_world_pos(npc->ship->pos.x - ident_len * cell * 0.5f,
-                       npc->ship->pos.y + 34.0f, cell);
+                       npc->ship->pos.y + (gull ? 44.0f : 34.0f), cell);
         sdtx_puts(ident);
 
         if (!speak_now) continue;
@@ -4319,7 +4388,7 @@ void draw_npc_chatter(void) {
         /* Sit chatter just below the NPC sprite. World Y-up: smaller
          * world_y is below on screen. */
         sdtx_world_pos(npc->ship->pos.x - len * cell * 0.5f,
-                       npc->ship->pos.y - 24.0f, cell);
+                       npc->ship->pos.y - (gull ? 38.0f : 24.0f), cell);
         sdtx_puts(line);
     }
 }

@@ -1584,6 +1584,8 @@ typedef struct {
     commodity_t pickup_commodity;
     uint8_t pickup_action;
     bool corridor_crossed; /* Current loaded shuttle trip, runtime only. */
+    float corridor_stall; /* Independent of travel and cargo handling timers. */
+    uint8_t rescue_contract_tag; /* Active distress job + 1. Runtime only. */
     uint8_t shuttle_pod_tag; /* Runtime pickup index + 1. Re-select on reload. */
     float state_timer;
     bool thrusting;
@@ -1845,6 +1847,9 @@ enum {
     CORRIDOR_CROSSED,
     CORRIDOR_ARRIVED,
     CORRIDOR_POD_PAID,
+    CORRIDOR_DISTRESS,
+    CORRIDOR_BEACON, /* current rock position for pilots who can take the call */
+    CORRIDOR_RESCUED, /* private acknowledgement to the verified miner */
 };
 
 enum { CORRIDOR_NO_SITE, CORRIDOR_PLANNED, CORRIDOR_ONLINE };
@@ -1982,6 +1987,11 @@ typedef struct {
             char text[256];
             uint8_t phase, npc, site, frames;
             bool in_lane;
+            uint8_t site_tag, rescue_contract_tag;
+            uint16_t frames_needed, frames_supplied, flights;
+            bool scaffold_placed, remembered;
+            vec2 blocker;
+            uint8_t laser_level;
         } operator_post;
     };
 } sim_event_t;
@@ -2096,6 +2106,7 @@ typedef struct {
     /* Non-zero binds an ambiguous legacy claimant to ownership_quarantine.
      * A quarantined contract is not open even though its principal is NONE. */
     uint64_t claimed_by_quarantine_record_id;
+    uint8_t rescue_tug_tag; /* Paired with npc_ship_t.rescue_contract_tag. Runtime only. */
 } contract_t;
 
 /* Physical one-size carrier mass, complete-edge hardpoints, and hex hull. */

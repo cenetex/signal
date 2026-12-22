@@ -1259,6 +1259,19 @@ static void decode_event_payload(sim_event_t *ev,
         ev->operator_post.site = payload[3];
         ev->operator_post.frames = payload[4];
         ev->operator_post.in_lane = payload[5] == 1;
+        if (ev->operator_post.phase == CORRIDOR_BEACON) {
+            ev->operator_post.blocker = v2(read_f32_le(&payload[6]), read_f32_le(&payload[10]));
+            ev->operator_post.laser_level = payload[14];
+            ev->operator_post.rescue_contract_tag = payload[15];
+            break;
+        }
+        ev->operator_post.site_tag = payload[6];
+        ev->operator_post.frames_needed = read_u16_le(&payload[7]);
+        ev->operator_post.frames_supplied = read_u16_le(&payload[9]);
+        ev->operator_post.scaffold_placed = payload[11] == 1;
+        ev->operator_post.rescue_contract_tag = payload[12];
+        ev->operator_post.remembered = payload[13] == 1;
+        ev->operator_post.flights = read_u16_le(&payload[14]);
         break;
     case SIM_EVENT_SCAFFOLD_READY:
         ev->scaffold_ready.station = (int)payload[0];
