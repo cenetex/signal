@@ -3928,8 +3928,14 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
         return true;
     }
 
-    /* Scaffold tow */
-    if (LOCAL_PLAYER.ship->towed_scaffold >= 0) {
+    /* Keep the relay destination visible during the tow. Other kits
+     * retain the generic place/release instructions. */
+    bool guiding_relay = g.onboarding.complete && g.onboarding.story_focus &&
+                         worker_story_beat(&g.worker_story) == WORKER_STORY_REWARD;
+    int tow = LOCAL_PLAYER.ship->towed_scaffold;
+    if (tow >= 0 && !(guiding_relay && !g.worker_story.scaffold_placed &&
+                      tow < MAX_SCAFFOLDS && g.world.scaffolds[tow].active &&
+                      g.world.scaffolds[tow].module_type == MODULE_SIGNAL_RELAY)) {
         snprintf(label, label_size, "SCAFFOLD TOW");
         snprintf(message, message_size, "Towing scaffold. [E] place, tap [Space] release.");
         *r = 160; *g0 = 150; *b = 100;
@@ -3969,6 +3975,13 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
                  hud_station_short_name(blocked.station_idx),
                  module_type_name(blocked.type));
         *r = 255; *g0 = 140; *b = 60;
+        return true;
+    }
+
+    /* Nearby plans must not displace a selected founder's own job. */
+    if (guiding_relay && onboarding_hint(label, label_size, message, message_size)) {
+        static const uint8_t mint[3] = { PAL_SIGNAL_MINT };
+        *r = mint[0]; *g0 = mint[1]; *b = mint[2];
         return true;
     }
 
@@ -4187,6 +4200,13 @@ enum {
     SMOKE_LOOP_STATE_CORRIDOR_BLOCKED = 69,
     SMOKE_LOOP_STATE_CORRIDOR_CROSSED = 70,
     SMOKE_LOOP_STATE_CORRIDOR_HEADING = 71,
+    SMOKE_LOOP_STATE_RELAY_ORDER = 72,
+    SMOKE_LOOP_STATE_RELAY_LOOSE = 73,
+    SMOKE_LOOP_STATE_RELAY_TOW = 74,
+    SMOKE_LOOP_STATE_RELAY_COLLECT = 75,
+    SMOKE_LOOP_STATE_RELAY_SUPPLY = 76,
+    SMOKE_LOOP_STATE_RELAY_UNVERIFIED = 77,
+    SMOKE_LOOP_STATE_RELAY_DOCK = 78,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -5243,6 +5263,60 @@ static int smoke_apply_loop_state(int state) {
         g.hail_timer = 6.0f;
         g.hail_station_index = 0;
         return 1;
+    case SMOKE_LOOP_STATE_RELAY_ORDER:
+    case SMOKE_LOOP_STATE_RELAY_LOOSE:
+    case SMOKE_LOOP_STATE_RELAY_TOW:
+    case SMOKE_LOOP_STATE_RELAY_COLLECT:
+    case SMOKE_LOOP_STATE_RELAY_SUPPLY:
+    case SMOKE_LOOP_STATE_RELAY_UNVERIFIED:
+    case SMOKE_LOOP_STATE_RELAY_DOCK: {
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        g.local_server.active = false;
+        bool placed = state >= SMOKE_LOOP_STATE_RELAY_COLLECT;
+        station_t *site = &g.world.stations[SMOKE_OUTPOST_INDEX];
+        site->pos = v2(0, 9000);
+        site->planned = !placed;
+        site->scaffold = placed;
+        sp->docked = state == SMOKE_LOOP_STATE_RELAY_DOCK;
+        sp->current_station = sp->docked ? SMOKE_OUTPOST_INDEX : 0;
+        sp->ship->pos = sp->docked ? site->pos : v2(0, 5000);
+        g.camera_pos = sp->ship->pos;
+        g.camera_initialized = true;
+        vec2 expected = g.world.stations[CORRIDOR_YARD].pos;
+        if (state == SMOKE_LOOP_STATE_RELAY_LOOSE || state == SMOKE_LOOP_STATE_RELAY_TOW) {
+            bool towing = state == SMOKE_LOOP_STATE_RELAY_TOW;
+            g.world.scaffolds[0] = (scaffold_t){
+                .active = true, .module_type = MODULE_SIGNAL_RELAY, .owner = g.local_player_slot,
+                .state = towing ? SCAFFOLD_TOWING : SCAFFOLD_LOOSE,
+                .pos = towing ? sp->ship->pos : v2_add(expected, v2(300, 0)),
+            };
+            if (towing) sp->ship->towed_scaffold = 0;
+            expected = towing ? site->pos : g.world.scaffolds[0].pos;
+        }
+        NetManifestSummaryEntry frames = {
+            .commodity = COMMODITY_FRAME, .grade = MINING_GRADE_COMMON,
+            .count = state == SMOKE_LOOP_STATE_RELAY_SUPPLY || sp->docked ? 12 : 0,
+        };
+        apply_remote_player_manifest(&frames, 1, NULL, 0);
+        if (frames.count) expected = site->pos;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED |
+                               WORKER_STORY_OUTPOST_PLACED;
+        story_runtime_bulletin(&(sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = g.local_player_slot,
+            .operator_post = {
+                .station = CORRIDOR_WORKS, .npc = UINT8_MAX, .phase = CORRIDOR_REPORT,
+                .site = CORRIDOR_PLANNED, .scaffold_placed = placed,
+                .site_tag = state == SMOKE_LOOP_STATE_RELAY_UNVERIFIED ? 0 : SMOKE_OUTPOST_INDEX + 1,
+                .frames_needed = 48, .frames_supplied = placed ? 18 : 0,
+            },
+        });
+        /* Check the actual compass target independently of the subtitle. */
+        vec2 target;
+        bool found = story_runtime_target(&target);
+        if (state == SMOKE_LOOP_STATE_RELAY_UNVERIFIED) return !found;
+        return found && v2_dist_sq(target, expected) < 1.0f;
+    }
     case SMOKE_LOOP_STATE_CORRIDOR_COVERED:
     case SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE:
     case SMOKE_LOOP_STATE_CORRIDOR_BLOCKED:

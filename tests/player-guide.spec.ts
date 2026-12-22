@@ -19,6 +19,28 @@ async function fixture(page: Page, state: number) {
 async function hint(page: Page) { return call(page, 'get_hud_hint_text', 'string'); }
 
 for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) {
+  test(`relay construction stays on the founder's next step at ${viewport.width}px`, async ({ page }) => {
+    const touch = viewport.width < 500;
+    await page.setViewportSize(viewport);
+    await ready(page, touch);
+    // Each fixture also checks the world-space waypoint, including its absence
+    // when the public station exists but the private survey has no site tag.
+    await fixture(page, 72);
+    expect(await hint(page)).toContain('Order a Signal Relay at Kepler');
+    await fixture(page, 73);
+    expect(await hint(page)).toContain(touch ? 'TAP [Tow]' : 'HOLD [SPACE]');
+    await fixture(page, 74);
+    expect(await hint(page)).toContain(`Tow relay to Outpost 4. Place ${touch ? '[Place]' : '[E]'}`);
+    await fixture(page, 75);
+    expect(await hint(page)).toContain('frame press at Kepler. 18/48 frames. 0 aboard. 30 to collect.');
+    await fixture(page, 76);
+    expect(await hint(page)).toContain(`Dock ${touch ? '[Dock]' : '[E]'} at Outpost 4. 18/48 frames. 12 aboard. 18 to collect.`);
+    await fixture(page, 77);
+    expect(await hint(page)).toContain('Waiting for Kepler to confirm your relay site.');
+    await fixture(page, 78);
+    expect(await hint(page)).toContain(`Supply ${touch ? '[Sell]' : '[S]'} at Outpost 4`);
+  });
+
   test(`relay siting and shuttle guidance at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await ready(page, viewport.width < 500);

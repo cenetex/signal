@@ -6773,6 +6773,7 @@ static void corridor_tug_post(world_t *w, int n, uint8_t phase, uint16_t frames)
     /* Only the successful custody handoff belongs in the station feed.
      * Posting is best-effort. A failed radio log must never repeat a sale. */
     if (phase == CORRIDOR_ARRIVED) {
+        if (w->gull.flights < UINT16_MAX) w->gull.flights++;
         char line[96];
         snprintf(line, sizeof(line), "GULL-7 brought %u Kepler frame%s through the Blackglass gap.",
                  (unsigned)frames, frames == 1 ? "" : "s");
@@ -6781,7 +6782,9 @@ static void corridor_tug_post(world_t *w, int n, uint8_t phase, uint16_t frames)
     emit_event(w, (sim_event_t){
         .type = SIM_EVENT_OPERATOR_POST, .player_id = -1,
         .operator_post = {.station = CORRIDOR_WORKS, .phase = phase,
-                          .npc = (uint8_t)n, .frames = (uint8_t)frames},
+                          .npc = (uint8_t)n, .frames = (uint8_t)frames,
+                          .rescue_contract_tag = phase == CORRIDOR_DISTRESS
+                              ? w->npc_ships[n].rescue_contract_tag : 0},
     });
 }
 
@@ -6801,16 +6804,10 @@ static bool corridor_tug_busy(const world_t *w) {
     return false;
 }
 
-static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) {
+static bool shuttle_assigned(world_t *w, const npc_ship_t *npc, int n) {
     int home = npc->home_station;
     bool helios = home == CORRIDOR_WORKS;
-    if (npc->role != NPC_ROLE_TOW || (home != CORRIDOR_YARD && !helios)) return false;
-    ship_t *ship = npc->ship;
-    bool loaded = ship->manifest.count > 0;
-    bool travelling = npc->state == NPC_STATE_TRAVEL_TO_DEST;
-    /* Only dispatch on whole seconds. Check the asset on every flight tick. */
-    if (!travelling && (w->tick % 120 != 0 || loaded ||
-        (npc->state != NPC_STATE_IDLE && npc->state != NPC_STATE_DOCKED))) return false;
+    const ship_t *ship = npc->ship;
     if (ship->towed_scaffold >= 0 || npc_towed_fragment_index(npc) >= 0 ||
         npc->pickup_action == NPC_PICKUP_ACTION_SCAFFOLD_TOW ||
         (npc->brain_mode != SERVER_BRAIN_MODE_NEURAL_FLIGHT &&
@@ -6826,6 +6823,20 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
     if (!actor_principal_from_station(w, home, &owner)) return false;
     if (!actor_principal_equal(&asset->owner_principal, &owner) &&
         !npc_has_paid_assignment(w, asset, home)) return false;
+    return true;
+}
+
+static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) {
+    int home = npc->home_station;
+    bool helios = home == CORRIDOR_WORKS;
+    if (npc->role != NPC_ROLE_TOW || (home != CORRIDOR_YARD && !helios)) return false;
+    ship_t *ship = npc->ship;
+    bool loaded = ship->manifest.count > 0;
+    bool travelling = npc->state == NPC_STATE_TRAVEL_TO_DEST;
+    /* Only dispatch on whole seconds. Check the asset on every flight tick. */
+    if (!travelling && (w->tick % 120 != 0 || loaded ||
+        (npc->state != NPC_STATE_IDLE && npc->state != NPC_STATE_DOCKED))) return false;
+    if (!shuttle_assigned(w, npc, n)) return false;
     if (!travelling) {
         int idx = -1, source = 0;
         if (helios) {
@@ -7465,41 +7476,160 @@ void step_npc_ships(world_t *w, float dt) {
         (void)gossip_ship_contact_exchange(w);
 }
 
-/* Generate DESTROY contracts for asteroids blocking stuck NPCs. */
+static bool corridor_tug_loaded(const npc_ship_t *npc) {
+    return npc->active && npc->role == NPC_ROLE_TOW &&
+           npc->home_station == CORRIDOR_WORKS && npc->dest_station == CORRIDOR_WORKS &&
+           npc->state == NPC_STATE_TRAVEL_TO_DEST && npc->ship && npc->ship->hull > 0.0f &&
+           npc->ship->manifest.count > 0 && npc->ship->manifest.count <= hauler_reserve_units();
+}
+
+/* Run the full custody check only at rescue boundaries, never every tick. */
+static bool corridor_tug_verified(world_t *w, int n) {
+    if (!w || n < 0 || n >= MAX_NPC_SHIPS) return false;
+    const npc_ship_t *npc = &w->npc_ships[n];
+    return corridor_tug_loaded(npc) && shuttle_assigned(w, npc, n) &&
+           shuttle_payload_verified(w, CORRIDOR_YARD, CORRIDOR_WORKS,
+                                    npc->ship->manifest.units, npc->ship->manifest.count);
+}
+
+/* A real obstruction intersects the loaded tug's approach to the Helios
+ * hopper. A rock beside or behind the ship is not a rescue target. */
+static bool corridor_blocker(const npc_ship_t *npc, vec2 direction, const asteroid_t *rock) {
+    vec2 offset = v2_sub(rock->pos, npc->ship->pos);
+    return v2_dot(offset, direction) > 0.0f &&
+           fabsf(v2_cross(offset, direction)) <= rock->radius + npc_hull_def(npc)->ship_radius &&
+           (contract_fit_has_bytes(rock->rock_pub) || contract_fit_has_bytes(rock->fragment_pub));
+}
+
+/* A normal fracture job can outlive the emergency. Detach the rescue if
+ * either slot has changed hands or the tug has found its own way clear. */
+static bool corridor_distress_live(world_t *w, int n, bool loaded) {
+    npc_ship_t *npc = &w->npc_ships[n];
+    int slot = npc->rescue_contract_tag - 1;
+    if (slot >= 0 && slot < MAX_CONTRACTS) {
+        contract_t *ct = &w->contracts[slot];
+        if (ct->rescue_tug_tag == n + 1) {
+            int idx = ct->target_index;
+            if (loaded && ct->active && ct->action == CONTRACT_FRACTURE &&
+                ct->station_index == CORRIDOR_WORKS && idx >= 0 && idx < MAX_ASTEROIDS &&
+                w->asteroids[idx].active && contract_target_pub_is_set(ct) &&
+                contract_asteroid_target_matches(ct, &w->asteroids[idx]) &&
+                v2_dist_sq(npc->ship->pos, w->asteroids[idx].pos) < 250.0f * 250.0f &&
+                v2_len_sq(npc->ship->vel) < 35.0f * 35.0f) {
+                /* Keep an open call on the board without spamming radio.
+                 * Claimed jobs expire normally so a missing pilot cannot lock the rock. */
+                if (ct->age >= 59.0f && contract_ownership_is_open(ct) &&
+                    corridor_tug_verified(w, n)) ct->age = 0.0f;
+                if (v2_dist_sq(ct->target_pos, w->asteroids[idx].pos) > 16.0f * 16.0f)
+                    ct->target_pos = w->asteroids[idx].pos;
+                return true;
+            }
+            ct->rescue_tug_tag = 0;
+        }
+    }
+    npc->rescue_contract_tag = 0;
+    return false;
+}
+
+static bool corridor_distress_direction(world_t *w, int n, vec2 *direction) {
+    npc_ship_t *npc = &w->npc_ships[n];
+    const station_t *works = &w->stations[CORRIDOR_WORKS];
+    int inlet = shuttle_intake(works, CORRIDOR_WORKS);
+    if (inlet < 0) return false;
+    /* Ignore normal docking, waiting at the yard, and station traffic. */
+    for (int s = 0; s < MAX_STATIONS; s++) {
+        const station_t *st = &w->stations[s];
+        if (station_exists(st) && !st->planned &&
+            npc_point_inside_station_nav_envelope(st, npc->ship->pos)) return false;
+    }
+    const station_module_t *m = &works->modules[inlet];
+    *direction = v2_norm(v2_sub(module_world_pos_ring(works, m->ring, m->slot), npc->ship->pos));
+    return true;
+}
+
+/* Credit belongs to the verified miner at the fracture itself. A contract
+ * sweep cannot tell a broken rock from an expired or recycled target. */
+void corridor_on_fracture(world_t *w, int idx, int pilot) {
+    if (pilot < 0 || pilot >= MAX_PLAYERS) return;
+    for (int k = 0; k < MAX_CONTRACTS; k++) {
+        contract_t *ct = &w->contracts[k];
+        int n = ct->rescue_tug_tag - 1;
+        if (n < 0 || n >= MAX_NPC_SHIPS || ct->target_index != idx ||
+            !ct->active || ct->action != CONTRACT_FRACTURE ||
+            !contract_ownership_matches_player(ct, w, pilot)) continue;
+        npc_ship_t *npc = &w->npc_ships[n];
+        uint8_t key[32];
+        vec2 direction;
+        if (npc->rescue_contract_tag != k + 1 || !corridor_tug_verified(w, n) ||
+            !corridor_distress_live(w, n, true) ||
+            !corridor_distress_direction(w, n, &direction) ||
+            !corridor_blocker(npc, direction, &w->asteroids[idx]) ||
+            !server_player_copy_verified_pubkey(&w->players[pilot], key)) continue;
+
+        ct->active = false;
+        ct->rescue_tug_tag = npc->rescue_contract_tag = 0;
+        npc->corridor_stall = 0.0f;
+        if (w->gull.rescues < UINT16_MAX) w->gull.rescues++;
+        int i = 0;
+        while (i < w->gull.count && memcmp(w->gull.pilots[i], key, sizeof(key))) i++;
+        bool returning = i < w->gull.count;
+        if (!returning) {
+            if (i == (int)(sizeof(w->gull.pilots) / sizeof(w->gull.pilots[0]))) i--;
+            else w->gull.count++;
+        }
+        memmove(w->gull.pilots + 1, w->gull.pilots, (size_t)i * sizeof(key));
+        memcpy(w->gull.pilots[0], key, sizeof(key));
+        emit_event(w, (sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = pilot,
+            .operator_post = {.station = CORRIDOR_WORKS, .phase = CORRIDOR_RESCUED,
+                              .npc = (uint8_t)n, .remembered = returning},
+        });
+        (void)signal_channel_post(w, CORRIDOR_WORKS,
+            "GULL-7 // Rock cleared. Trying the run to Helios again.", "");
+        return;
+    }
+}
+
 void generate_npc_distress_contracts(world_t *w, float dt) {
     const float STUCK_CONTRACT_DELAY = 6.0f;
     for (int n = 0; n < MAX_NPC_SHIPS; n++) {
         npc_ship_t *npc = &w->npc_ships[n];
-        if (!npc->active) continue;
-        /* Only haulers in transit can get stuck */
-        if (npc->role != NPC_ROLE_HAULER) continue;
+        bool tug = corridor_tug_loaded(npc);
+        if (npc->rescue_contract_tag && corridor_distress_live(w, n, tug)) continue;
+        if (!tug && npc->corridor_stall != 0.0f) npc->corridor_stall = 0.0f;
+        if (!npc->active || (!tug && npc->role != NPC_ROLE_HAULER)) continue;
         if (npc->state != NPC_STATE_TRAVEL_TO_DEST && npc->state != NPC_STATE_RETURN_TO_STATION) continue;
+        /* The industrial tug uses state_timer for loading and unloading. */
+        float *stall = tug ? &npc->corridor_stall : &npc->state_timer;
         int route_station = (npc->state == NPC_STATE_TRAVEL_TO_DEST)
             ? npc->dest_station
             : npc->home_station;
-        if (route_station >= 0 && route_station < MAX_STATIONS &&
-            station_is_active(&w->stations[route_station]) &&
-            npc_point_inside_station_nav_envelope(&w->stations[route_station], npc->ship->pos)) {
-            npc->state_timer = 0.0f;
+        if (v2_len_sq(npc->ship->vel) > 15.0f * 15.0f ||
+            (route_station >= 0 && route_station < MAX_STATIONS &&
+             station_is_active(&w->stations[route_station]) &&
+             npc_point_inside_station_nav_envelope(&w->stations[route_station], npc->ship->pos))) {
+            *stall = 0.0f;
             continue;
         }
-        /* Check if stuck: low speed away from stations for a while.
-         * state_timer is unused by TRAVEL_TO_DEST / RETURN_TO_STATION,
-         * so it doubles as a small sustained-stall timer here. */
-        float speed = v2_len(npc->ship->vel);
-        if (speed > 15.0f) {
-            npc->state_timer = 0.0f;
-            continue;
+        *stall += dt;
+        if (*stall < STUCK_CONTRACT_DELAY) continue;
+        vec2 direction = {0};
+        if (tug) {
+            /* Retry no more than once per stall interval if the lane is
+             * empty or the board is full. Never scan the belt every tick. */
+            *stall = 0.0f;
+            if (!corridor_distress_direction(w, n, &direction)) continue;
         }
-        npc->state_timer += dt;
-        if (npc->state_timer < STUCK_CONTRACT_DELAY) continue;
         /* Find nearest blocking asteroid */
         int blocker = -1;
         float best_d = 200.0f * 200.0f; /* within 200u */
         for (int i = 0; i < MAX_ASTEROIDS; i++) {
             if (!w->asteroids[i].active || asteroid_is_collectible(&w->asteroids[i])) continue;
             float d = v2_dist_sq(npc->ship->pos, w->asteroids[i].pos);
-            if (d < best_d) { best_d = d; blocker = i; }
+            if (d < best_d && (!tug || corridor_blocker(npc, direction, &w->asteroids[i]))) {
+                best_d = d;
+                blocker = i;
+            }
         }
         if (blocker < 0) continue;
         /* Check if a FRACTURE contract already exists for this asteroid. */
@@ -7514,6 +7644,7 @@ void generate_npc_distress_contracts(world_t *w, float dt) {
             }
         }
         if (exists) continue;
+        if (tug && !corridor_tug_verified(w, n)) continue;
         /* Post distress contract */
         for (int k = 0; k < MAX_CONTRACTS; k++) {
             if (contract_slot_available_for_post(
@@ -7528,6 +7659,11 @@ void generate_npc_distress_contracts(world_t *w, float dt) {
                 };
                 contract_set_target_pub_from_asteroid(&w->contracts[k],
                                                       &w->asteroids[blocker]);
+                if (tug) {
+                    npc->rescue_contract_tag = (uint8_t)(k + 1);
+                    w->contracts[k].rescue_tug_tag = (uint8_t)(n + 1);
+                    corridor_tug_post(w, n, CORRIDOR_DISTRESS, npc->ship->manifest.count);
+                }
                 break;
             }
         }

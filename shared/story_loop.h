@@ -45,6 +45,9 @@ typedef struct {
     uint16_t frames_needed, frames_supplied; /* Total cost and delivered units. */
     bool scaffold_placed;
     uint8_t rescue_contract_tag;
+    float blocker_x, blocker_y;
+    uint8_t laser_level;
+    bool beacon;
     bool remembered;
     uint16_t flights;
     uint8_t tug_tag; /* NPC slot + 1 while carrying Kepler frames. */

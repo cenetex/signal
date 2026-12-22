@@ -6824,6 +6824,143 @@ static void check_helios_shuttle(bool fly, int stock) {
         phase++;
     }
     ASSERT_EQ_INT(phase, CORRIDOR_ARRIVED + 1);
+    ASSERT_EQ_INT(w.gull.flights, 1);
+}
+
+TEST(test_helios_distress_requires_a_real_blocked_freight_run) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.contracts, 0, sizeof(w.contracts));
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    station_t *relay = &w.stations[SIGNAL_FIRST_OUTPOST_INDEX];
+    relay->pos = v2(0, 9000);
+    relay->signal_range = OUTPOST_SIGNAL_RANGE;
+    relay->signal_connected = true;
+    ASSERT(corridor_open(w.stations));
+    int tug = -1;
+    for (int n = 0; n < MAX_NPC_SHIPS; n++) {
+        npc_ship_t *candidate = &w.npc_ships[n];
+        if (candidate->active && candidate->role == NPC_ROLE_TOW &&
+            candidate->home_station == CORRIDOR_WORKS) tug = n;
+    }
+    ASSERT(tug >= 0);
+    npc_ship_t *npc = &w.npc_ships[tug];
+    npc->state = NPC_STATE_TRAVEL_TO_DEST;
+    npc->dest_station = CORRIDOR_WORKS;
+    npc->state_timer = 1.75f;
+    npc->ship->vel = v2(0, 0);
+    npc->ship->pos = v2(0, 10600);
+    asteroid_t *rock = &w.asteroids[0];
+    *rock = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_M, .radius = 40.0f,
+        .hp = 100, .max_hp = 100, .pos = v2(0, 10690), .rock_pub = { 0x92 }
+    };
+
+    /* Empty, outbound and unverified freight must not call for a rescue. */
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    cargo_unit_t frames[12] = {0};
+    make_corridor_stock(&w, frames);
+    ASSERT(ship_manifest_push_with_chain(npc->ship, &frames[0], NULL));
+    npc->dest_station = CORRIDOR_YARD;
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    npc->dest_station = CORRIDOR_WORKS;
+    npc->ship->manifest.units[0].pub[0] ^= 1;
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    npc->ship->manifest.units[0] = frames[0];
+    npc->home_station = CORRIDOR_YARD;
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    npc->home_station = CORRIDOR_WORKS;
+
+    /* The yard exit and rocks off the flight line are not emergencies. */
+    npc->ship->pos = w.stations[CORRIDOR_YARD].pos;
+    rock->pos = v2_add(npc->ship->pos, v2(0, 90));
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    npc->ship->pos = v2(0, 10600);
+    rock->pos = v2(90, 10600);
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    rock->active = false;
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT(!npc->rescue_contract_tag);
+
+    /* A short burst of movement resets only the emergency countdown. */
+    rock->active = true;
+    rock->pos = v2(0, 10690);
+    generate_npc_distress_contracts(&w, 5.0f);
+    npc->ship->vel = v2(0, 25);
+    generate_npc_distress_contracts(&w, 1.0f);
+    npc->ship->vel = v2(0, 0);
+    generate_npc_distress_contracts(&w, 5.0f);
+    ASSERT(!npc->rescue_contract_tag);
+    w.events.count = 0;
+    generate_npc_distress_contracts(&w, 1.0f);
+    ASSERT_EQ_INT(npc->rescue_contract_tag, 1);
+    contract_t *call = &w.contracts[0];
+    ASSERT(call->active && contract_ownership_is_open(call));
+    ASSERT_EQ_INT(call->action, CONTRACT_FRACTURE);
+    ASSERT_EQ_INT(call->station_index, CORRIDOR_WORKS);
+    ASSERT_EQ_INT(call->rescue_tug_tag, tug + 1);
+    ASSERT_EQ_INT(call->target_index, 0);
+    ASSERT(!memcmp(call->target_pub, rock->rock_pub, sizeof(call->target_pub)));
+    ASSERT_EQ_INT(w.events.count, 1);
+    const sim_event_t *radio = &w.events.events[0];
+    ASSERT_EQ_INT(radio->type, SIM_EVENT_OPERATOR_POST);
+    ASSERT_EQ_INT(radio->operator_post.phase, CORRIDOR_DISTRESS);
+    ASSERT_EQ_INT(radio->operator_post.npc, tug);
+    ASSERT_EQ_INT(radio->operator_post.rescue_contract_tag, 1);
+    ASSERT_EQ_INT(radio->operator_post.frames, 1);
+
+    call->age = 59.5f;
+    generate_npc_distress_contracts(&w, SIM_DT);
+    ASSERT(call->age < 59.5f);
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT_EQ_INT(w.events.count, 1);
+    ASSERT(!w.contracts[1].active);
+    ASSERT_EQ_FLOAT(npc->state_timer, 1.75f, 0.001f);
+    ASSERT_EQ_INT(npc->ship->manifest.count, 1);
+    ASSERT(!memcmp(&npc->ship->manifest.units[0], &frames[0], sizeof(frames[0])));
+
+    /* Recycling an asteroid slot cannot preserve a rescue pairing. */
+    rock->rock_pub[0] ^= 1;
+    generate_npc_distress_contracts(&w, SIM_DT);
+    ASSERT(!npc->rescue_contract_tag && !call->rescue_tug_tag);
+    ASSERT_EQ_INT(w.events.count, 1);
+
+    /* A fresh call binds the replacement rock. Only its rescuer hears thanks. */
+    call->active = false;
+    generate_npc_distress_contracts(&w, 6.0f);
+    ASSERT_EQ_INT(npc->rescue_contract_tag, 1);
+    ASSERT_EQ_INT(call->rescue_tug_tag, tug + 1);
+    server_player_t *pilot = &w.players[0];
+    pilot->id = 0;
+    player_init_ship(pilot, &w);
+    pilot->docked = false;
+    pilot->ship->pos = v2(0, 10570);
+    actor_principal_t owner;
+    ASSERT(test_make_verified_player_principal(pilot, 0x74, &owner));
+    ASSERT(contract_ownership_try_claim_player(call, &w, pilot->id));
+    w.events.count = 0;
+    fracture_asteroid(&w, 0, v2(0, 1), pilot->id);
+    ASSERT_EQ_INT(w.gull.rescues, 1);
+    ASSERT_EQ_INT(w.gull.count, 1);
+    ASSERT(!memcmp(w.gull.pilots[0], pilot->pubkey, sizeof(pilot->pubkey)));
+    int thanks = 0;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type != SIM_EVENT_OPERATOR_POST || ev->operator_post.phase != CORRIDOR_RESCUED)
+            continue;
+        ASSERT_EQ_INT(ev->player_id, pilot->id);
+        ASSERT_EQ_INT(ev->operator_post.npc, tug);
+        ASSERT(sim_event_visible_to_recipient(ev, pilot->id));
+        ASSERT(!sim_event_visible_to_recipient(ev, 1));
+        thanks++;
+    }
+    ASSERT_EQ_INT(thanks, 1);
 }
 
 TEST(test_helios_tug_delivers_verified_frames_across_relay) {
@@ -14385,6 +14522,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_corridor_hopper_sale_requires_same_frames_at_crossing_and_payment);
     RUN(test_corridor_hopper_sale_rejects_substituted_frame_for_story_credit);
     RUN(test_helios_tug_delivers_verified_frames_across_relay);
+    RUN(test_helios_distress_requires_a_real_blocked_freight_run);
     RUN(test_helios_tug_waits_at_prospect_reserve);
     RUN(test_helios_tug_takes_one_spare_frame);
     RUN(test_helios_tug_takes_two_spare_frames);

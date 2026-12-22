@@ -1848,6 +1848,7 @@ enum {
     CORRIDOR_ARRIVED,
     CORRIDOR_POD_PAID,
     CORRIDOR_DISTRESS,
+    CORRIDOR_BEACON, /* current rock position for pilots who can take the call */
     CORRIDOR_RESCUED, /* private acknowledgement to the verified miner */
 };
 
@@ -1989,6 +1990,8 @@ typedef struct {
             uint8_t site_tag, rescue_contract_tag;
             uint16_t frames_needed, frames_supplied, flights;
             bool scaffold_placed, remembered;
+            vec2 blocker;
+            uint8_t laser_level;
         } operator_post;
     };
 } sim_event_t;
