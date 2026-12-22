@@ -5797,7 +5797,13 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
     }
     emit_event(w, (sim_event_t){
         .type = SIM_EVENT_DAMAGE, .player_id = sp->id,
-        .damage = { .amount = damage, .source_x = source.x, .source_y = source.y },
+        .damage = {
+            .amount = damage, .source_x = source.x, .source_y = source.y,
+            .direction = v2_dist_sq(source, sp->ship->pos) > 0.0001f &&
+                         (source.x != 0.0f || source.y != 0.0f)
+                ? v2_norm(v2_sub(source, sp->ship->pos)) : v2(0, 0),
+            .cause = cause, .fatal = sp->ship->hull <= 0.01f,
+        },
     });
     if (sp->ship->hull <= 0.01f) emergency_recover_ship(w, sp);
 }
@@ -5813,11 +5819,24 @@ static void apply_ship_damage(world_t *w, server_player_t *sp, float damage) {
 /* Ship collision                                                     */
 /* ================================================================== */
 
+/* Capture the strongest impulse before another contact or a later
+ * prediction step can erase it. Replay never consumes presentation state. */
+static void note_predicted_bump(world_t *w, const ship_t *ship, vec2 source,
+                                float impact, uint8_t cause) {
+    if (!w->player_only_mode || impact <= w->predicted_bump.speed) return;
+    w->predicted_bump.direction = v2_norm(v2_sub(source, ship->pos));
+    w->predicted_bump.speed = impact;
+    w->predicted_bump.cause = cause;
+}
+
 static void resolve_ship_circle(world_t *w, server_player_t *sp,
                                 vec2 center, float radius,
                                 int *collision_count) {
     float impact = resolve_ship_circle_pushback(sp->ship, center, radius);
-    if (impact > 0.0f) (*collision_count)++;
+    if (impact > 0.0f) {
+        (*collision_count)++;
+        note_predicted_bump(w, sp->ship, center, impact, DEATH_CAUSE_STATION);
+    }
     if (impact <= 0.0f || sp->docked || w->player_only_mode) return;
     float dmg = collision_damage_for(impact, 1.0f);
     if (dmg > 0.0f) {
@@ -5852,7 +5871,10 @@ static void resolve_ship_asteroid_collision(world_t *w,
     }
     if (impact <= 0.0f) return;
     (*collision_count)++;
-    if (w->player_only_mode) return;
+    if (w->player_only_mode) {
+        note_predicted_bump(w, sp->ship, a->pos, impact, DEATH_CAUSE_ASTEROID);
+        return;
+    }
 
     /* Self-damage skip: your own ballistic rock can't hurt you. The
      * pushback already resolved geometrically; the first impact consumes
@@ -5885,10 +5907,13 @@ static void resolve_ship_asteroid_collision(world_t *w,
 static void resolve_ship_corridor(world_t *w, server_player_t *sp,
                                   const geom_corridor_t *cor) {
     float impact = resolve_ship_corridor_pushback(sp->ship, cor);
-    if (impact <= 0.0f) return;
-    if (sp->docked || w->player_only_mode) return;
+    if (impact <= 0.0f || sp->docked) return;
+    vec2 source = station_corridor_closest_point(cor, sp->ship->pos);
+    note_predicted_bump(w, sp->ship, source, impact, DEATH_CAUSE_STATION);
+    if (w->player_only_mode) return;
     float dmg = collision_damage_for(impact, 1.0f);
-    if (dmg > 0.0f) apply_ship_damage(w, sp, dmg);
+    if (dmg > 0.0f)
+        apply_ship_damage_attributed(w, sp, dmg, NULL, DEATH_CAUSE_STATION, source);
 }
 
 /* ================================================================== */
@@ -17947,6 +17972,7 @@ static void step_player_only_towed_body_drift(world_t *w,
 
 void world_sim_step_player_only(world_t *w, int player_idx, float dt) {
     w->events.count = 0;
+    w->predicted_bump.speed = 0.0f;
     /* `w->interactions` is an authoritative presentation stream. Local
      * player prediction never emits interactions, so clearing it here
      * erased station tractor beams immediately after their packet arrived.

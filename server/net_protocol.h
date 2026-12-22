@@ -8031,6 +8031,13 @@ static inline void serialize_event_record(uint8_t *p,
         write_f32_le(&p[2],  ev->damage.amount);
         write_f32_le(&p[6],  ev->damage.source_x);
         write_f32_le(&p[10], ev->damage.source_y);
+        /* Four spare payload bytes. Zero bearing bytes mean unknown. */
+        if (v2_len_sq(ev->damage.direction) > 0.5f) {
+            p[14] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.x));
+            p[15] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.y));
+        }
+        p[16] = ev->damage.cause;
+        p[17] = ev->damage.fatal;
         break;
     case SIM_EVENT_NPC_KILL:
         p[2] = ev->npc_kill.cause;

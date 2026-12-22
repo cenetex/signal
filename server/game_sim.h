@@ -923,6 +923,8 @@ typedef struct {
     ownership_quarantine_t ownership_quarantine;
     uint16_t next_delivery_shipment_id;
     bool player_only_mode;
+    /* Scratch for one forward prediction step. Never saved or broadcast. */
+    struct { vec2 direction; float speed; uint8_t cause; } predicted_bump;
     uint32_t next_fracture_id;
     belt_field_t belt;
     spatial_grid_t asteroid_grid;

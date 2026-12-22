@@ -1220,6 +1220,10 @@ static void decode_event_payload(sim_event_t *ev,
         ev->damage.amount = read_f32_le(&payload[0]);
         ev->damage.source_x = read_f32_le(&payload[4]);
         ev->damage.source_y = read_f32_le(&payload[8]);
+        if (payload[12] && payload[13])
+            ev->damage.direction = v2_norm(v2(payload[12] - 128.0f, payload[13] - 128.0f));
+        ev->damage.cause = payload[14];
+        ev->damage.fatal = payload[15] == 1;
         break;
     case SIM_EVENT_NPC_KILL:
         ev->npc_kill.cause = payload[0];

@@ -1917,12 +1917,14 @@ typedef struct {
         struct { asteroid_tier_t tier; int asteroid_id; } fracture;
         struct { float ore; int fragments; } pickup;
         struct { ship_upgrade_t upgrade; } upgrade;
-        /* SIM_EVENT_DAMAGE: source_x/source_y let the client pick a
-         * world-space direction for the directional hit indicator
-         * (chevron at the screen edge pointing toward the threat).
-         * Both zero = unknown source (legacy callers, environmental
-         * hits) — client renders a center-screen pulse instead. */
-        struct { float amount; float source_x; float source_y; } damage;
+        /* The hit bearing is sampled before emergency recovery can move
+         * the pilot. Retain source coordinates for older clients. */
+        struct {
+            float amount, source_x, source_y;
+            vec2 direction;
+            uint8_t cause;
+            bool fatal;
+        } damage;
         /* SIM_EVENT_SELL: a physical handoff or smelt payout. grade is
          * mining_grade_t; base_cr is the ordinary value and bonus_cr is the
          * extra multiplier value. by_contract colors contract payouts.
