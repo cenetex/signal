@@ -90,7 +90,8 @@
 #define SAVE_CRC_MAGIC 0x43524332u /* "CRC2" */
 #define SAVE_STATION_SLOTS_V25 64
 #define OWNERSHIP_QUARANTINE_AUTO_REPORT_ROWS 32
-#define SAVE_VERSION 89  /* v89: sparse construction and tow state.
+#define SAVE_VERSION 90  /* v90: bounded Helios pilot flight log.
+                          * v89: sparse construction and tow state.
                           * v88: replace the float time header with canonical u32 tick.
                           * v87: persist the verified borrower of each loaned hull.
                           * v86: persist the sponsored worker's ledger token
@@ -3421,9 +3422,24 @@ static bool read_scaffolds(FILE *f, world_t *w) {
     return true;
 }
 
+/* Persist only resolved flights and rescues. A live blockage must be
+ * observed anew after loading. Never restore a raw NPC or contract slot. */
+static bool gull_log_valid(const world_t *w) {
+    static const uint8_t empty[32] = {0};
+    if (w->gull.count > sizeof(w->gull.pilots) / sizeof(w->gull.pilots[0]) ||
+        w->gull.count > w->gull.rescues) return false;
+    for (int i = 0; i < w->gull.count; i++) {
+        if (!memcmp(w->gull.pilots[i], empty, sizeof(empty))) return false;
+        for (int j = 0; j < i; j++)
+            if (!memcmp(w->gull.pilots[i], w->gull.pilots[j], sizeof(empty))) return false;
+    }
+    return true;
+}
+
 static bool world_save_payload(const world_t *w, FILE *f,
                                uint32_t output_version) {
     if (output_version != SAVE_VERSION &&
+        output_version != 89 &&
         output_version != 88 &&
         output_version != 84 &&
         output_version != 81 &&
@@ -3634,6 +3650,13 @@ static bool world_save_payload(const world_t *w, FILE *f,
     }
 
     if (output_version >= 89 && !write_scaffolds(f, w)) return false;
+    if (output_version >= 90) {
+        if (!gull_log_valid(w)) return false;
+        WRITE_FIELD(f, w->gull.flights);
+        WRITE_FIELD(f, w->gull.rescues);
+        WRITE_FIELD(f, w->gull.count);
+        for (int i = 0; i < w->gull.count; i++) WRITE_FIELD(f, w->gull.pilots[i]);
+    }
 
     /* v78: bounded, server-only legacy ownership quarantine. Keep this
      * immediately before CRC2 so its corruption fixtures remain a stable
@@ -3742,6 +3765,10 @@ bool world_save_legacy_v81_for_test(
     const world_t *w,
     const char *path) {
     return world_save_version(w, path, 81);
+}
+
+bool world_save_legacy_v89_for_test(const world_t *w, const char *path) {
+    return world_save_version(w, path, 89);
 }
 
 bool world_save_legacy_v88_for_test(const world_t *w, const char *path) {
@@ -4107,6 +4134,15 @@ static bool world_load_payload(
     if (!world_fly_purchases_valid(w)) return false;
     memset(w->scaffolds, 0, sizeof(w->scaffolds));
     if (version >= 89 && !read_scaffolds(f, w)) return false;
+    memset(&w->gull, 0, sizeof(w->gull));
+    if (version >= 90) {
+        READ_FIELD(f, w->gull.flights);
+        READ_FIELD(f, w->gull.rescues);
+        READ_FIELD(f, w->gull.count);
+        if (w->gull.count > sizeof(w->gull.pilots) / sizeof(w->gull.pilots[0])) return false;
+        for (int i = 0; i < w->gull.count; i++) READ_FIELD(f, w->gull.pilots[i]);
+        if (!gull_log_valid(w)) return false;
+    }
 
     if (version >= 78) {
         if (!read_ownership_quarantine(

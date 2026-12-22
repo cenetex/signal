@@ -3274,7 +3274,36 @@ TEST(test_v81_cargo_pod_player_slot_migrates_to_bound_quarantine) {
              * v85: +4B empty FLY purchase count. */
 /* v87 adds a 33-byte borrower principal per durable hull.
  * v88 replaces four-byte float time with four-byte uint32 tick (same size). */
-#define EXPECTED_SAVE_SIZE 851711
+/* v90 adds two counters plus a count for an empty GULL-7 log. */
+#define EXPECTED_SAVE_SIZE 851716
+
+TEST(test_gull_memory_survives_reload_and_starts_empty_on_v89) {
+    WORLD_HEAP w = calloc(1, sizeof(world_t));
+    ASSERT(w != NULL);
+    world_reset(w);
+    ASSERT(world_save_legacy_v89_for_test(w, TMP("gull-old.sav")));
+    w->gull.flights = 19;
+    w->gull.rescues = 3;
+    w->gull.count = 2;
+    w->gull.pilots[0][0] = 9;
+    w->gull.pilots[1][0] = 7;
+    ASSERT(world_save(w, TMP("gull.sav")));
+    memset(&w->gull, 0, sizeof(w->gull));
+    ASSERT(world_load(w, TMP("gull.sav")));
+    ASSERT_EQ_INT(w->gull.flights, 19);
+    ASSERT_EQ_INT(w->gull.rescues, 3);
+    ASSERT_EQ_INT(w->gull.count, 2);
+    ASSERT_EQ_INT(w->gull.pilots[0][0], 9);
+    ASSERT_EQ_INT(w->gull.pilots[1][0], 7);
+    w->gull.pilots[1][0] = 9;
+    ASSERT(!world_save(w, TMP("gull-duplicate.sav")));
+    ASSERT(world_load(w, TMP("gull-old.sav")));
+    ASSERT_EQ_INT(w->gull.flights, 0);
+    ASSERT_EQ_INT(w->gull.rescues, 0);
+    ASSERT_EQ_INT(w->gull.count, 0);
+    remove(TMP("gull.sav"));
+    remove(TMP("gull-old.sav"));
+}
 
 TEST(test_save_file_size_stable) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
@@ -3312,7 +3341,7 @@ TEST(test_save_header_golden_bytes) {
     ASSERT_EQ_INT((int)fread(&spawn_timer, 4, 1, f), 1);
     fclose(f);
     ASSERT_EQ_INT((int)magic, (int)0x5349474E);    /* "SIGN" */
-    ASSERT_EQ_INT((int)version, 89);
+    ASSERT_EQ_INT((int)version, 90);
     ASSERT(rng != 0);  /* seed is set */
     ASSERT_EQ_INT(tick, 123u);
     ASSERT_EQ_FLOAT(spawn_timer, 0.0f, 0.001f);
@@ -4668,6 +4697,7 @@ void register_save_persistence_tests(void) {
 
 void register_save_format_tests(void) {
     TEST_SECTION("\nSave format stability:\n");
+    RUN(test_gull_memory_survives_reload_and_starts_empty_on_v89);
     RUN(test_save_file_size_stable);
     RUN(test_save_header_golden_bytes);
     RUN(test_save_load_preserves_player_outpost);
