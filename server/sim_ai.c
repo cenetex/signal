@@ -5,6 +5,7 @@
  * step_npc_ships() dispatcher.
  */
 #include "sim_ai.h"
+#include "npc_contacts.h"
 #include "broken_corridor.h"
 #include "sim_production.h"
 #include "tractor.h"
@@ -5921,9 +5922,12 @@ static void npc_resolve_station_collisions(world_t *w, npc_ship_t *npc) {
     }
 }
 
-static void npc_resolve_asteroid_collisions(world_t *w, npc_ship_t *npc) {
+static void npc_resolve_asteroid_collisions(world_t *w, npc_ship_t *npc,
+                                              npc_contacts_t *contacts) {
     int towed = npc_towed_fragment_index(npc);
-    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+    int first = npc_contacts_first(contacts, w->asteroids, npc->ship->pos,
+                                   ship_hull_def(npc->ship)->ship_radius, towed);
+    for (int i = first; i < MAX_ASTEROIDS; i++) {
         if (i == towed) continue;  /* tow physics owns this fragment */
         asteroid_t *a = &w->asteroids[i];
         if (!a->active) continue;
@@ -6831,6 +6835,28 @@ static bool shuttle_assigned(world_t *w, const npc_ship_t *npc, int n) {
     return true;
 }
 
+/* Give a pilot room to cut. A claim alone must never park the tug:
+ * use the last authoritative beam hit, not a client target hint. */
+static bool corridor_pilot_cutting(const world_t *w, int n) {
+    int k = w->npc_ships[n].rescue_contract_tag - 1;
+    if (k < 0 || k >= MAX_CONTRACTS) return false;
+    const contract_t *ct = &w->contracts[k];
+    int idx = ct->target_index;
+    if (!ct->active || ct->rescue_tug_tag != n + 1 ||
+        ct->action != CONTRACT_FRACTURE || ct->station_index != CORRIDOR_WORKS ||
+        ct->claimed_by_principal.kind != ACTOR_PRINCIPAL_PLAYER ||
+        !contract_ownership_is_valid(ct) || ct->claimed_by_quarantine_record_id ||
+        idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active ||
+        !contract_target_pub_is_set(ct) ||
+        !contract_asteroid_target_matches(ct, &w->asteroids[idx])) return false;
+    actor_resolution_result_t owner =
+        world_resolve_player_principal(w, &ct->claimed_by_principal);
+    if (owner.state != ACTOR_RESOLUTION_ONLINE) return false;
+    const server_player_t *pilot = &w->players[owner.slot];
+    return !pilot->docked && pilot->beam_active && pilot->beam_hit &&
+           !pilot->beam_ineffective && pilot->hover_asteroid == idx;
+}
+
 static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) {
     int home = npc->home_station;
     bool helios = home == CORRIDOR_WORKS;
@@ -6912,6 +6938,11 @@ static bool step_industry_shuttle(world_t *w, npc_ship_t *npc, int n, float dt) 
             v2_dist_sq(ship->pos, st->pos) <= st->dock_radius * st->dock_radius;
     }
     if (!docked_pickup && v2_dist_sq(ship->pos, target) > reach * reach) {
+        if (helios && loaded && corridor_pilot_cutting(w, n)) {
+            npc_apply_flight_cmd(npc, (flight_cmd_t){.thrust = -1.0f}, dt);
+            npc_apply_physics(npc, dt, w);
+            return true;
+        }
         const station_t *yard = &w->stations[1];
         float radius = station_collision_envelope_radius(yard);
         if (dest != CORRIDOR_YARD && station_has_yard_berths(yard) &&
@@ -6997,6 +7028,8 @@ void step_npc_ships(world_t *w, float dt) {
     uint8_t rebuild_tokens[8][8];
     int16_t rebuild_home[8];
     int rebuild_count = 0;
+    npc_contacts_t contacts;
+    contacts.ready = false;
 
     for (int n = 0; n < MAX_NPC_SHIPS; n++) {
         npc_ship_t *npc = &w->npc_ships[n];
@@ -7072,7 +7105,7 @@ void step_npc_ships(world_t *w, float dt) {
         npc_validate_stations(w, npc);
         if (step_industry_shuttle(w, npc, n, dt)) {
             npc_resolve_station_collisions(w, npc);
-            npc_resolve_asteroid_collisions(w, npc);
+            npc_resolve_asteroid_collisions(w, npc, &contacts);
             continue;
         }
         npc_choose_assignment(w, n, npc, dt);
@@ -7093,7 +7126,7 @@ void step_npc_ships(world_t *w, float dt) {
                 }
                 npc_apply_physics(npc, dt, w);
                 npc_resolve_station_collisions(w, npc);
-                npc_resolve_asteroid_collisions(w, npc);
+                npc_resolve_asteroid_collisions(w, npc, &contacts);
                 continue;
             }
             /* DOCKED: fall through to state machine for dock gossip */
@@ -7104,7 +7137,7 @@ void step_npc_ships(world_t *w, float dt) {
             step_scaffold_tow_contract(w, npc, n, dt);
             if (npc->state != NPC_STATE_DOCKED) {
                 npc_resolve_station_collisions(w, npc);
-                npc_resolve_asteroid_collisions(w, npc);
+                npc_resolve_asteroid_collisions(w, npc, &contacts);
             }
             continue;
         }
@@ -7113,7 +7146,7 @@ void step_npc_ships(world_t *w, float dt) {
             step_hauler(w, npc, n, dt);
             if (npc->state != NPC_STATE_DOCKED) {
                 npc_resolve_station_collisions(w, npc);
-                npc_resolve_asteroid_collisions(w, npc);
+                npc_resolve_asteroid_collisions(w, npc, &contacts);
             }
             continue;
         }
@@ -7186,15 +7219,25 @@ void step_npc_ships(world_t *w, float dt) {
                 for (int k = 0; k < MAX_CONTRACTS; k++) {
                     if (!w->contracts[k].active) continue;
                     if (w->contracts[k].action != CONTRACT_FRACTURE) continue;
-                    if (!npc_contract_can_claim(
-                            w, npc, &w->contracts[k])) continue;
-                    int idx = w->contracts[k].target_index;
-                    if (idx < 0 || idx >= MAX_ASTEROIDS || !w->asteroids[idx].active) continue;
-                    if (!mining_level_can_fracture_asteroid(npc->ship->mining_level, &w->asteroids[idx])) continue;
+                    const contract_t *call = &w->contracts[k];
+                    int idx = call->target_index;
+                    if (idx < 0 || idx >= MAX_ASTEROIDS) continue;
+                    const asteroid_t *rock = &w->asteroids[idx];
+                    if (!rock->active || !contract_asteroid_target_matches(call, rock)) continue;
                     if (idx == npc->target_asteroid) break;
-                    float new_d2 = v2_dist_sq(npc->ship->pos, w->asteroids[idx].pos);
-                    if (new_d2 > MAX_DISTRESS_PREEMPT_SQ) continue;
-                    if (new_d2 < cur_d2 * 0.25f) { npc->target_asteroid = idx; break; }
+                    float new_d2 = v2_dist_sq(npc->ship->pos, rock->pos);
+                    if (new_d2 > MAX_DISTRESS_PREEMPT_SQ || new_d2 >= cur_d2 * 0.25f ||
+                        !mining_level_can_fracture_asteroid(npc->ship->mining_level, rock) ||
+                        !npc_contract_can_claim(w, npc, call)) continue;
+                    /* Finish comparing nearby calls before committing to
+                     * a detour. Avoid diverting a whole convoy of miners. */
+                    bool assigned = false;
+                    for (int j = 0; j < MAX_NPC_SHIPS; j++) {
+                        const npc_ship_t *other = &w->npc_ships[j];
+                        if (j != n && other->active && other->role == NPC_ROLE_MINER &&
+                            other->target_asteroid == idx) { assigned = true; break; }
+                    }
+                    if (!assigned) { npc->target_asteroid = idx; break; }
                 }
             }
             asteroid_t *a = &w->asteroids[npc->target_asteroid];
@@ -7294,6 +7337,7 @@ void step_npc_ships(world_t *w, float dt) {
             }
 
             if (mb.fractured) {
+                contacts.ready = false;
                 npc->target_asteroid = -1;
 
                 /* The closest shard may already be towed or smelting.
@@ -7426,7 +7470,7 @@ void step_npc_ships(world_t *w, float dt) {
         /* NPC collision with stations and asteroids */
         if (npc->state != NPC_STATE_DOCKED) {
             npc_resolve_station_collisions(w, npc);
-            npc_resolve_asteroid_collisions(w, npc);
+            npc_resolve_asteroid_collisions(w, npc, &contacts);
         }
         npc_update_manifest_rarity_tint(npc, dt);
     }
@@ -7550,6 +7594,7 @@ void corridor_on_fracture(world_t *w, int idx, int pilot) {
         ct->active = false;
         ct->rescue_tug_tag = npc->rescue_contract_tag = 0;
         npc->corridor_stall = 0.0f;
+        nav_force_replan(nav_npc_path(n));
         if (w->gull.rescues < UINT16_MAX) w->gull.rescues++;
         int i = 0;
         while (i < w->gull.count && memcmp(w->gull.pilots[i], key, sizeof(key))) i++;
@@ -7594,13 +7639,11 @@ void generate_npc_distress_contracts(world_t *w, float dt) {
         }
         *stall += dt;
         if (*stall < STUCK_CONTRACT_DELAY) continue;
+        /* Retry once per stall interval for both haulers and tugs. A
+         * full board or existing call must not trigger a scan every tick. */
+        *stall = 0.0f;
         vec2 direction = {0};
-        if (tug) {
-            /* Retry no more than once per stall interval if the lane is
-             * empty or the board is full. Never scan the belt every tick. */
-            *stall = 0.0f;
-            if (!corridor_distress_direction(w, n, &direction)) continue;
-        }
+        if (tug && !corridor_distress_direction(w, n, &direction)) continue;
         /* Find nearest blocking asteroid */
         int blocker = -1;
         float best_d = 200.0f * 200.0f; /* within 200u */

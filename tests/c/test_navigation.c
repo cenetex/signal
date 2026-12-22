@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "sim_physics.h"
+#include "npc_contacts.h"
 #include "sim_production.h"
 #include <time.h>
 
@@ -172,6 +173,53 @@ TEST(test_nav_speed_control_deadband) {
     /* In deadband = coast */
     ASSERT_EQ_FLOAT(nav_speed_control(95.0f, 100.0f), 0.0f, 0.01f);
     ASSERT_EQ_FLOAT(nav_speed_control(105.0f, 100.0f), 0.0f, 0.01f);
+}
+
+TEST(test_npc_contact_index_matches_original_slot_order) {
+    WORLD_DECL;
+    world_reset(&w);
+    npc_contacts_t contacts = {0};
+    /* Two complete layers of wrapped cells. The first fleet pass misses
+     * every rock, including those across the negative coordinate seam. */
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        float x = (float)(i % 32 - 16) * 512.0f;
+        float y = (float)(i / 32 - 32) * 512.0f;
+        seed_test_asteroid(&w.asteroids[i], ASTEROID_TIER_M, v2(x, y), 36.0f);
+    }
+    for (int n = 0; n < MAX_NPC_SHIPS; n++) {
+        vec2 pos = v2_add(w.asteroids[n].pos, v2(256, 256));
+        ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), MAX_ASTEROIDS);
+    }
+#ifdef SIGNAL_SPATIAL_GRID_TESTING
+    ASSERT_EQ_INT(contacts.probes, MAX_NPC_SHIPS * 18);
+#endif
+    /* Compare the accelerated prefix against a complete scan for nearby
+     * rocks, towed exclusions, exact tangency and overlapping slots. */
+    for (int i = 0; i < 96; i++)
+        w.asteroids[i].pos = v2((float)(i % 8) - 3, (float)(i / 8) - 5);
+    contacts.ready = false;
+    for (int n = 0; n < 512; n++) {
+        int slot = (n * 73) % MAX_ASTEROIDS;
+        vec2 pos = v2_add(w.asteroids[slot].pos, v2((float)(n % 113 - 56), 0));
+        int tow = n % 3 == 0 ? slot : -1;
+        int first = MAX_ASTEROIDS;
+        for (int i = 0; i < MAX_ASTEROIDS; i++) {
+            float reach = 20.0f + w.asteroids[i].radius;
+            if (i != tow && v2_dist_sq(pos, w.asteroids[i].pos) < reach * reach) {
+                first = i;
+                break;
+            }
+        }
+        ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, tow), first);
+    }
+    /* A newly fractured slot is visible to the very next ship. */
+    vec2 pos = v2(123, 456);
+    seed_test_asteroid(&w.asteroids[MAX_ASTEROIDS - 1], ASTEROID_TIER_S, pos, 12);
+    contacts.ready = false;
+    ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), MAX_ASTEROIDS - 1);
+    w.asteroids[MAX_ASTEROIDS - 1].radius = 900;
+    contacts.ready = false;
+    ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), 0);
 }
 
 TEST(test_spatial_grid_grows_past_initial_hash_capacity) {
@@ -1754,6 +1802,7 @@ void register_navigation_nav_tests(void) {
     TEST_SECTION("\nNavigation (sim_nav):\n");
     RUN(test_nav_approach_speed_basic);
     RUN(test_nav_speed_control_deadband);
+    RUN(test_npc_contact_index_matches_original_slot_order);
     RUN(test_spatial_grid_grows_past_initial_hash_capacity);
     RUN(test_spatial_grid_retains_dense_cell_asteroids);
     RUN(test_asteroid_pair_plan_self_window_covers_odd_and_even_dense_cells);
