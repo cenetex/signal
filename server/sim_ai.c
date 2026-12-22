@@ -5383,40 +5383,26 @@ static void npc_choose_assignment(world_t *w, int npc_slot, npc_ship_t *npc, flo
                           &npc->ship->knowledge);
     gossip_hnn_exchange(w, npc->home_station, npc);
 
+    /* Check the physical hull before building offers. Scoring a job we
+     * will discard can otherwise scan the belt or run a contract model. */
+    bool can_mine = npc_role_fits_physical_hull(w, npc_slot, npc, NPC_ROLE_MINER);
+    bool can_haul = npc_role_fits_physical_hull(w, npc_slot, npc, NPC_ROLE_HAULER);
     npc_job_offer_t haul_offers[NPC_HAULER_CANDIDATE_CAP];
-    int haul_count = npc_collect_hauler_job_offers(w, npc, ship, haul_offers,
-                                                   NPC_HAULER_CANDIDATE_CAP);
-    int haul_choice = npc_choose_hauler_job_offer(w, npc, ship, haul_offers,
-                                                  haul_count);
-    npc_job_offer_t mine_offer;
-    bool has_mine = npc_make_mining_job_offer(w, npc, &mine_offer);
-    npc_job_offer_t tow_offer;
-    bool has_tow = npc_make_tow_job_offer(w, npc, &tow_offer);
-    npc_job_offer_t scout_offer;
-    bool has_scout = npc_make_scout_job_offer(w, npc, &scout_offer);
-    npc_job_offer_t proof_offer;
-    bool has_proof = npc_make_delivery_proof_job_offer(w, npc, ship,
-                                                       &proof_offer);
+    int haul_choice = -1;
+    if (can_haul) {
+        int count = npc_collect_hauler_job_offers(w, npc, ship, haul_offers,
+                                                  NPC_HAULER_CANDIDATE_CAP);
+        haul_choice = npc_choose_hauler_job_offer(w, npc, ship, haul_offers, count);
+    }
+    npc_job_offer_t mine_offer, tow_offer, scout_offer, proof_offer;
+    bool has_mine = can_mine && npc_make_mining_job_offer(w, npc, &mine_offer);
+    bool has_tow = can_haul && npc_make_tow_job_offer(w, npc, &tow_offer);
+    bool has_scout = can_mine && npc_make_scout_job_offer(w, npc, &scout_offer);
+    bool has_proof = can_haul && npc_make_delivery_proof_job_offer(w, npc, ship, &proof_offer);
     npc_job_offer_t repair_offer;
     bool has_repair = npc_make_repair_job_offer(w, npc, ship, &repair_offer);
     npc_job_offer_t courier_offer;
-    bool has_courier =
-        npc_make_gossip_courier_job_offer(w, npc, &courier_offer);
-
-    bool can_mine = npc_role_fits_physical_hull(w, npc_slot, npc,
-                                                NPC_ROLE_MINER);
-    bool can_haul = npc_role_fits_physical_hull(w, npc_slot, npc,
-                                                NPC_ROLE_HAULER);
-    if (!can_mine) {
-        has_mine = false;
-        has_scout = false;
-    }
-    if (!can_haul) {
-        haul_choice = -1;
-        has_tow = false;
-        has_proof = false;
-        has_courier = false;
-    }
+    bool has_courier = can_haul && npc_make_gossip_courier_job_offer(w, npc, &courier_offer);
 
     npc_job_offer_t *best = NULL;
     if (haul_choice >= 0) best = &haul_offers[haul_choice];
@@ -7229,8 +7215,8 @@ void step_npc_ships(world_t *w, float dt) {
                     if (new_d2 > MAX_DISTRESS_PREEMPT_SQ || new_d2 >= cur_d2 * 0.25f ||
                         !mining_level_can_fracture_asteroid(npc->ship->mining_level, rock) ||
                         !npc_contract_can_claim(w, npc, call)) continue;
-                    /* Finish comparing nearby calls before committing to
-                     * a detour. Avoid diverting a whole convoy of miners. */
+                    /* A pilot already en route may not have started the
+                     * beam yet. Leave that call to the first responder. */
                     bool assigned = false;
                     for (int j = 0; j < MAX_NPC_SHIPS; j++) {
                         const npc_ship_t *other = &w->npc_ships[j];
