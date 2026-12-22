@@ -89,6 +89,7 @@ static void setup_two_players(world_t *w) {
     memcpy(w->players[1].session_token, "PLAYER_B", 8);
     for (int i = 0; i < 2; i++) {
         server_player_t *player = &w->players[i];
+        player->id = (uint8_t)i;
         player->session_ready = true;
         memset(player->pubkey, i == 0 ? 0x31 : 0x72,
                sizeof(player->pubkey));
@@ -317,9 +318,22 @@ TEST(test_thrown_timer_expiry_clears_ballistic_state) {
     ASSERT(memcmp(a->last_towed_token, "SMELTCRD", 8) == 0);
 }
 
+/* Keep the two hulls on a horizontal line. The seeded belt can deflect
+ * either ship in the environment pass before the ship-pair solver runs. */
+static void setup_ram_lane(world_t *w) {
+    setup_two_players(w);
+    vec2 center = w->players[1].ship->pos;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        asteroid_t *a = &w->asteroids[i];
+        float reach = a->radius + 250.0f;
+        if (a->active && v2_dist_sq(center, a->pos) < reach * reach)
+            a->active = false;
+    }
+}
+
 TEST(test_light_ram_bumps_both_pilots_once_without_damage) {
     WORLD_DECL;
-    setup_two_players(&w);
+    setup_ram_lane(&w);
     ship_t *a = w.players[0].ship, *b = w.players[1].ship;
     float spacing = ship_hull_def(a)->ship_radius + ship_hull_def(b)->ship_radius;
     a->pos = v2(b->pos.x - spacing + 1, b->pos.y);
@@ -339,7 +353,7 @@ TEST(test_light_ram_bumps_both_pilots_once_without_damage) {
 
 TEST(test_ramming_attributes_kill) {
     WORLD_DECL;
-    setup_two_players(&w);
+    setup_ram_lane(&w);
     server_player_t *rammer = &w.players[0];
     server_player_t *target = &w.players[1];
 

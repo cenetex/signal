@@ -5781,7 +5781,8 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
                                           const uint8_t killer_token[8], uint8_t cause,
                                           vec2 source) {
     if (damage <= 0.0f) return;
-    w->bumps[sp->id].speed = -1.0f;
+    int slot = player_slot_for_ptr(w, sp);
+    if (slot >= 0) w->bumps[slot].speed = -1.0f;
     sp->ship->hull = fmaxf(0.0f, sp->ship->hull - damage);
     /* Record attribution if this hit is non-environmental, OR if no
      * prior attribution exists (so the FIRST cause sticks). Don't
@@ -5815,7 +5816,9 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
 /* The hull may already have separated when a frame is drawn. */
 static void note_ship_bump(world_t *w, const server_player_t *sp, vec2 source,
                            float impact, uint8_t cause) {
-    ship_bump_t *bump = &w->bumps[sp->id];
+    int slot = player_slot_for_ptr(w, sp);
+    if (slot < 0) return;
+    ship_bump_t *bump = &w->bumps[slot];
     if (sp->docked || impact < 12.0f || bump->speed < 0 || impact <= bump->speed) return;
     bump->direction = v2_norm(v2_sub(source, sp->ship->pos));
     bump->speed = impact;
