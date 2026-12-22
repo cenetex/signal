@@ -1898,7 +1898,6 @@ void anchor_ship_in_station(server_player_t *sp, world_t *w) {
     sp->ship->vel = v2(0.0f, 0.0f);
 }
 
-static void apply_ship_damage(world_t *w, server_player_t *sp, float damage);
 static void release_towed_scaffold(world_t *w, server_player_t *sp);
 static void player_detach_all_tow_targets(world_t *w, server_player_t *sp);
 static void sync_docked_towed_pods(world_t *w, server_player_t *sp);
@@ -5782,6 +5781,8 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
                                           const uint8_t killer_token[8], uint8_t cause,
                                           vec2 source) {
     if (damage <= 0.0f) return;
+    int slot = player_slot_for_ptr(w, sp);
+    if (slot >= 0) w->bumps[slot].speed = -1.0f;
     sp->ship->hull = fmaxf(0.0f, sp->ship->hull - damage);
     /* Record attribution if this hit is non-environmental, OR if no
      * prior attribution exists (so the FIRST cause sticks). Don't
@@ -5797,27 +5798,41 @@ static void apply_ship_damage_attributed(world_t *w, server_player_t *sp, float 
     }
     emit_event(w, (sim_event_t){
         .type = SIM_EVENT_DAMAGE, .player_id = sp->id,
-        .damage = { .amount = damage, .source_x = source.x, .source_y = source.y },
+        .damage = {
+            .amount = damage, .source_x = source.x, .source_y = source.y,
+            .direction = v2_dist_sq(source, sp->ship->pos) > 0.0001f &&
+                         cause != DEATH_CAUSE_CRUSH
+                ? v2_norm(v2_sub(source, sp->ship->pos)) : v2(0, 0),
+            .cause = cause, .fatal = sp->ship->hull <= 0.01f,
+        },
     });
     if (sp->ship->hull <= 0.01f) emergency_recover_ship(w, sp);
-}
-
-static void apply_ship_damage(world_t *w, server_player_t *sp, float damage) {
-    /* Environmental, unsourced — caller doesn't know where the hit
-     * came from. Client treats source = (0,0) as "unknown" and skips
-     * the directional indicator. */
-    apply_ship_damage_attributed(w, sp, damage, NULL, DEATH_CAUSE_ASTEROID, v2(0.0f, 0.0f));
 }
 
 /* ================================================================== */
 /* Ship collision                                                     */
 /* ================================================================== */
 
+/* The hull may already have separated when a frame is drawn. */
+static void note_ship_bump(world_t *w, const server_player_t *sp, vec2 source,
+                           float impact, uint8_t cause) {
+    int slot = player_slot_for_ptr(w, sp);
+    if (slot < 0) return;
+    ship_bump_t *bump = &w->bumps[slot];
+    if (sp->docked || impact < 12.0f || bump->speed < 0 || impact <= bump->speed) return;
+    bump->direction = v2_norm(v2_sub(source, sp->ship->pos));
+    bump->speed = impact;
+    bump->cause = cause;
+}
+
 static void resolve_ship_circle(world_t *w, server_player_t *sp,
                                 vec2 center, float radius,
                                 int *collision_count) {
     float impact = resolve_ship_circle_pushback(sp->ship, center, radius);
-    if (impact > 0.0f) (*collision_count)++;
+    if (impact > 0.0f) {
+        (*collision_count)++;
+        note_ship_bump(w, sp, center, impact, DEATH_CAUSE_STATION);
+    }
     if (impact <= 0.0f || sp->docked || w->player_only_mode) return;
     float dmg = collision_damage_for(impact, 1.0f);
     if (dmg > 0.0f) {
@@ -5852,6 +5867,7 @@ static void resolve_ship_asteroid_collision(world_t *w,
     }
     if (impact <= 0.0f) return;
     (*collision_count)++;
+    note_ship_bump(w, sp, a->pos, impact, DEATH_CAUSE_ASTEROID);
     if (w->player_only_mode) return;
 
     /* Self-damage skip: your own ballistic rock can't hurt you. The
@@ -5885,10 +5901,13 @@ static void resolve_ship_asteroid_collision(world_t *w,
 static void resolve_ship_corridor(world_t *w, server_player_t *sp,
                                   const geom_corridor_t *cor) {
     float impact = resolve_ship_corridor_pushback(sp->ship, cor);
-    if (impact <= 0.0f) return;
-    if (sp->docked || w->player_only_mode) return;
+    if (impact <= 0.0f || sp->docked) return;
+    vec2 source = station_corridor_closest_point(cor, sp->ship->pos);
+    note_ship_bump(w, sp, source, impact, DEATH_CAUSE_STATION);
+    if (w->player_only_mode) return;
     float dmg = collision_damage_for(impact, 1.0f);
-    if (dmg > 0.0f) apply_ship_damage(w, sp, dmg);
+    if (dmg > 0.0f)
+        apply_ship_damage_attributed(w, sp, dmg, NULL, DEATH_CAUSE_STATION, source);
 }
 
 /* ================================================================== */
@@ -8069,7 +8088,7 @@ static void resolve_world_collisions(world_t *w, server_player_t *sp) {
      * on the same ring is normal, only crush when truly trapped) */
     if (!w->player_only_mode && !sp->docked && collision_count >= 3) {
         float crush = (float)(collision_count - 2) * 2.0f;
-        apply_ship_damage(w, sp, crush);
+        apply_ship_damage_attributed(w, sp, crush, NULL, DEATH_CAUSE_CRUSH, v2(0, 0));
     }
 }
 
@@ -17757,7 +17776,13 @@ static void resolve_world_ship_collisions(world_t *w) {
             b.ship->vel = v2_add(b.ship->vel, impulse);
 
             float damage = collision_damage_for(impact, 0.7f);
-            if (damage <= 0.0f) continue;
+            if (damage <= 0.0f) {
+                if (a.kind == SHIP_ACTOR_PLAYER)
+                    note_ship_bump(w, &w->players[a.actor_slot], b.ship->pos, impact, DEATH_CAUSE_RAM);
+                if (b.kind == SHIP_ACTOR_PLAYER)
+                    note_ship_bump(w, &w->players[b.actor_slot], a.ship->pos, impact, DEATH_CAUSE_RAM);
+                continue;
+            }
             vec2 a_pos = a.ship->pos;
             vec2 b_pos = b.ship->pos;
             apply_ship_actor_ram_damage(
@@ -17779,6 +17804,7 @@ void world_sim_step(world_t *w, float dt) {
 
     SIM_PROFILE_BEGIN(prof_bookkeeping);
     w->events.count = 0;
+    memset(w->bumps, 0, sizeof(w->bumps));
     sim_interactions_clear(w);
     w->tick++;
     w->time = world_time_from_tick(w->tick);
@@ -17954,6 +17980,7 @@ void world_sim_step_player_only(world_t *w, int player_idx, float dt) {
      * stream until the network replaces it. */
     /* Do NOT advance w->time or w->tick — both are server-authoritative. */
     if (player_idx < 0 || player_idx >= MAX_PLAYERS) return;
+    w->bumps[player_idx].speed = 0.0f;
     server_player_t *sp = &w->players[player_idx];
     if (!server_player_is_gameplay_ready(sp)) return;
     input_intent_t saved_input = sp->input;

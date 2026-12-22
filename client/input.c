@@ -1322,6 +1322,9 @@ void submit_input(const input_intent_t *intent, float dt) {
         ship_t *ship = LOCAL_PLAYER.ship;
         float before = ship->angle;
         world_sim_step_player_only(&g.world, g.local_player_slot, dt);
+        /* Consume only forward prediction. Reconciliation may replay the
+         * same contact many times without replaying its sound or kick. */
+        client_play_bump(&g.world.bumps[g.local_player_slot]);
         if (g.net_input_tick_protocol && !LOCAL_PLAYER.autopilot_mode &&
             !intent->toggle_autopilot) {
             ship->angle = net_turn_predict(&g.net_turn, g.net_input_seq,

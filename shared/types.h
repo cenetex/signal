@@ -1878,6 +1878,7 @@ typedef enum {
     SIM_EVENT_ORDER_REJECTED,
     SIM_EVENT_NPC_KILL,
     SIM_EVENT_OPERATOR_POST,  /* Station operator (persona) authored message: e.g., motd */
+    SIM_EVENT_BUMP,         /* optional owner-only contact, separate from damage */
     SIM_EVENT_COUNT,        /* sentinel — keep last; sized for dispatch tables */
 } sim_event_type_t;
 
@@ -1891,7 +1892,14 @@ typedef enum {
     DEATH_CAUSE_ASTEROID    = 3,  /* unattributed asteroid collision */
     DEATH_CAUSE_STATION     = 4,  /* corridor / module crush */
     DEATH_CAUSE_SELF        = 5,  /* X-key reset / self-destruct */
+    DEATH_CAUSE_CRUSH       = 6,  /* simultaneous contacts, no single bearing */
 } death_cause_t;
+
+typedef struct {
+    vec2 direction;
+    float speed;
+    uint8_t cause;
+} ship_bump_t;
 
 typedef enum {
     HAIL_DECISION_MODE_NONE = 0,
@@ -1917,12 +1925,15 @@ typedef struct {
         struct { asteroid_tier_t tier; int asteroid_id; } fracture;
         struct { float ore; int fragments; } pickup;
         struct { ship_upgrade_t upgrade; } upgrade;
-        /* SIM_EVENT_DAMAGE: source_x/source_y let the client pick a
-         * world-space direction for the directional hit indicator
-         * (chevron at the screen edge pointing toward the threat).
-         * Both zero = unknown source (legacy callers, environmental
-         * hits) — client renders a center-screen pulse instead. */
-        struct { float amount; float source_x; float source_y; } damage;
+        /* The hit bearing is sampled before emergency recovery can move
+         * the pilot. Retain source coordinates for older clients. */
+        struct {
+            float amount, source_x, source_y;
+            vec2 direction;
+            uint8_t cause;
+            bool fatal;
+        } damage;
+        ship_bump_t bump;
         /* SIM_EVENT_SELL: a physical handoff or smelt payout. grade is
          * mining_grade_t; base_cr is the ordinary value and bonus_cr is the
          * extra multiplier value. by_contract colors contract payouts.

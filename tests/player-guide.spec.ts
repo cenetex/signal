@@ -41,6 +41,16 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     expect(await hint(page)).toContain(`Supply ${touch ? '[Sell]' : '[S]'} at Outpost 4`);
   });
 
+  test(`incoming rock warns before impact at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await ready(page, viewport.width < 500);
+    await fixture(page, 83);
+    await expect.poll(() => call(page, 'signal_smoke_impact_warning')).toBe(2);
+    await fixture(page, 84);
+    await expect.poll(() => call(page, 'signal_smoke_impact_warning')).toBe(0);
+    expect(await call(page, 'signal_smoke_impact_packets')).toBe(1);
+  });
+
   test(`GULL-7 rescue returns to the route at ${viewport.width}px`, async ({ page }) => {
     const touch = viewport.width < 500;
     await page.setViewportSize(viewport);

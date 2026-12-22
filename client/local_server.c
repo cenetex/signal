@@ -499,6 +499,8 @@ static void local_server_emit_events(local_server_t *ls, int player_slot) {
         ebuf, &LS_WORLD(ls).events);
     if (elen > NET_EVENT_V2_HEADER_SIZE)
         local_server_send_to_client(ebuf, elen);
+    int bump_len = serialize_owner_bump_v2(ebuf, &LS_WORLD(ls), player_slot);
+    if (bump_len > 0) local_server_send_to_client(ebuf, bump_len);
 }
 
 static void local_server_emit_pending_action_results(local_server_t *ls,

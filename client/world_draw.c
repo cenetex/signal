@@ -3415,85 +3415,104 @@ void draw_beam(void) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Collision sparks — emit a burst at any point where the local ship  */
-/* hull is currently in contact with an asteroid or station body.     */
-/* Pure visual; the server is authoritative for damage.               */
-/* ------------------------------------------------------------------ */
-
-void draw_collision_sparks(void) {
-    if (LOCAL_PLAYER.docked) return;
-    float cue_prev = world_signal_visual_enter_cue();
-    vec2 sp = LOCAL_PLAYER.ship->pos;
-    vec2 sv = LOCAL_PLAYER.ship->vel;
-    float ship_r = ship_hull_def(LOCAL_PLAYER.ship)->ship_radius;
-    /* Only spark on actual hull contact (no slack). */
-    const float pad = 0.0f;
-
-    /* Pick the single deepest asteroid contact this frame and the deepest
-     * station contact — avoids the screen-filling cluster effect when
-     * threading through a tight rock field. */
-    int best_a = -1;
-    float best_a_overlap = 0.0f;
+/* The renderer used to test overlap after simulation had already pushed
+ * the hull clear. Look ahead here and use retained contacts for the hit. */
+static collision_warning_t collision_forecast(const ship_t *ship, float radius) {
+    collision_warning_t best = {0};
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         const asteroid_t *a = &g.world.asteroids[i];
         if (!a->active) continue;
-        float reach = ship_r + a->radius + pad;
-        vec2 d = v2_sub(a->pos, sp);
-        float d_sq = v2_len_sq(d);
-        if (d_sq >= reach * reach) continue;
-        float overlap = reach - sqrtf(d_sq);
-        if (overlap > best_a_overlap) { best_a_overlap = overlap; best_a = i; }
+        impact_consider_circle(&best, v2_sub(a->pos, ship->pos), v2_sub(ship->vel, a->vel),
+                               radius + a->radius, throw_preview_size_mult(a), ship->hull,
+                               DEATH_CAUSE_ASTEROID);
     }
-    if (best_a >= 0) {
-        const asteroid_t *a = &g.world.asteroids[best_a];
-        vec2 d = v2_sub(a->pos, sp);
-        float dist = sqrtf(v2_len_sq(d));
-        if (dist > 0.01f) {
-            vec2 normal = v2_scale(d, 1.0f / dist);
-            vec2 rel = v2_sub(sv, a->vel);
-            float closing = v2_dot(rel, normal);
-            /* SHIP_COLLISION_DAMAGE_THRESHOLD = 115. Below = scrape, above
-             * = damaging hit, where the burst grows past 1.0 intensity. */
-            float intensity;
-            if (closing < 115.0f)
-                intensity = 0.30f + fmaxf(0.0f, closing) * (0.7f / 115.0f);
-            else
-                intensity = 1.0f + fminf((closing - 115.0f) / 100.0f, 1.5f);
-            vec2 contact = v2_add(sp, v2_scale(normal, ship_r - 1.0f));
-            draw_spark_burst(contact, intensity, false, (float)best_a * 0.37f);
+    for (int i = 0; i < MAX_NPC_SHIPS; i++) {
+        const npc_ship_t *npc = &g.world.npc_ships[i];
+        if (!npc->active || !npc->ship || npc->state == NPC_STATE_DOCKED) continue;
+        impact_consider_circle(&best, v2_sub(npc->ship->pos, ship->pos),
+                               v2_sub(ship->vel, npc->ship->vel),
+                               radius + ship_hull_def(npc->ship)->ship_radius,
+                               0.7f, ship->hull, DEATH_CAUSE_RAM);
+    }
+    if (g.net_authority_enabled) {
+        const NetPlayerState *players = net_get_interpolated_players();
+        for (int i = 0; i < NET_MAX_PLAYERS; i++) {
+            const NetPlayerState *p = &players[i];
+            if (!p->active || i == g.local_player_slot || i == (int)net_local_id() ||
+                (p->flags & 4u) || (unsigned)p->hull_class >= HULL_CLASS_COUNT) continue;
+            impact_consider_circle(&best, v2_sub(v2(p->x, p->y), ship->pos),
+                                   v2_sub(ship->vel, v2(p->vx, p->vy)),
+                                   radius + hull_def_for_class(p->hull_class)->ship_radius,
+                                   0.7f, ship->hull, DEATH_CAUSE_RAM);
         }
     }
-
-    int best_s = -1;
-    float best_s_overlap = 0.0f;
+    float speed = v2_len(ship->vel);
+    if (speed <= SHIP_COLLISION_DAMAGE_THRESHOLD) return best;
     for (int i = 0; i < MAX_STATIONS; i++) {
         const station_t *st = &g.world.stations[i];
-        if (!station_exists(st)) continue;
-        if (st->planned) continue;
-        float reach = ship_r + st->radius + pad;
-        vec2 d = v2_sub(st->pos, sp);
-        float d_sq = v2_len_sq(d);
-        if (d_sq >= reach * reach) continue;
-        float overlap = reach - sqrtf(d_sq);
-        if (overlap > best_s_overlap) { best_s_overlap = overlap; best_s = i; }
+        if (!station_collides(st) ||
+            (LOCAL_PLAYER.docking_approach && i == LOCAL_PLAYER.nearby_station)) continue;
+        float reach = station_collision_envelope_radius(st) + radius + speed * IMPACT_LOOKAHEAD;
+        if (v2_dist_sq(st->pos, ship->pos) > reach * reach) continue;
+        station_geom_t geom;
+        station_build_geom(st, &geom);
+        for (int j = 0; j < geom.circle_count; j++) {
+            const geom_circle_t *c = &geom.circles[j];
+            impact_consider_circle(&best, v2_sub(c->center, ship->pos), ship->vel,
+                                   radius + c->radius, 1, ship->hull, DEATH_CAUSE_STATION);
+        }
+        for (int j = 0; j < geom.corridor_count; j++)
+            impact_consider_corridor(&best, ship->pos, ship->vel, radius, ship->hull,
+                                     &geom.corridors[j]);
     }
-    if (best_s >= 0) {
-        const station_t *st = &g.world.stations[best_s];
-        vec2 d = v2_sub(st->pos, sp);
-        float dist = sqrtf(v2_len_sq(d));
-        if (dist > 0.01f) {
-            vec2 normal = v2_scale(d, 1.0f / dist);
-            float closing = v2_dot(sv, normal);
-            float intensity;
-            if (closing < 115.0f)
-                intensity = 0.40f + fmaxf(0.0f, closing) * (0.6f / 115.0f);
-            else
-                intensity = 1.0f + fminf((closing - 115.0f) / 100.0f, 1.5f);
-            vec2 contact = v2_add(sp, v2_scale(normal, ship_r - 1.0f));
-            draw_spark_burst(contact, intensity, true, (float)best_s * 1.13f + 17.0f);
+    return best;
+}
+
+static void draw_impact_arc(vec2 pos, vec2 dir, float radius, float width,
+                            float r, float green, float b, float alpha) {
+    vec2 side = v2_perp(dir);
+    vec2 prev = pos;
+    for (int i = -6; i <= 6; i++) {
+        float angle = (float)i * 0.095f;
+        vec2 offset = v2_add(v2_scale(dir, cosf(angle)), v2_scale(side, sinf(angle)));
+        vec2 point = v2_add(pos, v2_scale(offset, radius));
+        if (i > -6)
+            draw_filled_strut(prev, point, width, r, green, b, alpha);
+        prev = point;
+    }
+}
+
+void draw_collision_sparks(void) {
+    impact_feedback_t *fx = &g.impact;
+    fx->warning = (collision_warning_t){0};
+    if (LOCAL_PLAYER.docked && !g.death_cinematic.active) return;
+    const ship_t *ship = LOCAL_PLAYER.ship;
+    float radius = ship_hull_def(ship)->ship_radius;
+    vec2 pos = g.death_cinematic.active ? g.death_cinematic.pos : ship->pos;
+    float prev = world_signal_visual_enter_cue();
+    if (!g.death_cinematic.active) {
+        fx->warning = collision_forecast(ship, radius);
+        const collision_warning_t *warn = &fx->warning;
+        if (warn->damage > 0) {
+            /* Converging arcs give time and bearing. Double line means
+             * the predicted impact could destroy the remaining hull. */
+            float t = warn->seconds / IMPACT_LOOKAHEAD;
+            float ring = radius + 9.0f + 55.0f * t;
+            draw_impact_arc(pos, warn->direction, ring, 2.6f, PAL_UI_BG_DARK, 0.8f);
+            draw_impact_arc(pos, warn->direction, ring, 1.45f, 1.0f,
+                            warn->lethal ? 0.24f : 0.73f, 0.16f, 1.0f - 0.4f * t);
+            if (warn->lethal)
+                draw_impact_arc(pos, warn->direction, ring + 6, 1, 1, 0.35f, 0.18f, 0.9f);
         }
     }
-    world_signal_visual_leave_cue(cue_prev);
+    if (fx->strength > 0 && fx->age < IMPACT_PULSE_SEC && v2_len_sq(fx->direction) > 0.5f) {
+        float t = fx->age / IMPACT_PULSE_SEC;
+        vec2 contact = v2_add(pos, v2_scale(fx->direction, radius));
+        draw_impact_arc(pos, fx->direction, radius + 4.0f + t * 24.0f, 2.5f - 1.6f * t,
+                        1, fx->confirmed ? 0.35f : 0.92f, fx->confirmed ? 0.16f : 0.65f, 1.0f - t);
+        draw_spark_burst(contact, fx->strength * 2 * (1.0f - t), fx->confirmed, 3.7f);
+    }
+    world_signal_visual_leave_cue(prev);
 }
 
 /* Draw autopilot path preview: dotted line from ship through next waypoints.

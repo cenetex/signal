@@ -10215,6 +10215,20 @@ TEST(test_events_for_recipient_filters_local_only_damage) {
     ASSERT_EQ_INT(buf[2], SIM_EVENT_DAMAGE);
     ASSERT_EQ_INT(buf[3], 5);
     ASSERT_EQ_INT(buf[2 + NET_EVENT_RECORD_SIZE], SIM_EVENT_DEATH);
+
+    uint8_t record[NET_EVENT_V2_RECORD_SIZE];
+    const uint8_t *payload = record + NET_EVENT_V2_PAYLOAD_OFFSET;
+    serialize_event_record_v2(record, &events.events[0]);
+    ASSERT_EQ_INT(payload[12] | payload[13] | payload[14] | payload[15], 0);
+    events.events[0].damage.direction = v2(-1, 0);
+    events.events[0].damage.cause = DEATH_CAUSE_RAM;
+    events.events[0].damage.fatal = true;
+    serialize_event_record_v2(record, &events.events[0]);
+    ASSERT_EQ_FLOAT(read_f32_le(payload), 7.0f, 0.001f);
+    ASSERT_EQ_INT(payload[12], 1);
+    ASSERT_EQ_INT(payload[13], 128);
+    ASSERT_EQ_INT(payload[14], DEATH_CAUSE_RAM);
+    ASSERT_EQ_INT(payload[15], 1);
 }
 
 TEST(test_public_event_records_exclude_session_bearers) {

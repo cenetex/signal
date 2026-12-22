@@ -1216,10 +1216,19 @@ static void decode_event_payload(sim_event_t *ev,
     case SIM_EVENT_UPGRADE:
         ev->upgrade.upgrade = (ship_upgrade_t)payload[0];
         break;
+    case SIM_EVENT_BUMP:
+        ev->bump.speed = read_f32_le(payload);
+        ev->bump.direction = v2(read_f32_le(payload + 4), read_f32_le(payload + 8));
+        ev->bump.cause = payload[12];
+        break;
     case SIM_EVENT_DAMAGE:
         ev->damage.amount = read_f32_le(&payload[0]);
         ev->damage.source_x = read_f32_le(&payload[4]);
         ev->damage.source_y = read_f32_le(&payload[8]);
+        if (payload[12] && payload[13])
+            ev->damage.direction = v2_norm(v2(payload[12] - 128.0f, payload[13] - 128.0f));
+        ev->damage.cause = payload[14];
+        ev->damage.fatal = payload[15] == 1;
         break;
     case SIM_EVENT_NPC_KILL:
         ev->npc_kill.cause = payload[0];

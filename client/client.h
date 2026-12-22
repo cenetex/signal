@@ -18,6 +18,9 @@
 #include "economy.h"
 #include "asteroid.h"
 #include "game_sim.h"
+#include "impact_feedback.h"
+
+void client_play_bump(const ship_bump_t *bump);
 #include "local_server.h"
 #include "net.h"
 #include "net_latency.h"
@@ -377,13 +380,7 @@ typedef struct {
     /* Hit vignette: red border pulse on the local player's HUD when they
      * take damage. Set on SIM_EVENT_DAMAGE, decays each frame. */
     float damage_flash_timer;
-    /* Directional hit indicator. dir_x/dir_y is a unit vector in WORLD
-     * space pointing from the ship toward the source of the most
-     * recent damage event. Renderer projects it onto the screen edge.
-     * timer counts down from ~1.5 s. (0,0) = no source / unknown. */
-    float damage_dir_x;
-    float damage_dir_y;
-    float damage_dir_timer;
+    impact_feedback_t impact;
     /* PvP kill-feed: short text shown at top-center for ~3 s when
      * SIM_EVENT_NPC_KILL fires (eventually also when a remote player
      * dies). Text + remaining lifetime; 0 = empty. */

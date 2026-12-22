@@ -1951,6 +1951,12 @@ TEST(test_player_only_predicts_asteroid_collision_geometry) {
     ASSERT_EQ_FLOAT(w.asteroids[0].vel.x, asteroid_vel_before.x, 0.001f);
     ASSERT_EQ_FLOAT(w.asteroids[0].vel.y, asteroid_vel_before.y, 0.001f);
     ASSERT(w.asteroids[0].net_dirty == asteroid_dirty_before);
+    ASSERT(w.bumps[0].speed > 250.0f);
+    ASSERT_EQ_INT(w.bumps[0].cause, DEATH_CAUSE_ASTEROID);
+    ASSERT(w.bumps[0].direction.x > 0.99f);
+    w.asteroids[0].active = false;
+    world_sim_step_player_only(&w, 0, SIM_DT);
+    ASSERT_EQ_FLOAT(w.bumps[0].speed, 0.0f, 0.001f);
 }
 
 TEST(test_player_only_predicts_station_collision_geometry) {

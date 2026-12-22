@@ -2087,8 +2087,8 @@ typedef struct {
     vec2 pos;
 } asteroid_impulse_reference_t;
 
-/* One scan per tick, shared by all pilots. Pair collisions can change a
- * velocity without setting net_dirty. Include newly fractured slots too. */
+/* One scan per tick, shared by all pilots. Prioritize large impulses
+ * over ordinary dirty updates. Include newly fractured slots too. */
 static inline int asteroid_collect_impulses(
     asteroid_impulse_reference_t *refs, const asteroid_t *rocks,
     uint16_t *indices) {
@@ -7993,6 +7993,7 @@ static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     case SIM_EVENT_REPAIR:
     case SIM_EVENT_UPGRADE:
     case SIM_EVENT_DAMAGE:
+    case SIM_EVENT_BUMP:
     case SIM_EVENT_OUTPOST_PLACED:
     case SIM_EVENT_SIGNAL_LOST:
     case SIM_EVENT_CONTRACT_COMPLETE:
@@ -8027,10 +8028,23 @@ static inline void serialize_event_record(uint8_t *p,
     case SIM_EVENT_UPGRADE:
         p[2] = (uint8_t)ev->upgrade.upgrade;
         break;
+    case SIM_EVENT_BUMP:
+        write_f32_le(&p[2], ev->bump.speed);
+        write_f32_le(&p[6], ev->bump.direction.x);
+        write_f32_le(&p[10], ev->bump.direction.y);
+        p[14] = ev->bump.cause;
+        break;
     case SIM_EVENT_DAMAGE:
         write_f32_le(&p[2],  ev->damage.amount);
         write_f32_le(&p[6],  ev->damage.source_x);
         write_f32_le(&p[10], ev->damage.source_y);
+        /* Four spare payload bytes. Zero bearing bytes mean unknown. */
+        if (v2_len_sq(ev->damage.direction) > 0.5f) {
+            p[14] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.x));
+            p[15] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.y));
+        }
+        p[16] = ev->damage.cause;
+        p[17] = ev->damage.fatal;
         break;
     case SIM_EVENT_NPC_KILL:
         p[2] = ev->npc_kill.cause;
@@ -8205,6 +8219,19 @@ static inline void serialize_event_record_v2(
     serialize_event_record(legacy, ev);
     memcpy(&p[NET_EVENT_V2_PAYLOAD_OFFSET], &legacy[2],
            NET_EVENT_V2_PAYLOAD_SIZE);
+}
+
+/* Older clients reject an entire event batch on an unknown tag. Keep
+ * the optional contact in its own packet so gameplay still arrives. */
+static inline int serialize_owner_bump_v2(uint8_t *buf, const world_t *w, int slot) {
+    if ((unsigned)slot >= MAX_PLAYERS || !(w->bumps[slot].speed > 0)) return 0;
+    sim_event_t ev = {
+        .type = SIM_EVENT_BUMP, .player_id = slot, .bump = w->bumps[slot],
+    };
+    buf[0] = NET_MSG_EVENTS_V2;
+    buf[1] = 1;
+    serialize_event_record_v2(buf + NET_EVENT_V2_HEADER_SIZE, &ev);
+    return NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE;
 }
 
 static inline int serialize_events_v2(uint8_t *buf,
