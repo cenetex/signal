@@ -2087,8 +2087,8 @@ typedef struct {
     vec2 pos;
 } asteroid_impulse_reference_t;
 
-/* One scan per tick, shared by all pilots. Pair collisions can change a
- * velocity without setting net_dirty. Include newly fractured slots too. */
+/* One scan per tick, shared by all pilots. Prioritize large impulses
+ * over ordinary dirty updates. Include newly fractured slots too. */
 static inline int asteroid_collect_impulses(
     asteroid_impulse_reference_t *refs, const asteroid_t *rocks,
     uint16_t *indices) {

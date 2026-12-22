@@ -1035,6 +1035,7 @@ static void resolve_asteroid_collision_pair(
     float total_mass = mass_a + mass_b;
     float ratio_a = mass_b / total_mass;
     float ratio_b = mass_a / total_mass;
+    vec2 old_a = a->pos, old_b = b->pos;
     a->pos = v2_add(a->pos, v2_scale(normal, overlap * ratio_a));
     b->pos = v2_sub(b->pos, v2_scale(normal, overlap * ratio_b));
     /* Transfer velocity along collision normal. */
@@ -1045,6 +1046,13 @@ static void resolve_asteroid_collision_pair(
         a->vel = v2_sub(a->vel, impulse_a);
         b->vel = v2_add(b->vel, impulse_b);
     }
+    /* Small contacts can fall below the immediate impulse threshold.
+     * Refresh motion for both participants, but skip resting overlaps
+     * whose separation rounded back to the original coordinates. */
+    if (rel_vel < 0.0f || a->pos.x != old_a.x || a->pos.y != old_a.y)
+        a->net_dirty = true;
+    if (rel_vel < 0.0f || b->pos.x != old_b.x || b->pos.y != old_b.y)
+        b->net_dirty = true;
 }
 
 void resolve_asteroid_collisions(

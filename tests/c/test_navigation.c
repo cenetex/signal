@@ -636,6 +636,35 @@ TEST(test_asteroid_physics_density_benchmark) {
     ASSERT(observed != 0u);
 }
 
+TEST(test_asteroid_pair_refreshes_both_contact_participants) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    asteroid_t *a = &w.asteroids[0], *b = &w.asteroids[1];
+    seed_test_asteroid(a, ASTEROID_TIER_M, v2(100, 100), 20);
+    seed_test_asteroid(b, ASTEROID_TIER_M, v2(139, 100), 20);
+    seed_test_asteroid(&w.asteroids[2], ASTEROID_TIER_M, v2(300, 100), 20);
+    spatial_grid_build(&w);
+    asteroid_pair_plan_t plan;
+    ASSERT(asteroid_pair_plan_build(&w, &plan));
+
+    /* Even a resting pair can be pushed apart without any velocity change. */
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(a->net_dirty && b->net_dirty && !w.asteroids[2].net_dirty);
+    ASSERT_EQ_FLOAT(b->pos.x - a->pos.x, 40.0f, 0.001f);
+    a->net_dirty = b->net_dirty = false;
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(!a->net_dirty && !b->net_dirty && !w.asteroids[2].net_dirty);
+
+    /* A gentle impact also changes motion below the impulse send threshold. */
+    a->pos.x += 1.0f;
+    a->vel.x = 2.0f;
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(a->net_dirty && b->net_dirty && !w.asteroids[2].net_dirty);
+    ASSERT_EQ_FLOAT(a->vel.x, 1.0f, 0.001f);
+    ASSERT_EQ_FLOAT(b->vel.x, 1.0f, 0.001f);
+}
+
 TEST(test_asteroid_collision_includes_body_beyond_legacy_slot_budget) {
     WORLD_DECL;
     world_reset(&w);
@@ -1810,6 +1839,7 @@ void register_navigation_nav_tests(void) {
     RUN(test_asteroid_pair_plan_recovers_from_cell_allocation_failure);
     RUN(test_asteroid_pair_plan_static_bound_at_full_adjacent_grid);
     RUN(test_asteroid_physics_density_benchmark);
+    RUN(test_asteroid_pair_refreshes_both_contact_participants);
     RUN(test_asteroid_collision_includes_body_beyond_legacy_slot_budget);
     RUN(test_asteroid_pair_plan_slot_permutation_preserves_complete_state);
     RUN(test_asteroid_pair_plan_anonymous_exact_ties_are_exchangeable);
