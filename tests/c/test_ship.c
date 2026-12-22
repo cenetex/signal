@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "sim_ship.h"
+#include "impact_feedback.h"
 #include "fixpoint.h"
 
 TEST(test_ship_hull_def_miner) {
@@ -294,6 +295,51 @@ TEST(test_ship_boost_curve_uses_deterministic_exp) {
     float expected = 1.6f + 0.4f * fixp_expf(-1.5f);
     ASSERT_EQ_FLOAT(boosted, expected, 0.0001f);
     ASSERT_EQ_FLOAT(ship_boost_thrust_mult(false, 0.5f), 1.0f, 0.0001f);
+}
+
+TEST(test_impact_approach_uses_normal_speed_and_time_of_entry) {
+    collision_warning_t warn = {0};
+    /* Receding, harmless, glancing, tangent, clear miss, too far. */
+    impact_consider_circle(&warn, v2(100, 0), v2(-300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(45, 0), v2(90, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    for (int y = 29; y <= 31; y++)
+        impact_consider_circle(&warn, v2(100, y), v2(300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(350, 0), v2(300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    ASSERT_EQ_FLOAT(warn.damage, 0, 0.001f);
+    impact_consider_circle(&warn, v2(110, 0), v2(200, 0), 30, 1, 10, DEATH_CAUSE_ASTEROID);
+    ASSERT_EQ_FLOAT(warn.seconds, 0.4f, 0.001f);
+    ASSERT_EQ_FLOAT(warn.damage, 10.2f, 0.01f);
+    ASSERT(warn.lethal && warn.direction.x > 0.99f);
+    /* A sooner scrape must not hide a fatal trajectory. */
+    impact_consider_circle(&warn, v2(0, 40), v2(0, 120), 30, 1, 10, DEATH_CAUSE_STATION);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(0, 60), v2(0, 200), 30, 0.7f, 10, DEATH_CAUSE_RAM);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_RAM);
+    ASSERT(warn.direction.y > 0.99f);
+}
+
+TEST(test_impact_corridor_warns_between_end_caps) {
+    collision_warning_t warn = {0};
+    geom_corridor_t arm = {.a = v2(0, 0), .b = v2(300, 0)};
+    impact_consider_corridor(&warn, v2(150, 100), v2(0, -220), 20, 50, &arm);
+    ASSERT_EQ_FLOAT(warn.seconds, (80 - STATION_CORRIDOR_HW) / 220, 0.001f);
+    ASSERT(warn.direction.y < -0.99f && !warn.lethal);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_STATION);
+}
+
+TEST(test_impact_confirmation_upgrades_one_pulse) {
+    impact_feedback_t fx = {0};
+    ASSERT(impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    fx.age = 0.08f;
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 1.0f, true));
+    ASSERT(fx.confirmed);
+    ASSERT_EQ_FLOAT(fx.age, 0.08f, 0.001f);
+    ASSERT_EQ_FLOAT(fx.strength, 1.0f, 0.001f);
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 0.2f, false));
+    fx.age = IMPACT_PULSE_SEC;
+    ASSERT(impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    ASSERT(!fx.confirmed);
 }
 
 TEST(test_ship_circle_pushback_deterministic_reference) {
@@ -645,6 +691,9 @@ void register_ship_tests(void) {
     RUN(test_npc_hull_def);
     RUN(test_npc_tow_uses_embedded_ship_only);
     RUN(test_ship_boost_curve_uses_deterministic_exp);
+    RUN(test_impact_approach_uses_normal_speed_and_time_of_entry);
+    RUN(test_impact_corridor_warns_between_end_caps);
+    RUN(test_impact_confirmation_upgrades_one_pulse);
     RUN(test_ship_circle_pushback_deterministic_reference);
     RUN(test_ship_asteroid_pushback_deterministic_reference);
     RUN(test_ship_corridor_pushback_preserves_tangential_motion);

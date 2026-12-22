@@ -79,7 +79,7 @@ static inline void impact_consider_corridor(collision_warning_t *best, vec2 pos,
  * The server can upgrade a tap to a damaging hit even during cooldown. */
 static inline bool impact_pulse(impact_feedback_t *fx, vec2 direction,
                                 float strength, bool confirmed) {
-    bool recent = fx->strength > 0 && fx->age < 0.22f;
+    bool recent = fx->strength > 0 && fx->age < IMPACT_PULSE_SEC;
     bool same = recent && v2_dot(direction, fx->direction) > 0.65f;
     if (!confirmed && recent && (same || fx->confirmed || fx->age < 0.065f))
         return false;

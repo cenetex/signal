@@ -948,6 +948,18 @@ static void sim_on_upgrade(const sim_event_t *ev) {
     if (ev_is_local(ev)) audio_play_upgrade(&g.audio, ev->upgrade.upgrade);
 }
 
+void client_play_bump(const ship_bump_t *bump) {
+    if (LOCAL_PLAYER.docked || g.death_cinematic.active || !(bump->speed > 0) ||
+        !isfinite(bump->speed) || !(fabsf(v2_len_sq(bump->direction) - 1.0f) < 0.05f)) return;
+    float strength = clampf(bump->speed / 170.0f, 0.22f, 1.0f);
+    if (impact_pulse(&g.impact, bump->direction, strength, false))
+        audio_play_hit_thunk(&g.audio, strength, bump->direction.x);
+}
+
+static void sim_on_bump(const sim_event_t *ev) {
+    if (ev_is_local(ev)) client_play_bump(&ev->bump);
+}
+
 static void sim_on_damage(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
     if (!(ev->damage.amount > 0.0f) || !isfinite(ev->damage.amount)) return;
@@ -965,7 +977,7 @@ static void sim_on_damage(const sim_event_t *ev) {
     float force = sqrtf(ev->damage.amount);
     audio_play_damage(&g.audio, ev->damage.amount);
     if (impact_pulse(&g.impact, direction, clampf(0.5f + force * 0.12f, 0.5f, 1.25f), true))
-        audio_play_hit_thunk(&g.audio);
+        audio_play_hit_thunk(&g.audio, g.impact.strength, direction.x);
     g.screen_shake = fmaxf(g.screen_shake, fminf(16.0f, force * 2.0f));
     int amount = (int)lroundf(ev->damage.amount);
     if (amount > 0) spawn_damage_fx(&origin, amount);
@@ -1490,6 +1502,7 @@ static const sim_event_handler_fn k_sim_event_handlers[SIM_EVENT_COUNT] = {
     [SIM_EVENT_REPAIR]             = sim_on_repair,
     [SIM_EVENT_UPGRADE]            = sim_on_upgrade,
     [SIM_EVENT_DAMAGE]             = sim_on_damage,
+    [SIM_EVENT_BUMP]               = sim_on_bump,
     [SIM_EVENT_CONTRACT_COMPLETE]  = sim_on_contract_complete,
     [SIM_EVENT_SCAFFOLD_READY]     = sim_on_scaffold_ready,
     [SIM_EVENT_OUTPOST_PLACED]     = sim_on_outpost_placed,

@@ -1878,6 +1878,7 @@ typedef enum {
     SIM_EVENT_ORDER_REJECTED,
     SIM_EVENT_NPC_KILL,
     SIM_EVENT_OPERATOR_POST,  /* Station operator (persona) authored message: e.g., motd */
+    SIM_EVENT_BUMP,         /* optional owner-only contact, separate from damage */
     SIM_EVENT_COUNT,        /* sentinel — keep last; sized for dispatch tables */
 } sim_event_type_t;
 
@@ -1892,6 +1893,12 @@ typedef enum {
     DEATH_CAUSE_STATION     = 4,  /* corridor / module crush */
     DEATH_CAUSE_SELF        = 5,  /* X-key reset / self-destruct */
 } death_cause_t;
+
+typedef struct {
+    vec2 direction;
+    float speed;
+    uint8_t cause;
+} ship_bump_t;
 
 typedef enum {
     HAIL_DECISION_MODE_NONE = 0,
@@ -1925,6 +1932,7 @@ typedef struct {
             uint8_t cause;
             bool fatal;
         } damage;
+        ship_bump_t bump;
         /* SIM_EVENT_SELL: a physical handoff or smelt payout. grade is
          * mining_grade_t; base_cr is the ordinary value and bonus_cr is the
          * extra multiplier value. by_contract colors contract payouts.

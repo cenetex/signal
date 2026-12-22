@@ -923,8 +923,10 @@ typedef struct {
     ownership_quarantine_t ownership_quarantine;
     uint16_t next_delivery_shipment_id;
     bool player_only_mode;
-    /* Scratch for one forward prediction step. Never saved or broadcast. */
-    struct { vec2 direction; float speed; uint8_t cause; } predicted_bump;
+    /* Per-step presentation only. Keep cosmetic contacts out of the
+     * bounded gameplay event buffer. A negative speed means hull damage
+     * already supplies the feedback for this pilot this tick. */
+    ship_bump_t bumps[MAX_PLAYERS];
     uint32_t next_fracture_id;
     belt_field_t belt;
     spatial_grid_t asteroid_grid;

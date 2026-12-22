@@ -7993,6 +7993,7 @@ static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     case SIM_EVENT_REPAIR:
     case SIM_EVENT_UPGRADE:
     case SIM_EVENT_DAMAGE:
+    case SIM_EVENT_BUMP:
     case SIM_EVENT_OUTPOST_PLACED:
     case SIM_EVENT_SIGNAL_LOST:
     case SIM_EVENT_CONTRACT_COMPLETE:
@@ -8026,6 +8027,12 @@ static inline void serialize_event_record(uint8_t *p,
         break;
     case SIM_EVENT_UPGRADE:
         p[2] = (uint8_t)ev->upgrade.upgrade;
+        break;
+    case SIM_EVENT_BUMP:
+        write_f32_le(&p[2], ev->bump.speed);
+        write_f32_le(&p[6], ev->bump.direction.x);
+        write_f32_le(&p[10], ev->bump.direction.y);
+        p[14] = ev->bump.cause;
         break;
     case SIM_EVENT_DAMAGE:
         write_f32_le(&p[2],  ev->damage.amount);
@@ -8212,6 +8219,19 @@ static inline void serialize_event_record_v2(
     serialize_event_record(legacy, ev);
     memcpy(&p[NET_EVENT_V2_PAYLOAD_OFFSET], &legacy[2],
            NET_EVENT_V2_PAYLOAD_SIZE);
+}
+
+/* Older clients reject an entire event batch on an unknown tag. Keep
+ * the optional contact in its own packet so gameplay still arrives. */
+static inline int serialize_owner_bump_v2(uint8_t *buf, const world_t *w, int slot) {
+    if ((unsigned)slot >= MAX_PLAYERS || !(w->bumps[slot].speed > 0)) return 0;
+    sim_event_t ev = {
+        .type = SIM_EVENT_BUMP, .player_id = slot, .bump = w->bumps[slot],
+    };
+    buf[0] = NET_MSG_EVENTS_V2;
+    buf[1] = 1;
+    serialize_event_record_v2(buf + NET_EVENT_V2_HEADER_SIZE, &ev);
+    return NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE;
 }
 
 static inline int serialize_events_v2(uint8_t *buf,

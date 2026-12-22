@@ -8474,6 +8474,14 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
         for (int e = 0; e < world.events.count; e++)
             srv_dispatch_sim_event(&world.events.events[e]);
         send_sim_events_to_recipients(&world.events);
+        for (int p = 0; p < MAX_PLAYERS; p++) {
+            server_player_t *sp = &world.players[p];
+            if (world.bumps[p].speed <= 0 || !server_player_is_gameplay_ready(sp) ||
+                !sp->connection->conn) continue;
+            uint8_t packet[NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE];
+            int len = serialize_owner_bump_v2(packet, &world, p);
+            if (len > 0) ws_send(sp->connection->conn, packet, (size_t)len);
+        }
         send_pending_action_results(&world.events);
         broadcast_fracture_updates();
         *sim_accum -= SIM_DT;

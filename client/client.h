@@ -19,6 +19,8 @@
 #include "asteroid.h"
 #include "game_sim.h"
 #include "impact_feedback.h"
+
+void client_play_bump(const ship_bump_t *bump);
 #include "local_server.h"
 #include "net.h"
 #include "net_latency.h"
