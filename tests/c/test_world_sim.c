@@ -6948,8 +6948,27 @@ TEST(test_helios_distress_requires_a_real_blocked_freight_run) {
     corridor_on_fracture(&w, 0, 1);
     ASSERT_EQ_INT(w.gull.rescues, 0);
     ASSERT(call->active && npc->rescue_contract_tag);
+
+    /* The tug brakes under an effective cutting beam without touching
+     * cargo or skipping ahead. A claim with no hit still permits flight. */
+    nav_path_t *path = nav_npc_path(tug);
+    *path = (nav_path_t){.age = 0.125f};
+    npc->ship->vel = v2(10, 0);
+    pilot->hover_asteroid = 0;
+    pilot->beam_active = true;
+    pilot->beam_hit = true;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(npc->input.thrust, -1.0f, 0.001f);
+    ASSERT(v2_len_sq(npc->ship->vel) < 100.0f);
+    ASSERT_EQ_FLOAT(path->age, 0.125f, 0.001f);
+    ASSERT_EQ_INT(npc->ship->manifest.count, 1);
+    ASSERT_EQ_INT(w.gull.rescues, 0);
+    pilot->beam_hit = false;
+    step_npc_ships(&w, SIM_DT);
+    ASSERT(path->age != 0.125f);
     w.events.count = 0;
     fracture_asteroid(&w, 0, v2(0, 1), pilot->id);
+    ASSERT(path->age > 5.0f);
     ASSERT_EQ_INT(w.gull.rescues, 1);
     ASSERT_EQ_INT(w.gull.count, 1);
     ASSERT(!memcmp(w.gull.pilots[0], pilot->pubkey, sizeof(pilot->pubkey)));
@@ -8699,6 +8718,14 @@ TEST(test_hauler_distress_requires_sustained_stall) {
         }
     }
     ASSERT(posted);
+    /* Seven seconds elapsed. The first scan consumed six seconds.
+     * A lost contract should not cause a scan on every following tick. */
+    memset(w.contracts, 0, sizeof(w.contracts));
+    generate_npc_distress_contracts(&w, 4.0f);
+    ASSERT(!w.contracts[0].active);
+    generate_npc_distress_contracts(&w, 1.0f);
+    ASSERT(w.contracts[0].active);
+    ASSERT_EQ_INT(w.contracts[0].target_index, blocker);
 }
 
 TEST(test_hauler_docks_when_reaching_station_lane) {
@@ -14294,6 +14321,67 @@ TEST(test_npc_mining_drops_state_when_target_out_of_cone) {
     ASSERT_EQ_INT(npc->state, NPC_STATE_TRAVEL_TO_ASTEROID);
 }
 
+TEST(test_miner_skips_claimed_rock_and_recovers_usable_shard) {
+    WORLD_DECL;
+    world_reset(&w);
+    for (int n = 1; n < MAX_NPC_SHIPS; n++) w.npc_ships[n].active = false;
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    memset(w.contracts, 0, sizeof(w.contracts));
+    npc_ship_t *npc = &w.npc_ships[0];
+    npc->active = true;
+    npc->role = NPC_ROLE_MINER;
+    npc->home_station = npc->dest_station = 0;
+    npc->ship->hull_class = HULL_CLASS_NPC_MINER;
+    npc->ship->hull = 100;
+    npc->ship->pos = v2_add(w.stations[0].pos, v2(900, 900));
+    npc->ship->vel = v2(0, 0);
+    npc->ship->angle = 0;
+    npc->state = NPC_STATE_DOCKED;
+    npc->state_timer = 0;
+    npc->target_asteroid = -1;
+    npc_clear_towed_fragment(npc);
+    rebuild_characters_from_npcs(&w);
+    int far_slot = MAX_ASTEROIDS - 1;
+    w.asteroids[0] = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_M, .commodity = COMMODITY_FERRITE_ORE,
+        .radius = 25, .pos = v2_add(npc->ship->pos, v2(140, 0)), .hp = 10, .max_hp = 10,
+        .rock_pub = {0x33}
+    };
+    w.asteroids[far_slot] = w.asteroids[0];
+    w.asteroids[far_slot].rock_pub[0] = 0x34;
+    w.asteroids[far_slot].pos = v2_add(npc->ship->pos, v2(300, 0));
+    server_player_t *pilot = &w.players[0];
+    pilot->id = 0;
+    player_init_ship(pilot, &w);
+    actor_principal_t owner;
+    ASSERT(test_make_verified_player_principal(pilot, 0x42, &owner));
+    contract_t *job = &w.contracts[0];
+    *job = (contract_t){.active = true, .action = CONTRACT_FRACTURE, .claimed_by = -1,
+                         .target_index = 0, .target_pub = {0x33}};
+    ASSERT(contract_ownership_try_claim_player(job, &w, 0));
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->target_asteroid, far_slot);
+    ASSERT(contract_ownership_matches_player(job, &w, 0));
+
+    /* A closer shard is already smelting. The miner should bring home
+     * a free one immediately instead of failing its first attachment. */
+    npc->state = NPC_STATE_MINING;
+    npc->ship->angle = 0;
+    w.asteroids[far_slot].pos = v2_add(npc->ship->pos, v2(100, 0));
+    w.asteroids[far_slot].hp = 0.001f;
+    w.asteroids[1] = (asteroid_t){
+        .active = true, .tier = ASTEROID_TIER_S, .commodity = COMMODITY_FERRITE_ORE,
+        .radius = 10, .pos = v2_add(npc->ship->pos, v2(-40, 0)), .smelt_progress = 0.5f,
+    };
+    w.asteroids[2] = w.asteroids[1];
+    w.asteroids[2].smelt_progress = 0;
+    w.asteroids[2].pos = v2_add(npc->ship->pos, v2(-60, 0));
+    step_npc_ships(&w, SIM_DT);
+    ASSERT_EQ_INT(npc->state, NPC_STATE_RETURN_TO_STATION);
+    ASSERT(npc_towed_fragment_index(npc) >= 2);
+    ASSERT(!asteroid_has_tractor(&w.asteroids[1]));
+}
+
 TEST(test_npc_miner_does_not_claim_fragment_outside_tractor_range) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
@@ -14554,6 +14642,7 @@ void register_world_sim_basic_tests(void) {
     RUN(test_mining_beam_step_rejects_target_beyond_surface_range);
     RUN(test_mining_beam_step_rejects_off_axis_target);
     RUN(test_npc_mining_drops_state_when_target_out_of_cone);
+    RUN(test_miner_skips_claimed_rock_and_recovers_usable_shard);
     RUN(test_npc_miner_does_not_claim_fragment_outside_tractor_range);
     RUN(test_npc_miner_drops_fragment_when_tow_band_snaps);
     RUN(test_world_network_writes_persist);
