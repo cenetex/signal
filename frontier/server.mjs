@@ -7,39 +7,73 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { DT, createWorld, addPlayer, removePlayer, step } from './sim.mjs';
+import { DT, createWorld, ensureFrontier, addPlayer, removePlayer, step } from './sim.mjs';
 
 const MAX_PILOTS = 8;
+const MAX_DORMANT = 128;
 const FRAME_MS = DT * 1000;
 const assets = new Map([
   ['index.html', 'text/html'], ['styles.css', 'text/css'],
-  ...['game', 'sim', 'paint', 'audio'].map(name => [name + '.mjs', 'text/javascript']),
+  ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage'].map(name => [name + '.mjs', 'text/javascript']),
 ]);
 const digest = token => createHash('sha256').update(token).digest('hex');
 
+// Keep the ledger identity separate from the hull. Uncrewed ships must
+// release cargo and capacity, but a pilot's work belongs to their token.
+function profile({ id, name, credits, fit, bonds }) {
+  return { id, name, credits, fit: fit ?? null, ...(bonds && { bonds }) };
+}
+
+function callsign(request, world, archive) {
+  const used = new Set([...world.players, ...world.npcs, ...archive.values()].map(p => p.name.toUpperCase()));
+  const base = request.replace(/[^a-z0-9 _-]/gi, '').trim().slice(0, 16).trim() || 'Pilot';
+  let name = base;
+  for (let n = 2; used.has(name.toUpperCase()); n++) {
+    const suffix = '-' + n;
+    name = base.slice(0, 16 - suffix.length) + suffix;
+  }
+  return name;
+}
+
 function load(saveFile, graceMs) {
-  const sessions = new Map();
+  const sessions = new Map(), archive = new Map();
   if (saveFile) {
     let raw;
     try { raw = readFileSync(saveFile, 'utf8'); }
     catch (err) { if (err.code !== 'ENOENT') throw err; }
     if (raw !== undefined) {
       // A corrupt save must never get silently overwritten by a fresh sector.
-      const { version, world, pilots } = JSON.parse(raw);
-      if (version !== 1 || !Number.isSafeInteger(world?.tick) ||
+      const { version, world, pilots, dormant } = JSON.parse(raw);
+      if ((version !== 1 && version !== 2) || !Number.isSafeInteger(world?.tick) ||
+          (version === 2 && (!Array.isArray(dormant) || dormant.length > MAX_DORMANT)) ||
           !['players', 'stations', 'rocks', 'npcs', 'events'].every(k => Array.isArray(world[k])) ||
           !Array.isArray(pilots) || pilots.length !== world.players.length) {
         throw new Error('Invalid frontier save');
       }
+      const ids = new Set();
+      function register(key, id) {
+        if (!/^[0-9a-f]{64}$/.test(key) || typeof id !== 'string' || !id ||
+            sessions.has(key) || archive.has(key) || ids.has(id))
+          throw new Error('Duplicate or invalid saved identity');
+        ids.add(id);
+      }
       for (const { key, id, lastSeen } of pilots) {
-        if (!world.players.some(p => p.id === id) || sessions.has(key) || !Number.isFinite(lastSeen))
-          throw new Error('Invalid saved pilot');
+        register(key, id);
+        const player = world.players.find(p => p.id === id);
+        if (!player || !Number.isFinite(lastSeen)) throw new Error('Invalid saved pilot');
+        delete player.controls;
         sessions.set(key, { id, until: lastSeen + graceMs });
       }
-      return { world, sessions };
+      if (version === 2) for (const entry of dormant) {
+        register(entry.key, entry.id);
+        if (typeof entry.name !== 'string' || !Number.isFinite(entry.credits) ||
+            ![null, 'winch', 'shield'].includes(entry.fit)) throw new Error('Invalid saved profile');
+        archive.set(entry.key, profile(entry));
+      }
+      return { world: ensureFrontier(world), sessions, archive };
     }
   }
-  return { world: createWorld(), sessions };
+  return { world: createWorld(), sessions, archive };
 }
 
 function validInput(m, previous) {
@@ -50,7 +84,7 @@ function validInput(m, previous) {
 }
 
 export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
-  const { world, sessions } = load(saveFile, graceMs);
+  const { world, sessions, archive } = load(saveFile, graceMs);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 512, perMessageDeflate: false });
   const server = httpServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -86,7 +120,8 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
       key, id: s.id, lastSeen: s.ws ? Date.now() : s.until - graceMs,
     }));
     // Copy at the tick boundary. Never expose resume tokens in state packets.
-    const data = JSON.stringify({ version: 1, world, pilots });
+    const dormant = Array.from(archive, ([key, record]) => ({ key, ...record }));
+    const data = JSON.stringify({ version: 2, world, pilots, dormant });
     dirty = false;
     writing = writing.catch(() => {}).then(async () => {
       await mkdir(dirname(saveFile), { recursive: true });
@@ -100,17 +135,30 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
   }
 
   function expire() {
+    const now = Date.now();
     for (const [key, s] of sessions) {
-      if (s.ws || s.until > Date.now()) continue;
+      if (s.ws || s.until > now) continue;
+      archive.set(key, profile(world.players.find(p => p.id === s.id)));
+      if (archive.size > MAX_DORMANT) archive.delete(archive.keys().next().value);
       removePlayer(world, s.id);
       sessions.delete(key);
       dirty = true;
     }
   }
 
-  function snapshot(s, json) {
-    if (s.ws?.readyState === WebSocket.OPEN && s.ws.bufferedAmount < 128 * 1024)
+  // Cache at most two encodings per broadcast. A late joiner and a slow
+  // client that skipped a revision both need a full chronicle before deltas.
+  function snapshot(recipients) {
+    const version = world.chronicleVersion;
+    let full, partial;
+    for (const s of recipients) {
+      if (s.ws?.readyState !== WebSocket.OPEN || s.ws.bufferedAmount >= 128 * 1024) continue;
+      const json = version > 0 && s.sentVersion === version
+        ? (partial ??= JSON.stringify({ ...world, history: undefined }))
+        : (full ??= JSON.stringify(world));
       s.ws.send(`{"type":"state","ack":${s.ack},"world":${json}}`);
+      s.sentVersion = version;
+    }
   }
 
   sockets.on('connection', ws => {
@@ -147,21 +195,26 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
         if (m?.type !== 'join' || typeof m.name !== 'string' ||
             (m.token != null && typeof m.token !== 'string')) return reject('Expected join');
         expire();
-        const prior = m.token && sessions.get(digest(m.token));
+        const key = m.token && digest(m.token);
+        const prior = sessions.get(key);
+        const record = archive.get(key);
         if (prior?.ws) return reject('Pilot already connected');
         if (!prior && sessions.size >= MAX_PILOTS) return reject('Sector full');
-        const token = prior ? m.token : randomBytes(32).toString('base64url');
-        const id = prior ? prior.id : randomBytes(8).toString('hex');
+        const token = prior || record ? m.token : randomBytes(32).toString('base64url');
+        const id = prior?.id ?? record?.id ?? randomBytes(8).toString('hex');
         if (!prior) {
-          const name = m.name.replace(/[^a-z0-9 _-]/gi, '').trim().slice(0, 16);
-          addPlayer(world, id, name || 'Pilot');
+          const player = addPlayer(world, id, record?.name ?? callsign(m.name, world, archive));
+          if (record) {
+            Object.assign(player, record);
+            archive.delete(key);
+          }
         }
         clearTimeout(joinTimeout);
         session = { ws, id, ack: 0, seq: 0, pending: [], input: null, lastInput: now };
         sessions.set(digest(token), session);
         dirty = true;
-        ws.send(JSON.stringify({ type: 'welcome', id, token, resumed: !!prior }));
-        return snapshot(session, JSON.stringify(world));
+        ws.send(JSON.stringify({ type: 'welcome', id, token, resumed: !!(prior || record), reclaimed: !!record }));
+        return snapshot([session]);
       }
       if (!validInput(m, session.seq)) return reject('Invalid controls');
       const scale = Math.max(1, Math.hypot(m.x, m.y));
@@ -198,10 +251,7 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
     }
     step(world, inputs);
     dirty = true;
-    if (world.tick % 4 === 0) {
-      const json = JSON.stringify(world);
-      for (const s of sessions.values()) snapshot(s, json);
-    }
+    if (world.tick % 4 === 0) snapshot(sessions.values());
   }
   let lastFrame = performance.now(), elapsed = 0;
   const clock = setInterval(() => {

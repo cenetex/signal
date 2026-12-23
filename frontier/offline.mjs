@@ -1,12 +1,15 @@
-// Inline only the four browser modules and stylesheet. Each data URL keeps
-// its ES module scope, so no bundler or external requests are needed.
+// Keep the browser-only module graph self-contained. Data URLs preserve
+// module scope without depending on a bundler, file server or CDN.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const source = name => readFileSync(new URL(name, import.meta.url), 'utf8');
+function inline(name) {
+  return source(name).replace(/from '\.\/([a-z]+\.mjs)'/g, (_, dependency) =>
+    "from 'data:text/javascript;base64," + Buffer.from(inline(dependency)).toString('base64') + "'");
+}
 export function offlinePage() {
-  const js = source('game.mjs').replace(/from '\.\/(sim|paint|audio)\.mjs'/g, (_, name) =>
-    "from 'data:text/javascript;base64," + Buffer.from(source(name+'.mjs')).toString('base64') + "'");
+  const js = inline('game.mjs');
   return source('index.html')
     .replace('<link rel="stylesheet" href="./styles.css">', () => '<style>'+source('styles.css')+'</style>')
     .replace('<script type="module" src="./game.mjs"></script>', () => '<script type="module">'+js+'</script>');

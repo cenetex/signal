@@ -1,8 +1,11 @@
+import { remember } from './memory.mjs'
+
 // The only clock is step(). A JSON snapshot contains everything required to
 // continue a sector, including the ore generator and button-edge state.
 export const DT = 1 / 60
 export const REACH = 175
 export const INTAKE = 92
+export const SURVEY = 180
 export const FIT_COST = 40
 export const reach = p => p.fit === 'winch' ? 265 : REACH
 const TAU = Math.PI * 2
@@ -27,14 +30,52 @@ function spawn(w, kind, x, y, r) {
   return rock
 }
 
-function event(w, type, at, text, actor, angle = 0, power = 1) {
+function event(w, type, at, text, actor, angle = 0, power = 1, details = {}) {
   w.events.push({ id: ++w.serial, tick: w.tick, type, x: at.x, y: at.y,
-    text, playerId: actor.id, angle, power })
+    text, playerId: actor.id, angle, power, ...details })
+  remember(w, w.events.at(-1), actor)
   if (w.events.length > 24) w.events.shift()
 }
 
 function relay(name, x, y, online = false) {
   return { id: name.split(' ')[0], name, x, y, r: online ? 60 : 46, online, range: 920 }
+}
+
+// Keep the original relay list stable. A beacon can transmit and its dock
+// can repair hulls before the site is a commissioned station.
+export function ensureFrontier(w) {
+  w.history ??= []
+  w.chronicleVersion ??= 0
+  w.sites ??= [
+    { ...relay('Haven', 1190, -1020), id: 'haven', owner: 'npc1', parent: 1 },
+    { ...relay('Farwatch', 2720, 660), id: 'farwatch', owner: 'npc2', parent: 3 }
+  ].map(site => ({ ...site, discovered: false, built: 0, stock: 0 }))
+  for (const n of w.npcs) n.job ??= n.distress ? 'Await rescue' : 'Survey belt'
+  return w
+}
+
+export function orePrice(site, player) {
+  const trust = player?.bonds?.[site.owner]?.trust ?? 0
+  return Math.max(12, 36 - 6 * site.stock) + 2 * trust
+}
+
+function survey(w, p) {
+  for (const site of w.sites) {
+    if (site.discovered || !w.stations[site.parent].online || distance(p, site) > SURVEY) continue
+    site.discovered = true
+    p.credits += 20
+    event(w, 'discovery', site, site.name + ' surveyed  +20', p, 0, 1, { siteId: site.id })
+    // A wreck exposes a local seam. The material still needs to be mined
+    // and carried back to the parent ring's press.
+    const parent = w.stations[site.parent]
+    const side = bearing(parent, site) + Math.PI / 2
+    for (const t of [0.4, 0.64]) {
+      const x = parent.x + t * (site.x - parent.x) + Math.cos(side) * 130
+      const y = parent.y + t * (site.y - parent.y) + Math.sin(side) * 130
+      if (![...w.players, ...w.npcs, ...w.rocks].some(a => distance(a, { x, y }) < a.r + 95))
+        spawn(w, 'rock', x, y, 29)
+    }
+  }
 }
 
 function ship(id, name, x, y) {
@@ -62,7 +103,7 @@ export function createWorld(seed = 7) {
     const a = spawn(w, 'rock', x, y, 23 + Math.floor(random(w) * 21))
     a.angle = random(w) * TAU
   }
-  return w
+  return ensureFrontier(w)
 }
 
 export function addPlayer(w, id, name) {
@@ -110,7 +151,8 @@ function split(w, rock, actor) {
 function latch(w, p, item) {
   p.tow = item.id
   p.beam = null
-  event(w, 'tow', item, item.kind === 'coil' ? 'Relay coil locked' : 'Ferrite locked', p)
+  const label = item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : 'Ferrite'
+  event(w, 'tow', item, label + ' locked', p)
 }
 
 function release(w, p, item) {
@@ -121,7 +163,7 @@ function release(w, p, item) {
   item.owner = p.id
   item.flight = ore ? 75 : 12
   p.tow = null
-  event(w, 'throw', item, ore ? 'Ferrite away' : 'Relay coil released', p, p.angle)
+  event(w, 'throw', item, ore ? 'Ferrite away' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
 }
 
 function tool(w, p, down) {
@@ -153,7 +195,7 @@ function refit(w, p, request) {
   if (choice === p.fitPressed) return
   p.fitPressed = choice
   if (!choice || p.fit === choice || !w.stage || p.credits < FIT_COST) return
-  if (!w.stations.some(s => s.online && distance(p, s) <= INTAKE)) return
+  if (![...w.stations, ...w.sites].some(s => s.online && distance(p, s) <= INTAKE)) return
   p.credits -= FIT_COST
   p.fit = choice
   event(w, 'fit', p, (choice === 'winch' ? 'Winch' : 'Shield') + ' fitted  −' + FIT_COST, p)
@@ -167,8 +209,14 @@ function fly(w, p, input) {
       d = distance(p, s)
     }
   }
+  for (const site of w.sites) {
+    if (site.built && distance(p, site) < d) {
+      home = site
+      d = distance(p, site)
+    }
+  }
   p.signal = limit((home.range - d) / 410, 1)
-  if (d <= INTAKE) p.hull = Math.min(100, p.hull + 18 * DT)
+  if (d <= INTAKE && (home.online || home.built >= 2)) p.hull = Math.min(100, p.hull + 18 * DT)
   const x = Number.isFinite(input.x) ? limit(input.x + 1, 2) - 1 : 0
   const y = Number.isFinite(input.y) ? limit(input.y + 1, 2) - 1 : 0
   const magnitude = Math.hypot(x, y)
@@ -194,25 +242,70 @@ function fly(w, p, input) {
   p.y += p.vy * DT
 }
 
-// FINCH surveys the belt. Once rescued GULL-7 recovers loose ore for the
-// next link, using the same tow and smelter as a human pilot.
+function needsFrame(w, site) {
+  return site.built + w.rocks.filter(r => r.siteId === site.id).length < 3
+}
+
+function pilotNearby(w, r) {
+  return w.players.some(p => !p.respawn && !p.tow && distance(p, r) <= reach(p))
+}
+
+function salvage(w, p, center, radius, priority) {
+  let nearest
+  for (const r of w.rocks) {
+    if (r.kind !== 'ore' || r.flight || claimed(w, r) || distance(center, r) > radius) continue
+    if (priority && pilotNearby(w, r)) continue
+    if (!nearest || distance(p, r) < distance(p, nearest)) nearest = r
+  }
+  return nearest
+}
+
+// Founders use the same physical handoffs as pilots. Give pilots the first
+// six seconds on every new frame and first refusal within grapple range.
 function autopilot(w, p) {
   const depot = w.stations[0]
-  let goal
-  if (p.tow) goal = depot
-  else if (p.id === 'npc1' && w.need && w.stock < w.need) {
-    for (const r of w.rocks) {
-      if (r.kind !== 'ore' || r.flight || claimed(w, r) || distance(depot, r) > 880) continue
-      if (!goal || distance(p, r) < distance(p, goal)) goal = r
+  const site = w.sites.find(s => s.owner === p.id && s.discovered)
+  const parent = site && w.stations[site.parent]
+  let goal, destination
+  if (p.tow) {
+    goal = site && p.route === site.id ? site : parent && p.route === parent.id ? parent : depot
+    // A pilot may have filled the last press slot en route. Carry the
+    // surplus onward to supply the market as soon as it opens.
+    if (parent && goal === parent && !needsFrame(w, site)) {
+      if (site.online) p.route = site.id
+      goal = site
     }
+    p.job = 'Deliver to ' + goal.name
+  } else {
+    if (site?.contributed) {
+      goal = w.rocks.find(r => r.siteId === site.id && !r.flight && r.available <= w.tick &&
+        !claimed(w, r) && !pilotNearby(w, r))
+      if (goal) {
+        p.job = 'Collect frame'
+        destination = site
+      }
+    }
+    // Keep GULL-7's original supply line running until the main chain is lit.
+    if (!goal && p.id === 'npc1' && w.need && w.stock < w.need) {
+      goal = salvage(w, p, depot, 880, !!site)
+      destination = depot
+    }
+    if (site && !goal && (site.online ? site.stock < 3 : needsFrame(w, site))) {
+      goal = salvage(w, p, parent, parent.range + 90, true)
+      destination = site.online ? site : parent
+    }
+    if (goal?.kind === 'ore') p.job = 'Salvage ferrite'
     if (goal && distance(p, goal) < 90) {
       latch(w, p, goal)
-      goal = depot
+      p.route = destination.id
+      goal = destination
+      p.job = 'Deliver to ' + goal.name
     }
   }
   if (!goal) {
     const phase = w.tick * DT * 0.32 + (p.id === 'npc1' ? 0 : Math.PI)
-    const anchor = p.id === 'npc1' ? w.stations[1] : depot
+    const anchor = site?.online ? site : parent ?? (p.id === 'npc1' ? w.stations[1] : depot)
+    p.job = site ? 'Survey ' + site.name : 'Survey belt'
     goal = { x: anchor.x + 440 * Math.cos(phase), y: anchor.y + 340 * Math.sin(phase) }
   }
   let x = goal.x - p.x, y = goal.y - p.y
@@ -229,7 +322,8 @@ function autopilot(w, p) {
       break
     }
   }
-  fly(w, p, { x: x * 0.36, y: y * 0.36 })
+  const throttle = goal === site ? 0.57 : 0.36
+  fly(w, p, { x: x * throttle, y: y * throttle })
 }
 
 function drift(w, r) {
@@ -241,9 +335,9 @@ function drift(w, r) {
     r.vy += (ship.y - r.y) * force - r.vy * 11 * DT
   } else if (r.flight) {
     if (--r.flight === 0) delete r.owner
-  } else if (r.kind === 'coil') {
-    // A disconnected or wrecked tug never strands the only relay coil.
-    const home = w.stations[0]
+  } else if (r.kind === 'coil' || r.kind === 'frame') {
+    // A wrecked tug never strands the only part on the far side of the sector.
+    const home = w.stations[w.sites.find(s => s.id === r.siteId)?.parent ?? 0]
     const d = Math.max(1, distance(r, home))
     const pull = limit(d - 88, 150) * DT / d
     r.vx += (home.x - r.x) * pull - r.vx * DT
@@ -258,9 +352,56 @@ function drift(w, r) {
   r.angle += DT * (r.kind === 'rock' ? 0.08 : 0.8)
 }
 
+function frontierHandoff(w, p, item) {
+  for (const site of w.sites) {
+    if (!site.discovered) continue
+    const parent = w.stations[site.parent]
+    const details = { siteId: site.id }
+    if (item.kind === 'frame' && item.siteId === site.id && distance(item, site) <= INTAKE) {
+      if (w.players.includes(p)) site.contributed = true
+      site.built++
+      site.online = site.built === 3
+      p.credits += 30
+      const service = ['Beacon online', 'Dock online', 'Market online'][site.built - 1]
+      event(w, 'build', site, site.name + '  /  ' + service + '  +30', p, 0, 1, details)
+      if (site.online) event(w, 'founded', site, site.name + ' commissioned', p, 0, 1, details)
+      return true
+    }
+    if (item.kind !== 'ore') continue
+    if (site.online && distance(item, site) <= INTAKE) {
+      const payout = orePrice(site, p)
+      if (!site.stock) site.consumeAt = w.tick + 1800
+      site.stock++
+      p.credits += payout
+      event(w, 'trade', site, site.name + '  /  Ferrite  +' + payout, p, 0, 1, details)
+      return true
+    }
+    if (!site.online && distance(item, parent) <= INTAKE && needsFrame(w, site)) {
+      // The three physical slots include in-transit and dropped frames.
+      const angle = bearing(parent, site)
+      const frame = spawn(w, 'frame', parent.x + 76 * Math.cos(angle),
+        parent.y + 76 * Math.sin(angle), 16)
+      if (w.players.includes(p)) site.contributed = true
+      frame.siteId = site.id
+      frame.available = w.tick + 360
+      p.credits += 12
+      event(w, 'fabrication', parent, site.name + ' frame ready  +12', p, 0, 1, details)
+      return true
+    }
+  }
+  return false
+}
+
 function handoff(w, p) {
   const item = cargo(w, p.tow)
   if (!item) return
+  if (frontierHandoff(w, p, item)) {
+    w.rocks.splice(w.rocks.indexOf(item), 1)
+    p.tow = null
+    if (item.kind === 'ore') w.delivered++
+    return
+  }
+  if (item.kind === 'frame') return
   const coil = item.kind === 'coil'
   const home = w.stations[0]
   const station = coil ? w.stations[w.stage + 1] : home
@@ -286,6 +427,7 @@ function handoff(w, p) {
   const gull = w.npcs[0]
   if (gull.distress) {
     gull.distress = false
+    gull.job = 'Return to Prospect'
     event(w, 'rescue', gull, 'GULL-7  /  Signal restored. Heading home.', p)
   }
 }
@@ -335,6 +477,7 @@ function contact(w, p, a) {
   const kick = Math.min(265, speed * 1.28)
   p.vx -= nx * kick
   p.vy -= ny * kick
+  const source = a.flight ? { throwerId: a.owner } : {}
   if (a.flight) {
     a.flight = 0
     delete a.owner
@@ -349,14 +492,14 @@ function contact(w, p, a) {
   if (!loss && w.tick < (p.nextBump ?? 0)) return
   p.nextBump = w.tick + 12
   p.hull = Math.max(0, p.hull - loss)
-  event(w, loss ? 'hit' : 'bump', p, loss ? 'Hull −' + loss : '', p, angle, Math.min(speed / 250, 1))
+  event(w, loss ? 'hit' : 'bump', p, loss ? 'Hull −' + loss : '', p, angle, Math.min(speed / 250, 1), source)
   if (loss) p.grace = 25
   if (!p.hull) {
     p.respawn = 2
     p.beam = p.tow = null
     p.thrust = false
     p.vx = p.vy = 0
-    event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown ferrite', p, angle)
+    event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown ferrite', p, angle, 1, source)
   }
 }
 
@@ -386,7 +529,8 @@ function bump(w, a, b) {
 // inaccessible loose ore bounds snapshots even after long multiplayer runs.
 function replenish(w, ships) {
   w.rocks = w.rocks.filter(a => a.kind !== 'ore' || a.flight || claimed(w, a)
-    || w.stations.some(s => s.online && distance(a, s) < s.range + 300))
+    || w.stations.some(s => s.online && distance(a, s) < s.range + 300)
+    || w.sites.some(s => s.built && distance(a, s) < s.range + 300))
   if (w.rocks.length >= 27 || w.rocks.filter(a => a.kind === 'rock').length >= 17) return
   const angle = random(w) * TAU, radius = 245 + 460 * random(w)
   const pos = { x: radius * Math.cos(angle), y: radius * Math.sin(angle) }
@@ -396,7 +540,13 @@ function replenish(w, ships) {
 }
 
 export function step(w, inputs = {}) {
+  if (!w.sites) ensureFrontier(w)
   w.tick++
+  for (const site of w.sites) {
+    if (!site.online || !site.stock || w.tick < site.consumeAt) continue
+    site.stock--
+    site.consumeAt = w.tick + 1800
+  }
   const ships = [...w.players, ...w.npcs]
   for (const p of ships) {
     if (p.distress) continue
@@ -416,6 +566,7 @@ export function step(w, inputs = {}) {
       const input = inputs[p.id] || {}
       refit(w, p, input.fit)
       fly(w, p, input)
+      survey(w, p)
       tool(w, p, Boolean(input.action))
     }
   }

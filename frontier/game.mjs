@@ -1,4 +1,5 @@
-import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST } from './sim.mjs';
+import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY } from './sim.mjs';
+import { broadcast, dispatch, moduleName, project } from './pilotage.mjs';
 import { paint } from './paint.mjs';
 import { radio } from './audio.mjs';
 
@@ -10,6 +11,9 @@ const touch = matchMedia('(pointer:coarse),(max-width:660px)');
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
 const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
 let pendingFit;
+let sectorHistory = [];
+let route = '';
+const routeKey = () => 'signal.route.' + (crew ? 'crew' : 'solo');
 const saveKey = 'signal.frontier.1';
 let world, id, pilot, socket, crew = false, ready = false, retry, seq, queue = [];
 let cursor = 0, until = 0, notice = '', impulse = null, held = false, tap = false, brake = false, stick = null;
@@ -42,7 +46,8 @@ function save() {
     text('info','Saving unavailable in this browser. Keep the tab open to continue.');
 }
 function sync(next,pid) {
-  world = next;
+  world = ensureFrontier(next);
+  route = read(routeKey()) || '';
   id = pid;
   pilot = world.players.find(p => p.id === id);
   cursor = world.serial;
@@ -68,6 +73,7 @@ function solo(fresh=false) {
     state = createWorld();
     addPlayer(state,'local','Kestrel');
   }
+  if (fresh) store(routeKey(),'');
   sync(state,'local');
   text('mode','SOLO');
   save();
@@ -76,8 +82,12 @@ function events(w) {
   for (const e of w.events) {
     if (e.id <= cursor) continue;
     cursor = e.id;
-    if (e.playerId !== id && !['link','rescue','sell'].includes(e.type)) continue;
-    if (e.text && e.type !== 'break') announce(e.text,e.type === 'rescue' ? 5200 : 1900);
+    if (e.playerId !== id && !['link','rescue','sell','discovery','build','founded','fabrication','trade'].includes(e.type)) continue;
+    if (e.text && e.type !== 'break') {
+      const actor = [...w.players,...w.npcs].find(p=>p.id===e.playerId);
+      const prefix = actor && e.playerId!==id && !e.text.startsWith(actor.name) ? actor.name+' · ' : '';
+      announce(prefix+e.text,e.type === 'rescue' ? 5200 : 2400);
+    }
     if (e.playerId === id && ['hit','bump'].includes(e.type))
       impulse = { ...e, at:performance.now() };
     sound.event(e,w.stage);
@@ -92,7 +102,7 @@ function connect(attempt=0) {
   const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://')+location.host+'/crew');
   let reject = '';
   const timer = setTimeout(() => { if (socket === ws && !ready) ws.close(); },6500);
-  ws.onopen = () => ws.send(JSON.stringify({type:'join',name:$('pilot').value,token:read('crew-key',true)}));
+  ws.onopen = () => ws.send(JSON.stringify({type:'join',name:$('pilot').value,token:read('crew-key') || read('crew-key',true)}));
   let identity;
   ws.onmessage = ({data}) => {
     if (ws !== socket) return;
@@ -100,9 +110,13 @@ function connect(attempt=0) {
     if (msg.type === 'error') reject = msg.message;
     if (msg.type === 'welcome') {
       identity = msg.id;
-      store('crew-key',msg.token,true);
+      if (!store('crew-key',msg.token)) store('crew-key',msg.token,true);
     }
     if (msg.type !== 'state' || !identity) return;
+    // History is sent only on changes. Speculative ticks can never
+    // mutate this snapshot or write a permanent record of a predicted hit.
+    if (msg.world.history) sectorHistory = msg.world.history;
+    msg.world.history = sectorHistory.slice();
     if (!ready) {
       clearTimeout(timer);
       sync(msg.world,identity);
@@ -111,7 +125,7 @@ function connect(attempt=0) {
     } else {
       // Only confirmed events make sound. Replay unacknowledged controls
       // against the latest authoritative snapshot without firing effects.
-      world = msg.world;
+      world = ensureFrontier(msg.world);
       events(world);
       queue = queue.filter(input => input.seq > msg.ack);
       for (const input of queue) predict(input);
@@ -138,7 +152,7 @@ function release() {
   $('pad').firstElementChild.style.transform = '';
 }
 function equipment() {
-  const online = world.stations.find(s => s.online && dist(s,pilot)<=INTAKE);
+  const online = [...world.stations,...world.sites].find(s => s.online && dist(s,pilot)<=INTAKE);
   const active = world.stage>0 && online && !pilot.respawn && ready;
   $('equipment').hidden = !world.stage;
   for (const fit of ['winch','shield']) {
@@ -152,7 +166,91 @@ for (const fit of ['winch','shield']) $(fit).onclick = () => {
   pendingFit=fit;
   panel.close();
 };
-function menu() {
+let tab = 'ship';
+let journalVersion = -1;
+const systems = ['Beacon','Dock','Market'];
+function track(value) {
+  route=value;
+  store(routeKey(),value);
+  panel.close();
+  announce(value==='relay' ? 'Tracking the relay chain' : 'Following the founder’s signal');
+}
+function page(name) {
+  tab=name;
+  for (const key of ['ship','routes','log']) {
+    $(key+'View').hidden = name!==key;
+    $(key+'Tab').setAttribute('aria-pressed',String(key===name));
+  }
+  $('reset').hidden=name!=='ship';
+  $('map').hidden=name==='log';
+  panel.scrollTop=0;
+  journalVersion=-1;
+  stations();
+}
+function node(tag, content) {
+  const el=document.createElement(tag);
+  el.textContent=content;
+  return el;
+}
+function stations() {
+  if (tab==='ship') return;
+  const selected = project(world,pilot,route);
+  if (tab==='routes') {
+    const chain=$('relayRoute');
+    chain.setAttribute('aria-pressed',String(!selected));
+    chain.disabled=!world.need;
+    chain.lastElementChild.textContent=world.need ?
+      world.stations[world.stage+1].name+'  ·  '+world.stock+'/'+world.need+' ore at Prospect' : 'All three relays online';
+    for (const site of world.sites) {
+      const pilotName = world.npcs.find(n=>n.id===site.owner);
+      const parent = world.stations[site.parent];
+      const bond = pilot.bonds?.[site.owner];
+      let row = $('route-'+site.id);
+      if (!row) {
+        row = node('button','');
+        row.id='route-'+site.id;
+        row.className='contract';
+        row.append(node('b',''),node('span',''),node('em',''));
+        row.onclick=()=>track(site.id);
+        $('contracts').append(row);
+      }
+      row.disabled=!parent.online;
+      row.setAttribute('aria-pressed',String(selected?.id===site.id));
+      const [name,job,details]=row.children;
+      name.textContent=pilotName.name+'  /  '+(site.discovered ? site.name : 'Unknown return');
+      job.textContent=pilotName.job+' · '+pilotName.credits+' CR · Trust '+(bond?.trust ?? 0);
+      details.textContent=!parent.online ? 'Restore '+parent.name+' to receive this signal.' :
+        !site.discovered ? 'Survey the echo beyond '+parent.name+'  ·  +20 CR' :
+        site.online ? 'Bid '+orePrice(site,pilot)+' CR  ·  '+site.stock+' loads in stock' :
+        parent.name+' press → '+moduleName(site)+'  ·  '+site.built+'/3 fitted';
+    }
+  } else {
+    const records = crew ? sectorHistory : world.history;
+    if (journalVersion===world.chronicleVersion) return;
+    journalVersion=world.chronicleVersion;
+    $('register').replaceChildren();
+    for (const site of world.sites) {
+      const npc=world.npcs.find(n=>n.id===site.owner), memory=pilot.bonds?.[site.owner];
+      const entry=node('article','');
+      entry.append(node('b',npc.name+'  /  '+(site.discovered?site.name:'Uncharted')+' · Trust '+(memory?.trust ?? 0)));
+      if (memory) entry.append(node('p','“'+memory.words+'”'));
+      if (site.surveyor) entry.append(node('p','Surveyed by '+site.surveyor));
+      site.builders?.forEach((name,i)=>entry.append(node('p',systems[i]+' · '+name)));
+      $('register').append(entry);
+    }
+    const rows=records.slice().reverse().map(record=>{
+      const line=node('li',record.line);
+      const seconds=Math.floor(record.tick/60);
+      line.prepend(node('time',Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')));
+      return line;
+    });
+    $('journal').replaceChildren(...(rows.length?rows:[node('li','No transmissions recorded yet.')]));
+  }
+}
+$('relayRoute').onclick=()=>track('relay');
+for (const key of ['ship','routes','log']) $(key+'Tab').onclick=()=>page(key);
+
+function menu(name="ship") {
   if (panel.open) return panel.close();
   release();
   sound.engine(null);
@@ -160,16 +258,18 @@ function menu() {
   $('reset').disabled = crew;
   $('solo').disabled = !crew;
   $('join').disabled = crew || !/^https?:$/.test(location.protocol);
-  text('info',crew ? 'Crew flight continues. Rejoin within 45 seconds to keep your ship.'
+  text('info',crew ? 'Crew flight continues. After 45 seconds away, rejoin from this browser with a fresh hull.'
     : !/^https?:$/.test(location.protocol) ? 'Offline flight · Run the sector server to fly with a crew.'
     : 'Solo flight paused. Join up to seven other pilots on this server.');
   equipment();
   $('offline').hidden = !/^https?:$/.test(location.protocol);
   panel.showModal();
+  page(name);
   chart($('largeChart'),true);
 }
 $('pilot').value = read('callsign') || 'Kestrel';
-$('fitting').onclick = $('menu').onclick = $('route').onclick = $('crew').onclick = menu;
+$('fitting').onclick = $('menu').onclick = $('crew').onclick = () => menu('ship');
+$('route').onclick = $('channel').onclick = () => menu('routes');
 $('close').onclick = $('resume').onclick = () => panel.close();
 $('sound').onclick = () => $('sound').setAttribute('aria-pressed',String(sound.toggle()));
 $('modes').onsubmit = e => {
@@ -201,7 +301,7 @@ addEventListener('keydown', e => {
   }
   if (e.code === 'KeyM' || e.code === 'Escape') {
     e.preventDefault();
-    if (!e.repeat) menu();
+    if (!e.repeat) menu(e.code==='KeyM' ? 'routes' : 'ship');
     return;
   }
   if (!/^(Key[WASD]|Arrow(Left|Right|Down|Up)|Space|Shift(Left|Right))$/.test(e.code)) return;
@@ -293,12 +393,18 @@ function guidance() {
   const move = touch.matches ? 'Drag to fly' : 'Fly with WASD';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
   if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
+  const site=project(world,pilot,route);
+  if (site) return dispatch(world,pilot,site,contact,{
+    touch:touch.matches, price:orePrice(site,pilot), reach:REACH, survey:SURVEY
+  });
+  if (contact?.kind==='frame' && !cargo)
+    return choice(contact,'Collect the frame',touch.matches?'Tap Tow to latch.':'Press Space to latch.','Tow');
   if (cargo?.kind === 'coil')
     return choice(next,'Light '+next.name,'Follow the arrow. Tow the coil through the ring.','Release');
   if (cargo)
     return choice(world.stations[0],'Tow the ore home',move+' through Prospect’s ring.','Throw');
   if (!contact && !coil && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
-      world.stations.some(s=>s.online && dist(pilot,s)<=INTAKE))
+      [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE))
     return choice(null,'Refit available','Open your credit balance to fit a winch or shield.',contact?.kind==='rock'?'Mine':'Tow');
   const inUse = a => world.players.some(p=>p.tow === a.id) || world.npcs.some(p=>p.tow === a.id);
   if (coil && !inUse(coil) && !pilot.beam) {
@@ -317,18 +423,22 @@ function guidance() {
 function hud(now,guide) {
   const station = world.stations[world.stage+1];
   const first = world.npcs[0].distress;
-  text('sender', first ? 'GULL-7' : 'PROSPECT');
-  text('frequency',first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE');
-  text('quote',!station ? '“We can hear you all the way to Terminus.”' : first ? '“My engines are fine. I can’t hear home.”' :
-    '“Keep the corridor open. We’ll make the next coil.”');
+  const site=project(world,pilot,route);
+  const radio = site ? broadcast(world,pilot,site) : {
+    name:first ? 'GULL-7' : 'PROSPECT',
+    frequency:first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE',
+    quote:first ? '“My engines are fine. I can’t hear home.”' : '“Keep the corridor open. We’ll make the next coil.”'
+  };
+  text('sender',radio.name); text('frequency',radio.frequency); text('quote',radio.quote);
   text('objective',guide.title);
   text('hint',guide.hint);
   text('verb',guide.verb);
   text('tool',guide.verb);
-  text('progress',world.stage+' / '+(world.stations.length-1));
+  text('progress',site?.discovered ? site.built+' / 3' : world.stage+' / 3');
+  text('routeLabel',site?.discovered ? site.name.toUpperCase() : 'RELAY CHAIN');
   text('credits',pilot.credits);
   const available = world.stage && !pilot.fit && pilot.credits>=FIT_COST &&
-    world.stations.some(s=>s.online && dist(pilot,s)<=INTAKE);
+    [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE);
   $('fitting').classList.toggle('available',Boolean(available));
   for (const [key,value] of [['hp',pilot.hull],['link',pilot.signal*100]]) {
     const amount = Math.round(value)+'%';
@@ -340,33 +450,53 @@ function hud(now,guide) {
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
   chart($('chart'),false);
-  if (panel.open) { chart($('largeChart'),true); equipment(); }
+  if (panel.open) { chart($('largeChart'),true); equipment(); stations(); }
 }
 function chart(canvas,big) {
   const g = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
-  const scale = width/3150;
-  const x = p=>width*.15 + p.x*scale, y = p=>height*.5 + p.y*scale;
+  // Use a common (undistorted) scale for signal circles and routes.
+  const scale = Math.min(width/3990,height/2420);
+  const x = p=>width*.48 + (p.x-1230)*scale, y = p=>height*.5 + (p.y+150)*scale;
   g.clearRect(0,0,width,height);
   function disc(obj,r,fill) {
     g.beginPath(); g.arc(x(obj),y(obj),r,0,Math.PI*2); g.fillStyle=fill; g.fill();
   }
-  for (const s of world.stations) if (s.online) disc(s,s.range*scale,'#6fffd50d');
-  for (const a of world.rocks) disc(a,a.kind === 'coil' ? 8 : Math.max(1,a.r*scale*.44),
-    a.kind === 'rock' ? '#8fa2b04d' : gold);
+  function lane(a,b,color,dashed) {
+    g.setLineDash(dashed?[7,7]:[]);
+    g.strokeStyle=color; g.lineWidth=big?3:2;
+    g.beginPath();g.moveTo(x(a),y(a));g.lineTo(x(b),y(b));g.stroke();
+    g.setLineDash([]);
+  }
+  function label(o,value,color,offset) {
+    if (!big) return;
+    g.font='bold 25px monospace'; g.textAlign='center';g.fillStyle=color;
+    g.fillText(value,x(o),y(o)+offset);
+  }
+  for (const s of [...world.stations,...world.sites]) {
+    if (!s.online && !s.built) continue;
+    disc(s,s.range*scale,'#6fffd50d');
+    g.strokeStyle='#92ebd326'; g.lineWidth=1; g.stroke();
+  }
+  for (const a of world.rocks) disc(a,['coil','frame'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
+    a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
   for (const [i,s] of world.stations.entries()) {
-    if (i) {
-      const prev = world.stations[i-1];
-      g.setLineDash(s.online?[]:[7,7]);
-      g.strokeStyle = s.online ? mint : '#718597'; g.lineWidth = 2;
-      g.beginPath();g.moveTo(x(prev),y(prev));g.lineTo(x(s),y(s));g.stroke();
-      g.setLineDash([]);
-    }
+    if (i) lane(world.stations[i-1],s,s.online ? mint : '#718597',!s.online);
     const color = s.online ? mint : i===world.stage+1 ? gold : '#92a2b4';
     disc(s,big?13:8,color);disc(s,big?8:5,'#081525');
-    if (big) {
-      g.font='bold 26px monospace';g.textAlign='center';g.fillStyle=color;
-      g.fillText(s.name.split(' ')[0].toUpperCase(),x(s),y(s)-28);
+    label(s,s.name.split(' ')[0].toUpperCase(),color,i===1 || i===3 ? -30 : 47);
+  }
+  const selected=project(world,pilot,route);
+  for (const s of world.sites) {
+    const parent=world.stations[s.parent];
+    if (!parent.online) continue;
+    const color = s.online ? mint : s.discovered ? '#d1b6ff' : gold;
+    lane(parent,s,color,!s.built);
+    if (s===selected) {
+      disc(s,big?24:12,'#ffffff15');
+      g.strokeStyle=color; g.lineWidth=1.5; g.stroke();
     }
+    disc(s,big?11:6,color);
+    label(s,s.discovered ? s.name.toUpperCase() : 'ECHO',color,s.y<0 ? -30 : 46);
   }
   for (const p of [...world.npcs,...world.players]) {
     if (p !== pilot) disc(p,big?7:4,p.distress?red:'#93bcde');
@@ -406,7 +536,8 @@ function cues(goal) {
         ctx.beginPath();ctx.moveTo(-r+11,-r);ctx.lineTo(-r,-r);ctx.lineTo(-r,-r+11);ctx.stroke();
         ctx.rotate(Math.PI/2);
       }
-      const label = goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
+      const label = goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
+        goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);

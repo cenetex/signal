@@ -7,7 +7,7 @@ function bond(pilot, owner, points, words) {
   const memory = pilot.bonds[owner.id] ??= { trust:0, visits:0 };
   memory.trust = Math.min(5, Math.max(-3, memory.trust + points));
   memory.words = words;
-  memory.visits++;
+  memory.visits = (memory.visits ?? 0)+1;
 }
 
 export function remember(w, e, actor) {
@@ -32,6 +32,8 @@ export function remember(w, e, actor) {
   } else if (e.type === 'death') {
     line = actor.name+' lost a hull. '+e.text+'.';
   } else if (site && owner) {
+    // A final installation emits both build and founded on the same tick.
+    if (e.type === 'build' && site.built===3) return;
     let words, change = 1;
     if (e.type === 'discovery') {
       words = 'You found the wreck that will become '+site.name+'.';

@@ -205,11 +205,36 @@ function basalt(c, size, seed, ore) {
   }
 }
 
+const lilac = '#cabaff';
+
+// The same ribs are visible in a towed frame and the deployed beacon.
+function lattice(c, edge) {
+  c.fillStyle = ink;
+  c.fillRect(-16,-9,32,18);
+  for (let j = -12; j < 12; j += 6) {
+    line(c, '#596982', 2, j,-6,j+6,6);
+    line(c, edge, 1.1, j+6,-6,j,6);
+  }
+  for (const sign of [-1,1]) {
+    line(c, edge, 2.6, -15,sign*7,15,sign*7);
+    line(c, '#fff2ca', 1.1, -15,sign*6,15,sign*6);
+    line(c, '#6a728e', 4, sign*14,-7,sign*14,7);
+    line(c, edge, 1.6, sign*14,-5,sign*14,5);
+  }
+}
+
 function cargo(c, a, now) {
   const r = a.r;
   c.save();
   c.translate(a.x, a.y);
-  if (a.kind === 'coil') {
+  if (a.kind === 'frame') {
+    c.rotate(a.angle);
+    c.scale(r/15,r/15);
+    aura(c,0,0,43,lilac,0.67);
+    lattice(c,lilac);
+    lamp(c,-14,-7,1.75,lilac);
+    lamp(c,14,7,1.75,lilac);
+  } else if (a.kind === 'coil') {
     aura(c,0,0,3.8*r,mint,0.55);
     c.rotate(now*0.38);
     arc(c, ink, r*0.76, r*0.65);
@@ -319,24 +344,182 @@ function station(c, s, home, now) {
   c.restore();
 }
 
-function signal(c, world, now) {
-  for (let i = 1; i < world.stations.length; i++) {
-    const s = world.stations[i], prev = world.stations[i-1];
-    if (!prev.online) break;
+// A stranded transmission gantry, with its old machinery still visible
+// between every subsequent addition. Only the eight structural states bake
+// into sprites. The pings, lamps and market inventory change in flight.
+function gantry(c, size, level, haven) {
+  c.translate(size/2,size/2);
+  c.scale(size/136,size/136);
+  const plate = haven ? '#dc7851' : '#7699ed';
+  const steel = level ? '#a5b6d1' : '#747988';
+  const dark = '#2a364d';
+  if (!level) {
+    const rand = random(haven ? 528 : 833);
+    for (let i = 0; i < 34; i++) {
+      const x = rand()*110-55, y = rand()*92-46, d = 0.6+rand()*4;
+      fill(c, i%3 ? '#73819c98' : '#ad6a48b8',x,y,x-d,y-d*0.43,x+d,y-d);
+    }
+    c.rotate(haven ? -0.32 : 0.48);
+    // The snapped coupler leaves a recognizable edge when surveyed.
+    line(c,ink,9,11,-5,19,-11);
+    line(c,steel,4,11,-5,19,-11);
+    line(c,'#b4764f',1.5,18,-11,24,-9);
+    line(c,steel,1,17,-11,22,-17);
+  }
+  // Broken booms become paired arrays; each founder retains a different
+  // radiator profile even once both harbours are complete.
+  for (const sign of [-1,1]) {
     c.save();
-    c.translate(prev.x,prev.y);
-    c.rotate(Math.atan2(s.y-prev.y,s.x-prev.x));
-    const length = Math.hypot(s.x-prev.x,s.y-prev.y);
-    c.setLineDash([5,10]);
-    line(c, s.online ? '#97eeda80' : '#c7ddff32',0.8,prev.r+15,0,length-s.r-15,0);
-    c.setLineDash([]);
-    if (s.online) {
-      line(c, '#60eff71e',3.5,prev.r+15,0,length-s.r-15,0);
-      for (let d = (now*80)%150; d < length; d+=150) {
-        if (d > prev.r+15 && d < length-s.r-15) lamp(c,d,0,2,mint);
+    c.scale(sign,1);
+    if (!level && sign === 1) {
+      c.translate(12,18);
+      c.rotate(0.5);
+    }
+    line(c,ink,9,0,6,32,-20);
+    line(c,steel,4,0,6,32,-20);
+    line(c,dark,2,0,6,32,-20);
+    c.translate(22,-11);
+    c.rotate(-0.68);
+    c.scale(0.77,0.67);
+    lattice(c,level ? lilac : steel);
+    c.restore();
+    c.save();
+    c.scale(sign,1);
+    if (level || sign < 0) {
+      c.translate(31,-21);
+      c.rotate(haven ? -0.16 : 0.45);
+      const length = haven ? 15 : 20;
+      c.fillStyle = ink;
+      c.fillRect(-8,-length,16,length*2);
+      for (let j = 2-length; j < length-1; j+=5) {
+        line(c, level ? plate : '#734434', 3.6,-6,j,6,j);
+        line(c, steel, 0.7,-6,j-2,6,j-2);
       }
+      line(c,ink,2,0,-length,0,length);
+      line(c,steel,0.8,0,-length,0,length);
     }
     c.restore();
+    if (level < 2) continue;
+    c.save();
+    c.scale(sign,1);
+    // Physical repair cradle, open along the approach axis.
+    if (level === 3) {
+      // Reinforce the berth before attaching the three cantilevered stalls.
+      line(c,ink,11,9,-1,48,-1);
+      line(c,steel,6,9,-1,48,-1);
+      line(c,dark,3,10,-1,48,-1);
+      line(c,amber,1,10,-1,48,-1);
+      line(c,ink,6,32,17,46,2);
+      line(c,steel,2,32,17,46,2);
+      for (let j = 18; j <= 38; j+=4) line(c,dark,1.5,j,-4,j,2);
+    }
+    line(c,ink,10,5,5,23,9);
+    line(c,steel,6,5,5,23,9);
+    line(c,dark,2.5,5,5,23,9);
+    fill(c,ink,8,3,25,3,38,23,31,42,14,42,23,24);
+    fill(c,steel,13,5,24,5,35,23,29,40,18,40,26,23);
+    line(c,dark,4,18,7,28,21);
+    line(c,plate,5,31,27,26,38);
+    line(c,mint,1.35,25,27,19,38);
+    c.fillStyle = ink;
+    c.fillRect(24,15,12,12);
+    line(c,mint,2.4,26,21,34,21);
+    line(c,mint,2.4,30,17,30,25);
+    lamp(c,17,39,1.4,mint);
+    if (level === 3) {
+      line(c,ink,8,46,-12,46,12);
+      for (let j = -1; j <= 1; j++) {
+        const x = 45-Math.abs(j)*3, y = j*11;
+        fill(c,ink,x,y-6,x+13,y-6,x+16,y,x+13,y+6,x,y+6);
+        fill(c,plate,x+1,y-5,x+12,y-5,x+14,y,x+12,y+4,x+1,y+4);
+        line(c,'#ffebca',1,x+1,y-4,x+11,y-4);
+        line(c,dark,5,x+3,y,x+11,y);
+        for (let k = 4; k < 12; k+=3) line(c,amber,1.6,x+k,y-1,x+k,y+1);
+      }
+      lamp(c,60,0,1.5,amber);
+    }
+    c.restore();
+  }
+  if (level) {
+    line(c,ink,5,0,0,0,-44);
+    line(c,steel,2,0,0,0,-44);
+    line(c,mint,1,0,0,0,-44);
+    arc(c,steel,2.9,24,-2.09,-1.05);
+    arc(c,'#d4faff',1,21,-2.09,-1.05);
+  }
+  arc(c,ink,16,8);
+  arc(c,steel,2,14);
+  arc(c,dark,5,10);
+  for (let j = 0; j < 6; j++) {
+    c.rotate(TAU/6);
+    arc(c,level ? plate : '#844b43',2.4,10,-0.36,0.36);
+  }
+}
+
+function salvage(c, site, now) {
+  const level = site.built;
+  const haven = site.owner === 'npc1';
+  const color = level ? mint : lilac;
+  c.save();
+  c.translate(site.x,site.y);
+  if (site.discovered) {
+    aura(c,0,0,112,color,level ? 0.19 : 0.08);
+    c.setLineDash([2,5]);
+    arc(c,color+'77',0.75,92);
+    c.setLineDash([]);
+  }
+  const sprite = tile('gantry'+level+haven, 384, (g,n) => gantry(g,n,level,haven));
+  c.drawImage(sprite,-68,-68,136,136);
+  const phase = (now*0.8)%1;
+  if (!level) {
+    lamp(c,0,0,1.5+Math.max(0,Math.cos(now*3))*2,site.discovered ? lilac : '#f25935');
+  } else {
+    lamp(c,0,-44,2,mint);
+    c.globalAlpha = 1-phase;
+    arc(c,mint,1.4,49+phase*33,-2.12,-1.02);
+    c.globalAlpha = 1;
+    aura(c,0,0,19,mint);
+    arc(c,mint,1.8,6,now,now+4.8);
+    if (level >= 2) line(c,mint+'88',1,22-phase*6,24+phase*14,-22+phase*6,24+phase*14);
+    if (level === 3) {
+      // Each warm segment represents one available load up to the price break.
+      for (let j = 0; j < 4; j++) {
+        const x = 6*j-11;
+        line(c,ink,6,x,48,x+4,48);
+        line(c,site.stock>j ? amber : '#445576',3,x,48,x+4,48);
+      }
+    }
+  }
+  c.restore();
+}
+
+function link(c, prev, s, now) {
+  c.save();
+  c.translate(prev.x,prev.y);
+  c.rotate(Math.atan2(s.y-prev.y,s.x-prev.x));
+  const length = Math.hypot(s.x-prev.x,s.y-prev.y);
+  const live = s.online || s.built > 0;
+  c.setLineDash([5,10]);
+  line(c, live ? '#97eeda80' : '#c7ddff32',0.8,prev.r+15,0,length-s.r-15,0);
+  c.setLineDash([]);
+  if (live) {
+    line(c, '#60eff71e',3.5,prev.r+15,0,length-s.r-15,0);
+    for (let d = (now*80)%150; d < length; d+=150) {
+      if (d > prev.r+15 && d < length-s.r-15) lamp(c,d,0,2,mint);
+    }
+  }
+  c.restore();
+}
+
+function signal(c, world, now) {
+  for (let i = 1; i < world.stations.length; i++) {
+    const prev = world.stations[i-1];
+    if (!prev.online) break;
+    link(c,prev,world.stations[i],now);
+  }
+  for (const site of world.sites ?? []) {
+    const prev = world.stations[site.parent];
+    if (prev?.online) link(c,prev,site,now);
   }
 }
 
@@ -406,8 +589,44 @@ function cable(c, ship, cargo, now) {
   c.restore();
 }
 
-function burst(c, e, age) {
-  const linked = e.type === 'link' || e.type === 'sell' || e.type === 'rescue';
+function commissioning(c, e, t, sites) {
+  c.save();
+  c.translate(e.x,e.y);
+  c.globalAlpha = 1-t;
+  if (e.type === 'discovery') {
+    // Return sweep over the exposed hull.
+    for (let i = 0; i < 3; i++) arc(c,lilac,1.4,180*(1-t)+i*7);
+  } else if (e.type === 'fabrication') {
+    const site = sites?.find(s => s.id === e.siteId);
+    if (site) c.rotate(Math.atan2(site.y-e.y,site.x-e.x));
+    line(c,lilac,3,46,0,76,0);
+    c.translate(76,0);
+    arc(c,lilac,1.6,17+t*34);
+    aura(c,0,0,45,lilac);
+  } else {
+    // Two welding heads travel along opposing arcs, leaving a hot seam.
+    c.rotate(Math.PI*t);
+    for (let i = 0; i < 2; i++) {
+      c.rotate(Math.PI);
+      arc(c,amber,1.8,48,-t*Math.PI,0);
+      lamp(c,48,0,4,amber);
+      for (let k = 0; k < 9; k++) {
+        const d = (k*0.36+t*4)%1;
+        const dx = Math.sin(k*7)*19, dy = Math.cos(k*7)*19;
+        line(c,'#fff5ce',1,48+dx*d,dy*d,48+dx*d*0.6,dy*d*0.6);
+      }
+    }
+  }
+  c.restore();
+}
+
+function burst(c, e, age, sites) {
+  if (e.type === 'discovery' || e.type === 'fabrication' || e.type === 'build') {
+    if (age >= 0 && age < 1.2) commissioning(c,e,age/1.2,sites);
+    return;
+  }
+  const linked = e.type === 'link' || e.type === 'sell' || e.type === 'rescue' ||
+                 e.type === 'founded' || e.type === 'trade';
   const t = age/(linked ? 1.25 : e.type === 'death' ? 1.1 : 0.52);
   if (t < 0 || t >= 1) return;
   const impact = e.type === 'hit' || e.type === 'bump';
@@ -452,6 +671,7 @@ export function paint(ctx, world, player, camera, now) {
   ctx.translate(-x,-y);
   signal(ctx,world,now);
   for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now);
+  for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
   for (const ship of ships) {
     const id = ship.tow || ship.beam;
     if (!id || ship.respawn || !visible(ship,200)) continue;
@@ -469,7 +689,7 @@ export function paint(ctx, world, player, camera, now) {
   for (const ship of ships)
     if (!ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
   for (const e of world.events)
-    if (visible(e,180)) burst(ctx,e,(world.tick-e.tick)/60);
+    if (visible(e,180)) burst(ctx,e,(world.tick-e.tick)/60,world.sites);
   ctx.restore();
 
   // Constant screen-space captions, including at the smallest touch zoom.
@@ -491,8 +711,12 @@ export function paint(ctx, world, player, camera, now) {
   }
   for (const s of world.stations)
     label(s,s.name.toUpperCase(),s.online ? mint : amber,92);
-  for (const ship of ships)
-    if (ship.id !== player?.id && !ship.respawn)
-      label(ship,ship.name,ship.distress ? '#ff966f' : '#b1d4e9',ship.r);
+  for (const s of world.sites ?? [])
+    if (s.discovered) label(s,s.name.toUpperCase(),s.online ? mint : lilac,92);
+  for (const ship of ships) {
+    if (ship.id === player?.id || ship.respawn) continue;
+    const task = ship.job && width > 920 && !ship.distress ? ' · '+ship.job : '';
+    label(ship,ship.name+task,ship.distress ? '#ff966f' : '#b1d4e9',ship.r);
+  }
   ctx.restore();
 }

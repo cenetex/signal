@@ -6,6 +6,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { createServer } from './server.mjs';
+import { createWorld, addPlayer } from './sim.mjs';
+import { createHash } from 'node:crypto';
+
+const digest = token => createHash('sha256').update(token).digest('hex');
+
+async function savePath(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'signal-frontier-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return join(dir, 'sector.json');
+}
 
 async function host(t, opts) {
   const server = createServer(opts);
@@ -91,8 +101,15 @@ test('rejoin binds the original hull once, expires idle ships and resets acknowl
   await second.close();
   const empty = await watcher.next('state', m => m.world.players.length === 1);
   assert.equal(empty.world.players[0].name, 'WATCH');
+  const stranger = await connect(app, 'pip');
+  const outsider = await stranger.next('welcome');
+  assert.notEqual(outsider.id, id);
+  assert.equal((await stranger.next('state')).world.players.find(p => p.id === outsider.id).name, 'pip-2');
   const late = await connect(app, 'NEW', token);
-  assert.notEqual((await late.next('welcome')).id, id);
+  const reclaim = await late.next('welcome');
+  assert.ok(reclaim.reclaimed && reclaim.resumed);
+  assert.equal(reclaim.id, id);
+  assert.equal((await late.next('state')).world.players.find(p => p.id === id).name, 'PIP');
 });
 
 test('an eight-pilot sector reserves a disconnected pilot’s slot for resume', async t => {
@@ -112,9 +129,7 @@ test('an eight-pilot sector reserves a disconnected pilot’s slot for resume', 
 });
 
 test('atomic checkpoint retains the sector and resume identity across restarts', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'signal-frontier-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const saveFile = join(dir, 'sector.json');
+  const saveFile = await savePath(t);
   await writeFile(saveFile, 'invalid');
   assert.throws(() => createServer({ saveFile }));
   assert.equal(await readFile(saveFile, 'utf8'), 'invalid');
@@ -133,4 +148,93 @@ test('atomic checkpoint retains the sector and resume identity across restarts',
   const state = await resumed.next('state');
   assert.ok(state.world.tick >= JSON.parse(raw).world.tick);
   assert.ok(state.world.players[0].y > 0);
+});
+
+test('v1 migration releases cargo, then restores identity, credits, fit and trust after restart', async t => {
+  const saveFile = await savePath(t);
+  const world = createWorld();
+  delete world.sites;
+  delete world.history;
+  delete world.chronicleVersion;
+  const token = 'before-the-frontier', id = 'founder';
+  const player = addPlayer(world, id, 'OAK');
+  const bonds = { npc1: { trust: 3, visits: 7 } };
+  Object.assign(player, { x: 450, hull: 2, fit: 'winch', credits: 74, bonds, tow: world.rocks[0].id });
+  const pilots = [{ key: digest(token), id, lastSeen: 0 }];
+  await writeFile(saveFile, JSON.stringify({ version: 1, world, pilots }));
+  const app = await host(t, { saveFile });
+  const watcher = await connect(app, 'OAK', id); // public ID grants no access
+  const { world: released } = await watcher.next('state');
+  assert.ok(released.sites.length);
+  assert.deepEqual(released.history, []);
+  assert.equal(released.players.length, 1);
+  assert.notEqual(released.players[0].id, id);
+  assert.equal(released.players[0].credits, 0);
+  assert.equal(released.players[0].name, 'OAK-2');
+  assert.ok(released.rocks.some(a => a.id === player.tow));
+  assert.ok(!JSON.stringify(released).includes(digest(token)));
+  await app.server.shutdown();
+  const saved = await readFile(saveFile, 'utf8');
+  assert.ok(!saved.includes(token));
+  assert.equal(JSON.parse(saved).dormant.length, 1);
+  const next = await host(t, { saveFile });
+  const back = await connect(next, 'NEW', token);
+  assert.ok((await back.next('welcome')).reclaimed);
+  const hull = (await back.next('state')).world.players.find(p => p.id === id);
+  assert.equal(hull.name, 'OAK');
+  assert.equal(hull.credits, 74);
+  assert.equal(hull.fit, 'winch');
+  assert.deepEqual(hull.bonds, bonds);
+  assert.equal(hull.hull, 100);
+  assert.equal(hull.tow, null);
+  assert.notEqual(hull.x, 450);
+});
+
+test('history is durable, sent once per revision to each pilot and excluded from routine motion', async t => {
+  const saveFile = await savePath(t);
+  const world = createWorld();
+  world.history = [{ id: 1, tick: 0, line: 'OAK restored Cinder.' }];
+  world.chronicleVersion = 1;
+  // First pilot spawns within survey range. The first tick appends a discovery.
+  world.stations[1].online = true;
+  Object.assign(world.sites[0], { x: 200, y: 50 });
+  await writeFile(saveFile, JSON.stringify({ version: 2, world, pilots: [], dormant: [] }));
+  const app = await host(t, { saveFile });
+  const first = await connect(app, 'FIRST');
+  assert.deepEqual((await first.next('state')).world.history, world.history);
+  const discovery = await first.next('state');
+  assert.equal(discovery.world.chronicleVersion, 2);
+  assert.equal(discovery.world.history.length, 2);
+  assert.equal(discovery.world.history[1].siteId, world.sites[0].id);
+  const routine = await first.next('state');
+  assert.equal(routine.world.chronicleVersion, 2);
+  assert.ok(!('history' in routine.world));
+  const later = await connect(app, 'SECOND');
+  assert.deepEqual((await later.next('state')).world.history, discovery.world.history);
+  await app.server.shutdown();
+  const saved = JSON.parse(await readFile(saveFile, 'utf8'));
+  assert.deepEqual(saved.world.history, discovery.world.history);
+  assert.equal(saved.world.sites[0].surveyor, 'FIRST');
+});
+
+test('archive evicts the oldest dormant pilot only, retaining identities denied by a full sector', async t => {
+  const saveFile = await savePath(t);
+  const world = createWorld();
+  addPlayer(world, 'recent', 'NEWEST');
+  const pilots = [{ key: digest('cadet'), id: 'recent', lastSeen: 0 }];
+  const dormant = Array.from({ length: 128 }, (_, i) => ({
+    key: digest('former-' + i), id: 'id-' + i, name: 'TUG-' + i, credits: i, fit: null,
+  }));
+  await writeFile(saveFile, JSON.stringify({ version: 2, world, pilots, dormant }));
+  const app = await host(t, { saveFile });
+  const first = await connect(app, 'FRESH', 'former-0');
+  assert.equal((await first.next('welcome')).resumed, false);
+  for (let i = 1; i < 8; i++) await (await connect(app, 'P' + i)).next('welcome');
+  const rejected = await connect(app, 'NO SLOT', 'former-1');
+  assert.equal((await rejected.next('error')).message, 'Sector full');
+  await app.server.shutdown();
+  const saved = JSON.parse(await readFile(saveFile, 'utf8'));
+  assert.equal(saved.dormant.length, 128);
+  assert.equal(saved.dormant[0].id, 'id-1');
+  assert.equal(saved.dormant.at(-1).id, 'recent');
 });

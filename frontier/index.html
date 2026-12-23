@@ -25,28 +25,47 @@
 </header>
 <div id="transmission" role="status"></div>
 <section class="orders">
-  <div id="channel"><i></i><span id="sender">GULL-7</span><span id="frequency">DISTRESS</span></div>
+  <button id="channel" aria-label="Tune pilot radio"><i></i><span id="sender">GULL-7</span><span id="frequency">DISTRESS</span><span aria-hidden="true">⌄</span></button>
   <div id="quote"></div>
   <h1 id="objective">Acquire the signal</h1>
   <div id="hint"></div>
 </section>
-<button id="route" aria-label="Open sector chart"><div><span>RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
+<button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
 <div id="controls"><kbd>WASD</kbd> Fly <kbd>SHIFT</kbd> Brake <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
 <div id="touch"><div id="pad" aria-label="Drag to fly"><i></i></div><button id="stop">Brake</button><button id="tool">Mine</button></div>
 <dialog id="panel">
-  <div class="row"><strong>SIGNAL &nbsp; / &nbsp; FLIGHT DECK</strong><button id="close" aria-label="Resume flight">×</button></div>
-  <section id="map"><canvas id="largeChart" width="1200" height="456"></canvas><p id="log"></p></section>
+  <div class="row"><strong>SIGNAL &nbsp; / &nbsp; BROKEN CORRIDOR</strong><button id="close" aria-label="Resume flight">×</button></div>
+  <div class="channels">
+    <button id="shipTab">Ship</button>
+    <button id="routesTab">Routes</button>
+    <button id="logTab">Logbook</button>
+  </div>
+  <section id="map"><canvas id="largeChart" width="1200" height="570"></canvas><p id="log"></p></section>
+  <section id="routesView" hidden>
+    <div class="row"><h2>Plot a course</h2><small>RADIO</small></div>
+    <button id="relayRoute" class="contract"><b>Prospect</b><span></span></button>
+    <div id="contracts"></div>
+    <p>Tracking guides your flight. Deliveries count wherever you fly. Bring ferrite to the parent ring, then tow the frame out to the wreck.</p>
+  </section>
+  <section id="logView" hidden>
+    <h2>Station records</h2>
+    <div id="register"></div>
+    <h2>Recent transmissions</h2>
+    <ol id="journal"></ol>
+  </section>
+  <section id="shipView">
   <section id="equipment" hidden>
     <h2>Refit the tug</h2>
     <p id="yard"></p>
     <div class="row"><button id="winch">Winch · 265 m</button><button id="shield">Shield · ½ damage</button></div>
   </section>
   <h2>Bring the corridor back.</h2>
-  <p>Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Pick up the coil it makes, then tow it to the dark relay.</p>
+  <p>Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>WASD</b>, arrows or drag to thrust. <b>Shift</b> to brake. Press the tool again to throw ore along your heading, or gently release a coil. Double red arcs warn of a lethal approach. Prospect repairs your hull.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
   <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>
+  </section>
   <div class="row"><button id="reset">Restart solo</button><button id="resume">Resume flight</button></div>
 </dialog>
 <script type="module" src="./game.mjs"></script>
