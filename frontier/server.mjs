@@ -6,10 +6,10 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
-import { createWorld, addPlayer, removePlayer, step } from './sim.mjs';
+import { DT, createWorld, addPlayer, removePlayer, step } from './sim.mjs';
 
 const MAX_PILOTS = 8;
-const FRAME_MS = 1000 / 60;
+const FRAME_MS = DT * 1000;
 const assets = new Map([
   ['index.html', 'text/html'], ['styles.css', 'text/css'],
   ...['game', 'sim', 'paint', 'audio'].map(name => [name + '.mjs', 'text/javascript']),
@@ -173,7 +173,12 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
   function tick(now) {
     const inputs = {};
     for (const s of sessions.values()) {
-      if (!s.ws || now - s.lastInput > 500) continue;
+      if (!s.ws) continue;
+      if (now - s.lastInput > 500) {
+        s.input = null;
+        s.pending.length = 0;
+        continue;
+      }
       if (s.pending.length) s.input = s.pending.shift();
       if (!s.input) continue;
       inputs[s.id] = s.input;
@@ -192,7 +197,7 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
     elapsed = Math.min(100, elapsed + now - lastFrame);
     lastFrame = now;
     expire();
-    if (!sockets.clients.size) { elapsed = 0; return; }
+    if (![...sessions.values()].some(s => s.ws)) { elapsed = 0; return; }
     while (elapsed >= FRAME_MS) {
       tick(now);
       elapsed -= FRAME_MS;

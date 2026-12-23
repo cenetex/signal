@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { addPlayer, createWorld, hazard, removePlayer, step, target } from './sim.mjs'
+
+function sector() {
+  const w = createWorld()
+  const p = addPlayer(w, 'rook', 'Rook')
+  const run = (frames, input = {}) => {
+    for (let i = 0; i < frames; i++) step(w, { rook: input })
+  }
+  function flyTo(goal) {
+    for (let i = 0; i < 800; i++) {
+      const x = goal.x - p.x, y = goal.y - p.y
+      const d = Math.hypot(x, y)
+      if (d < 20) break
+      run(1, { x: x / d, y: y / d })
+    }
+    run(30, { brake: true })
+    assert.ok(Math.hypot(goal.x - p.x, goal.y - p.y) < 35, 'missed ' + JSON.stringify(goal))
+  }
+  function mine() {
+    assert.equal(target(w, p)?.kind, 'rock')
+    run(110, { action: true })
+    assert.equal(w.rocks.find(a => a.id === p.tow)?.kind, 'ore')
+    flyTo(w.stations[0])
+    assert.equal(p.tow, null)
+  }
+  function install(stage, ...waypoints) {
+    assert.equal(w.stock, stage)
+    assert.equal(target(w, p)?.kind, 'coil')
+    run(1, { action: true })
+    for (const point of waypoints) flyTo(point)
+    flyTo(w.stations[stage])
+    assert.equal(w.stage, stage)
+    assert.ok(w.stations[stage].online)
+    assert.equal(p.tow, null)
+    assert.equal(w.stock, 0)
+    assert.equal(p.signal, 1)
+  }
+  return { w, p, run, mine, flyTo, install }
+}
+
+test('a complete sector via controls alone, with GULL-7 salvaging the other halves', () => {
+  const { w, p, run, mine, flyTo, install } = sector()
+  assert.ok(w.npcs[0].distress)
+  mine()
+  assert.equal(p.credits, 12)
+  install(1)
+  assert.equal(w.npcs[0].distress, false)
+  assert.ok(w.events.some(e => e.type === 'rescue'))
+  assert.ok(w.tick < 600, 'first link within ten seconds of uninterrupted play')
+
+  flyTo(w.stations[0])
+  run(350, { brake: true })
+  assert.equal(w.npcs[0].credits, 12)
+  flyTo({ x: -124, y: 20 })
+  mine()
+  install(2)
+
+  flyTo(w.stations[0])
+  run(500, { brake: true })
+  flyTo({ x: 38, y: 98 })
+  mine()
+  run(500, { brake: true })
+  install(3, w.stations[2], { x: 1480, y: -110 })
+  assert.equal(w.delivered, 6)
+  assert.equal(w.need, 0)
+  assert.equal(p.credits, 3 * (50 + 12))
+  assert.ok(w.events.length <= 24)
+})
+
+test('network snapshot can resume mid-beam with identical outcomes', () => {
+  const { w, run } = sector()
+  run(50, { action: true })
+  const copy = JSON.parse(JSON.stringify(w))
+  for (let i = 0; i < 900; i++) {
+    const inputs = { rook: { action: i < 50, x: i < 50 ? 0 : -1, brake: i > 120 } }
+    step(w, inputs)
+    step(copy, inputs)
+  }
+  assert.deepEqual(copy, w)
+})
+
+test('a single fragment has one custodian even if both pilots mine simultaneously', () => {
+  const { w, p } = sector()
+  const other = addPlayer(w, 'jet', 'Jet')
+  for (let i = 0; i < 100; i++) {
+    step(w, { rook: { action: true }, jet: { action: true } })
+  }
+  assert.equal(w.events.filter(e => e.type === 'break').length, 1)
+  assert.equal([p, other].filter(a => a.tow).length, 1)
+  const owner = p.tow ? p : other
+  const item = owner.tow
+  removePlayer(w, owner.id)
+  assert.equal(target(w, w.players[0]).id, item)
+})
+
+test('a disconnected pilot cannot strand a relay coil', () => {
+  const { w, p, mine, run } = sector()
+  mine()
+  run(1, { action: true })
+  run(145, { x: 1 })
+  const coil = w.rocks.find(r => r.id === p.tow)
+  assert.ok(coil.x > 250)
+  removePlayer(w, p.id)
+  run(600)
+  assert.ok(Math.hypot(coil.x, coil.y) < 120)
+  assert.equal(w.rocks.filter(r => r.kind === 'coil').length, 1)
+  assert.equal(w.stage, 0)
+})
+
+test('held action cannot launch, fresh press throws, victim can see the threat then recover', () => {
+  const { w, p, run } = sector()
+  const victim = addPlayer(w, 'jet', 'Jet')
+  victim.x = 520
+  victim.y = 0
+  victim.hull = 10
+  run(95, { action: true })
+  assert.ok(p.tow)
+  run(1)
+  run(1, { action: true })
+  assert.equal(p.tow, null)
+  assert.equal(hazard(w, p), null)
+  const warning = hazard(w, victim)
+  assert.ok(warning?.lethal && warning.seconds > 0.2 && Math.cos(warning.angle) < -0.99)
+  run(40)
+  assert.ok(victim.respawn > 0)
+  const death = w.events.find(e => e.type === 'death')
+  assert.equal(death.playerId, victim.id)
+  assert.ok(death.x > 490)
+  run(130)
+  assert.equal(victim.hull, 100)
+  assert.equal(victim.respawn, 0)
+  assert.ok(Math.hypot(victim.x, victim.y) < 92)
+})
+
+test('a low-speed contact gives feedback without damage, a tangent gives no alarm', () => {
+  const { w, p, run } = sector()
+  p.vx = 245
+  p.y = 46
+  assert.equal(hazard(w, p), null)
+  p.y = 0
+  assert.equal(hazard(w, p).lethal, false)
+  p.x = 256
+  p.vx = 80
+  run(5)
+  assert.equal(p.hull, 100)
+  assert.equal(w.events.filter(e => e.type === 'bump').length, 1)
+})

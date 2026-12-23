@@ -1,0 +1,432 @@
+import { createWorld, addPlayer, step, DT, target, hazard, REACH } from './sim.mjs';
+import { paint } from './paint.mjs';
+import { radio } from './audio.mjs';
+
+const $ = id => document.getElementById(id);
+const ctx = $('space').getContext('2d', { alpha:false });
+const panel = $('panel'), sound = radio(), keys = new Set();
+const camera = {x:192,y:0,width:0,height:0,zoom:1};
+const touch = matchMedia('(pointer:coarse),(max-width:660px)');
+const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
+const saveKey = 'signal.frontier.1';
+let world, id, pilot, socket, crew = false, ready = false, retry, seq, queue = [];
+let cursor = 0, until = 0, notice = '', impulse = null, held = false, tap = false, brake = false, stick = null;
+let frameTime = performance.now(), accumulator = 0, redrawAt = 0, saveAt = 0, resetAt = 0;
+function read(key, session=false) {
+  try { return (session ? sessionStorage : localStorage).getItem(key); } catch { return null; }
+}
+function store(key,value,session=false) {
+  try { (session ? sessionStorage : localStorage).setItem(key,value); return true; }
+  catch { return false; }
+}
+function text(id,value) {
+  const el = $(id);
+  if (el.textContent !== String(value)) el.textContent = value;
+}
+function size() {
+  const dpr = Math.min(devicePixelRatio,2);
+  camera.width = innerWidth;
+  camera.height = innerHeight;
+  $('space').width = Math.round(innerWidth*dpr);
+  $('space').height = Math.round(innerHeight*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+function announce(message,ms=2400) {
+  notice = message;
+  until = performance.now() + ms;
+}
+function save() {
+  if (!crew && world && !store(saveKey,JSON.stringify(world)))
+    text('info','Saving unavailable in this browser. Keep the tab open to continue.');
+}
+function sync(next,pid) {
+  world = next;
+  id = pid;
+  pilot = world.players.find(p => p.id === id);
+  cursor = world.serial;
+  camera.x = pilot.x;
+  camera.y = pilot.y;
+  impulse = null;
+  notice = '';
+  ready = true;
+  redrawAt = 0;
+}
+function solo(fresh=false) {
+  crew = false;
+  clearTimeout(retry);
+  socket?.close();
+  socket = null;
+  let state;
+  if (!fresh) {
+    try { state = JSON.parse(read(saveKey)); } catch { /* New flight */ }
+  }
+  if (!state || !Array.isArray(state.players) || state.players[0]?.id !== 'local'
+      || !state.stations?.length || !state.rocks || !state.npcs || !state.events) {
+    state = createWorld();
+    addPlayer(state,'local','Kestrel');
+  }
+  sync(state,'local');
+  text('mode','SOLO');
+  save();
+}
+function events(w) {
+  for (const e of w.events) {
+    if (e.id <= cursor) continue;
+    cursor = e.id;
+    if (e.playerId !== id && !['link','rescue','sell'].includes(e.type)) continue;
+    if (e.text && e.type !== 'break') announce(e.text,e.type === 'rescue' ? 5200 : 1900);
+    if (e.playerId === id && ['hit','bump'].includes(e.type))
+      impulse = { ...e, at:performance.now() };
+    sound.event(e,w.stage);
+  }
+}
+function connect(attempt=0) {
+  if (!crew) return;
+  ready = false;
+  seq = 0;
+  queue = [];
+  text('mode',attempt ? 'RETRY' : 'LINKING');
+  const ws = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://')+location.host+'/crew');
+  let reject = '';
+  const timer = setTimeout(() => { if (socket === ws && !ready) ws.close(); },6500);
+  ws.onopen = () => ws.send(JSON.stringify({type:'join',name:$('pilot').value,token:read('crew-key',true)}));
+  let identity;
+  ws.onmessage = ({data}) => {
+    if (ws !== socket) return;
+    const msg = JSON.parse(data);
+    if (msg.type === 'error') reject = msg.message;
+    if (msg.type === 'welcome') {
+      identity = msg.id;
+      store('crew-key',msg.token,true);
+    }
+    if (msg.type !== 'state' || !identity) return;
+    if (!ready) {
+      clearTimeout(timer);
+      sync(msg.world,identity);
+      announce('Crew channel open');
+      attempt = 0;
+    } else {
+      // Only confirmed events make sound. Replay unacknowledged controls
+      // against the latest authoritative snapshot without firing effects.
+      world = msg.world;
+      events(world);
+      queue = queue.filter(input => input.seq > msg.ack);
+      for (const input of queue) step(world,{[id]:input});
+      pilot = world.players.find(p => p.id === id);
+    }
+    text('mode','CREW '+world.players.length);
+  };
+  ws.onclose = () => {
+    clearTimeout(timer);
+    if (ws !== socket || !crew) return;
+    ready = false;
+    if (reject || attempt >= 4) {
+      solo();
+      announce((reject || 'Crew unavailable')+' · Solo flight restored',4500);
+    } else retry = setTimeout(() => connect(attempt+1),500*2**attempt);
+  };
+}
+function release() {
+  held = tap = brake = false;
+  keys.clear();
+  stick = null;
+  $('pad').firstElementChild.style.transform = '';
+}
+function menu() {
+  if (panel.open) return panel.close();
+  release();
+  sound.engine(null);
+  text('reset','Restart solo');
+  $('reset').disabled = crew;
+  $('solo').disabled = !crew;
+  $('join').disabled = crew || location.protocol === 'file:';
+  text('info',crew ? 'Crew flight continues. Rejoin within 45 seconds to keep your ship.'
+    : location.protocol === 'file:' ? 'Offline flight · Run the sector server to fly with a crew.'
+    : 'Solo flight paused. Join up to seven other pilots on this server.');
+  panel.showModal();
+  chart($('largeChart'),true);
+}
+$('pilot').value = read('callsign') || 'Kestrel';
+$('menu').onclick = $('route').onclick = $('crew').onclick = menu;
+$('close').onclick = $('resume').onclick = () => panel.close();
+$('sound').onclick = () => $('sound').setAttribute('aria-pressed',String(sound.toggle()));
+$('modes').onsubmit = e => {
+  e.preventDefault();
+  if (crew || $('join').disabled) return;
+  save();
+  store('callsign',$('pilot').value);
+  panel.close();
+  crew = true;
+  connect();
+};
+$('solo').onclick = () => { panel.close(); solo(); };
+$('reset').onclick = () => {
+  if (performance.now() < resetAt) {
+    panel.close();
+    solo(true);
+    resetAt = 0;
+  } else {
+    resetAt = performance.now()+4000;
+    text('reset','Confirm restart');
+  }
+};
+panel.onclose = () => { release(); resetAt = 0; };
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (panel.open) {
+    if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
+    return;
+  }
+  if (e.code === 'KeyM' || e.code === 'Escape') {
+    e.preventDefault();
+    if (!e.repeat) menu();
+    return;
+  }
+  if (!/^(Key[WASD]|Arrow(Left|Right|Down|Up)|Space|Shift(Left|Right))$/.test(e.code)) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  sound.unlock();
+  keys.add(e.code);
+  if (e.code === 'Space') tap = true;
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur',release);
+addEventListener('pagehide',save);
+document.addEventListener('visibilitychange',() => {
+  if (document.hidden) { release(); sound.engine(null); save(); }
+  frameTime = performance.now();
+});
+addEventListener('pointerdown',() => sound.unlock(),{passive:true});
+addEventListener('resize',size);
+for (const el of [$('pad'),$('space')]) {
+  el.onpointerdown = e => {
+    if (stick || e.button !== 0) return;
+    el.setPointerCapture(e.pointerId);
+    const rect = el.getBoundingClientRect();
+    stick = { id:e.pointerId, x:0,y:0, x0:el === $('pad') ? rect.left+rect.width/2 : e.clientX,
+      y0:el === $('pad') ? rect.top+rect.height/2 : e.clientY };
+    el.onpointermove(e);
+  };
+  el.onpointermove = e => {
+    if (stick?.id !== e.pointerId) return;
+    const x = e.clientX-stick.x0, y = e.clientY-stick.y0;
+    const d = Math.max(38,Math.hypot(x,y));
+    stick.x=x/d; stick.y=y/d;
+    $('pad').firstElementChild.style.transform = 'translate('+stick.x*30+'px,'+stick.y*30+'px)';
+  };
+  el.onlostpointercapture = e => {
+    if (stick?.id === e.pointerId) {
+      stick=null;
+      $('pad').firstElementChild.style.transform='';
+    }
+  };
+}
+for (const button of [$('tool'),$('stop')]) {
+  button.onpointerdown = e => {
+    button.setPointerCapture(e.pointerId);
+    if (button === $('tool')) held = tap = true;
+    else brake = true;
+  };
+  button.onlostpointercapture = () => {
+    if (button === $('tool')) held = false;
+    else brake = false;
+  };
+}
+function tick() {
+  if (!ready || (!crew && panel.open)) return;
+  const down = (a,b) => Number(keys.has(a) || keys.has(b));
+  const x = stick?.x ?? down('KeyD','ArrowRight') - down('KeyA','ArrowLeft');
+  const y = stick?.y ?? down('KeyS','ArrowDown') - down('KeyW','ArrowUp');
+  const length = Math.max(1,Math.hypot(x,y));
+  const input = { x:x/length,y:y/length,action:tap || held || keys.has('Space'),
+    brake:brake || keys.has('ShiftLeft') || keys.has('ShiftRight') || panel.open };
+  tap = false;
+  if (crew) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (queue.length >= 30 || socket.bufferedAmount > 32768) { socket.close(); return; }
+    input.seq = ++seq;
+    socket.send(JSON.stringify({type:'input',...input}));
+    queue.push(input);
+  }
+  step(world,{[id]:input});
+  if (!crew) events(world);
+}
+
+const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
+function guidance() {
+  const cargo = world.rocks.find(a=>a.id === pilot.tow);
+  const coil = world.rocks.find(a=>a.kind === 'coil');
+  const contact = target(world,pilot);
+  const next = world.stations[world.stage+1];
+  const key = touch.matches ? 'Mine' : 'Space';
+  const move = touch.matches ? 'Drag to fly' : 'Fly with WASD';
+  const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
+  if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if (cargo?.kind === 'coil')
+    return choice(next,'Light '+next.name,'Follow the arrow. Tow the coil through the ring.','Release');
+  if (cargo)
+    return choice(world.stations[0],'Tow the ore home',move+' through Prospect’s ring.','Throw');
+  const inUse = a => world.players.some(p=>p.tow === a.id) || world.npcs.some(p=>p.tow === a.id);
+  if (coil && !inUse(coil) && !pilot.beam) {
+    if (contact === coil) return choice(coil,'Take the relay coil',touch.matches ? 'Tap Tow to latch the coil.' : 'Press Space to latch the coil.','Tow');
+    return choice(coil,'Collect the relay coil','Close to '+REACH+' m. Target the glowing coil.',contact?.kind === 'rock' ? 'Mine':'Tow');
+  }
+  if (contact?.kind === 'ore')
+    return choice(contact,'Latch the ferrite',touch.matches ? 'Tap Tow to secure the ore.' : 'Press Space to secure the ore.','Tow');
+  const focus = world.rocks.find(a=>a.id===pilot.beam) || contact;
+  if (focus) return choice(focus,pilot.beam ? 'Cutting ferrite' : 'Fracture the asteroid',
+    'Hold '+key+' until the tether catches.','Mine');
+  const nearest = world.rocks.filter(a=>!a.flight && !inUse(a)).reduce(
+    (a,b) => !a || dist(b,pilot)<dist(a,pilot) ? b : a,null);
+  return choice(nearest,'Find ferrite',move+' within '+REACH+' m of a rock.','Mine');
+}
+function hud(now,guide) {
+  const station = world.stations[world.stage+1];
+  const first = world.npcs[0].distress;
+  text('sender', first ? 'GULL-7' : 'PROSPECT');
+  text('frequency',first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE');
+  text('quote',first ? '“My engines are fine. I can’t hear home.”' :
+    station ? '“Keep the corridor open. We’ll make the next coil.”' : '“We can hear you all the way to Terminus.”');
+  text('objective',guide.title);
+  text('hint',guide.hint);
+  text('verb',guide.verb);
+  text('tool',guide.verb);
+  text('progress',world.stage+' / '+(world.stations.length-1));
+  text('credits',pilot.credits);
+  for (const [key,value] of [['hp',pilot.hull],['link',pilot.signal*100]]) {
+    const amount = Math.round(value)+'%';
+    text(key,amount);
+    $(key+'Bar').style.setProperty('--value',amount);
+    $(key+'Bar').style.setProperty('--tone',value < 30 ? red : mint);
+  }
+  const warning = hazard(world,pilot);
+  text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
+    'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
+  chart($('chart'),false);
+  if (panel.open) chart($('largeChart'),true);
+}
+function chart(canvas,big) {
+  const g = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
+  const scale = width/3150;
+  const x = p=>width*.15 + p.x*scale, y = p=>height*.5 + p.y*scale;
+  g.clearRect(0,0,width,height);
+  function disc(obj,r,fill) {
+    g.beginPath(); g.arc(x(obj),y(obj),r,0,Math.PI*2); g.fillStyle=fill; g.fill();
+  }
+  for (const s of world.stations) if (s.online) disc(s,s.range*scale,'#6fffd50d');
+  for (const a of world.rocks) disc(a,a.kind === 'coil' ? 8 : Math.max(1,a.r*scale*.44),
+    a.kind === 'rock' ? '#8fa2b04d' : gold);
+  for (const [i,s] of world.stations.entries()) {
+    if (i) {
+      const prev = world.stations[i-1];
+      g.setLineDash(s.online?[]:[7,7]);
+      g.strokeStyle = s.online ? mint : '#718597'; g.lineWidth = 2;
+      g.beginPath();g.moveTo(x(prev),y(prev));g.lineTo(x(s),y(s));g.stroke();
+      g.setLineDash([]);
+    }
+    const color = s.online ? mint : i===world.stage+1 ? gold : '#92a2b4';
+    disc(s,big?13:8,color);disc(s,big?8:5,'#081525');
+    if (big) {
+      g.font='bold 26px monospace';g.textAlign='center';g.fillStyle=color;
+      g.fillText(s.name.split(' ')[0].toUpperCase(),x(s),y(s)-28);
+    }
+  }
+  for (const p of [...world.npcs,...world.players]) {
+    if (p !== pilot) disc(p,big?7:4,p.distress?red:'#93bcde');
+  }
+  g.save();
+  g.translate(clamp(x(pilot),9,width-9),clamp(y(pilot),9,height-9));
+  g.rotate(pilot.angle);g.fillStyle='#fff';
+  const r = big?17:10;
+  g.beginPath();g.moveTo(r,0);g.lineTo(-r,r*.7);g.lineTo(-r,-r*.7);g.fill();g.restore();
+  if (big) text('log',world.stage+(world.stage===1 ? ' relay' : ' relays')+' online · '+world.delivered+
+    (world.delivered===1 ? ' load' : ' loads')+' refined · '+pilot.credits+' CR');
+}
+function cues(goal) {
+  const {width:w,height:h,zoom:z} = camera;
+  const x = a=>w/2+(a.x-camera.x)*z, y = a=>h/2+(a.y-camera.y)*z;
+  ctx.save();
+  ctx.shadowBlur=5;ctx.shadowColor='#01050a';
+  ctx.font = 'bold 11px ui-monospace, monospace';
+  ctx.textAlign='center';
+  if (goal) {
+    const dx = x(goal)-w/2, dy = y(goal)-h/2;
+    const angle = Math.atan2(dy,dx);
+    const margin = goal.r*z+18;
+    const bounds = Math.max(1, Math.abs(dx)/Math.max(55,w*.5-margin), Math.abs(dy)/Math.max(45,h*.5-116));
+    const xx = w/2+dx/bounds, yy = h/2+dy/bounds;
+    const r = goal.r*z+10, color = goal.kind === 'rock' ? gold : mint;
+    ctx.strokeStyle=ctx.fillStyle=color;
+    ctx.lineWidth=1.6;
+    ctx.save(); ctx.translate(xx,yy);
+    if (bounds>1) {
+      ctx.rotate(angle);
+      ctx.beginPath();ctx.moveTo(-6,-7);ctx.lineTo(6,0);ctx.lineTo(-6,7);ctx.stroke();
+      ctx.rotate(-angle);
+      ctx.fillText(Math.round(dist(pilot,goal))+' m',0,24);
+    } else {
+      for (let i=0;i<4;i++) {
+        ctx.beginPath();ctx.moveTo(-r+11,-r);ctx.lineTo(-r,-r);ctx.lineTo(-r,-r+11);ctx.stroke();
+        ctx.rotate(Math.PI/2);
+      }
+      const label = goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
+      ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
+      if (pilot.beam===goal.id) {
+        ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);
+        ctx.fillStyle=gold;ctx.fillRect(-r,r+9,r*2*(1-goal.hp/goal.maxHp),4);
+      }
+    }
+    ctx.restore();
+  }
+  const warning = hazard(world,pilot);
+  if (warning) {
+    ctx.lineWidth=3;ctx.strokeStyle=warning.lethal?red:gold;
+    for (let i=0;i<(warning.lethal?2:1);i++) {
+      ctx.beginPath();
+      ctx.arc(x(pilot),y(pilot),pilot.r*z+9+warning.seconds*54+i*7,warning.angle-.62,warning.angle+.62);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function frame(now) {
+  const elapsed = clamp((now-frameTime)/1000,0,.1);
+  frameTime = now;
+  accumulator += elapsed;
+  while (accumulator >= DT) { tick(); accumulator-=DT; }
+  const {width:w,height:h} = camera;
+  const scale = Math.min(2.25, w/700, h/445);
+  const zoom = Math.max(.6,w<660 ? Math.min(w/453,h/500) : scale);
+  const k = 1-Math.exp(-elapsed*6);
+  camera.zoom = zoom;
+  // Compose the opening approach so the entire refinery fits on a phone.
+  const reveal = Math.max(0,1-dist(pilot,{x:192,y:0})/190);
+  camera.x += (pilot.x+pilot.vx*.18-camera.x-(w<660 ? 40*reveal : 0))*k;
+  camera.y += (pilot.y+pilot.vy*.18+(touch.matches?h*.068/zoom:0)-camera.y)*k;
+  if (Math.hypot(camera.x-pilot.x,camera.y-pilot.y)>460) {
+    camera.x = pilot.x; camera.y = pilot.y;
+  }
+  const view = {...camera};
+  if (impulse) {
+    const t = (now-impulse.at)/310;
+    if (t>=1) impulse=null;
+    else {
+      const d = 14*impulse.power*Math.cos(7*t)*(1-t)**2/zoom;
+      view.x+=d*Math.cos(impulse.angle);view.y+=d*Math.sin(impulse.angle);
+    }
+  }
+  paint(ctx,world,pilot,view,now/1000);
+  const guide = guidance();
+  cues(guide.goal);
+  if (now >= redrawAt) {
+    hud(now,guide);
+    sound.engine(ready && !panel.open && !document.hidden ? pilot : null);
+    redrawAt=now+65;
+  }
+  if (now >= saveAt) { save(); saveAt=now+2500; }
+  requestAnimationFrame(frame);
+}
+size();
+solo();
+requestAnimationFrame(frame);
