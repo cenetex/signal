@@ -43,11 +43,13 @@
   <section id="map"><canvas id="largeChart" width="1200" height="570"></canvas><p id="log"></p></section>
   <section id="routesView" hidden>
     <div class="row"><h2>Plot a course</h2><small>RADIO</small></div>
+    <button id="mailRoute" class="contract" hidden><b>Corridor post</b><span></span><em></em></button>
     <button id="relayRoute" class="contract"><b>Prospect</b><span></span></button>
     <div id="contracts"></div>
     <p>Tracking guides your flight. Deliveries count wherever you fly. Bring ferrite to the parent ring, then tow the frame out to the wreck.</p>
   </section>
   <section id="logView" hidden>
+    <section id="postbag" hidden><h2>Letters across the corridor</h2><div id="letters"></div></section>
     <h2>Station records</h2>
     <div id="register"></div>
     <h2>Recent transmissions</h2>
@@ -59,8 +61,9 @@
     <p id="yard"></p>
     <div class="row"><button id="winch">Winch · 265 m</button><button id="shield">Shield · ½ damage</button></div>
   </section>
-  <h2>Bring the corridor back.</h2>
-  <p>Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
+  <button id="chapter" class="contract"><b></b><span></span></button>
+  <h2 id="briefing">Bring the corridor back.</h2>
+  <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>WASD</b>, arrows or drag to thrust. <b>Shift</b> to brake. Press the tool again to throw ore along your heading, or gently release a coil. Double red arcs warn of a lethal approach. Prospect repairs your hull.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>

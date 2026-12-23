@@ -1,5 +1,7 @@
 // World art is generated once in a bounded set of atlas tiles. Camera and
 // sim coordinates never enter a cache key. No simulation state is modified.
+import { LANE_RADIUS } from './sim.mjs';
+
 const TAU = 2 * Math.PI;
 const mint = '#89ffe5', amber = '#ffb45f', ink = '#050d18';
 const tiles = new Map();
@@ -205,7 +207,7 @@ function basalt(c, size, seed, ore) {
   }
 }
 
-const lilac = '#cabaff';
+const lilac = '#cabaff', rose = '#ff90ac';
 
 // The same ribs are visible in a towed frame and the deployed beacon.
 function lattice(c, edge) {
@@ -223,11 +225,42 @@ function lattice(c, edge) {
   }
 }
 
+// Keep the flap upright at flight scale. The capsule rocks in its gimbal.
+function dispatchCase(c, size) {
+  c.translate(size/2,size/2);
+  c.scale(size/36,size/36);
+  fill(c,ink,-17,-6,-12,-12,12,-12,17,-6,17,6,12,12,-12,12,-17,6);
+  fill(c,'#7b405e',-16,-5,-11,-11,11,-11,16,-5,16,5,11,11,-11,11,-16,5);
+  line(c,rose,1.5,-11,-10,11,-10);
+  line(c,'#e88ca6',1,-10,10,10,10);
+  c.fillStyle = ink;
+  c.fillRect(-13,-9,26,18);
+  c.fillStyle = '#ffe0ca';
+  c.fillRect(-11,-7,22,14);
+  for (const sign of [-1,1]) {
+    line(c,'#ba7d80',1.2,sign*11,7,sign*3,0);
+    line(c,ink,2,sign*11,-6,0,3);
+  }
+  fill(c,'#fffbe4',-11,-7,11,-7,0,1.5);
+  arc(c,'#9c233e',3,1.5);
+  arc(c,'#ff5462',1.5,1.5);
+  line(c,'#fff8da',1,-1,0,0,-1);
+}
+
 function cargo(c, a, now) {
   const r = a.r;
   c.save();
   c.translate(a.x, a.y);
-  if (a.kind === 'frame') {
+  if (a.kind === 'mail') {
+    const beat = (now*0.76)%1;
+    c.scale(r/15,r/15);
+    c.rotate(0.14*Math.sin(a.angle));
+    aura(c,0,0,49,rose,0.72);
+    c.drawImage(tile('mail',144,dispatchCase),-18,-18,36,36);
+    for (const sign of [-1,1]) lamp(c,sign*15,0,1.5,rose);
+    c.globalAlpha *= (1-beat)**2;
+    for (const angle of [0,Math.PI]) arc(c,rose,1.7,19+beat*20,angle-0.43,angle+0.43);
+  } else if (a.kind === 'frame') {
     c.rotate(a.angle);
     c.scale(r/15,r/15);
     aura(c,0,0,43,lilac,0.67);
@@ -511,6 +544,41 @@ function link(c, prev, s, now) {
   c.restore();
 }
 
+function express(c, world, now, visible) {
+  const legs = world.post?.length;
+  if (!legs) return;
+  const [from,to] = world.sites;
+  const dx = to.x-from.x, dy = to.y-from.y;
+  const length = Math.hypot(dx,dy);
+  const end = Math.min(length*legs/4,length-92);
+  c.save();
+  c.translate(from.x,from.y);
+  c.rotate(Math.atan2(dy,dx));
+  if (legs >= 4) {
+    // Keep the speed boundary clear without washing out ships in the lane.
+    line(c,rose+'09',2*LANE_RADIUS,0,0,length,0);
+    c.setLineDash([16,20]);
+    for (const side of [-LANE_RADIUS,LANE_RADIUS])
+      line(c,rose+'50',1.2,0,side,length,side);
+    c.setLineDash([]);
+    for (let x = 92+(now*125)%320; x < end; x+=320) {
+      if (!visible({x:from.x+dx*x/length,y:from.y+dy*x/length},35)) continue;
+      line(c,rose+'77',1.5,x-25,0,x,0);
+      lamp(c,x,0,2.4,rose);
+    }
+  }
+  line(c,rose+'55',1,92,0,end,0);
+  // Four buoys per leg. Leave the final berth clear for the station.
+  for (let i = 1; i <= 4*legs && i < 16; i++) {
+    const x = length*i/16;
+    if (!visible({x:from.x+dx*i/16,y:from.y+dy*i/16},12)) continue;
+    fill(c,ink,x-6,0,x,-5,x+6,0,x,5);
+    fill(c,rose,x-4,0,x,-3,x+4,0,x,3);
+    if (i%4 === 0) lamp(c,x,0,2,rose);
+  }
+  c.restore();
+}
+
 function signal(c, world, now) {
   for (let i = 1; i < world.stations.length; i++) {
     const prev = world.stations[i-1];
@@ -593,7 +661,19 @@ function commissioning(c, e, t, sites) {
   c.save();
   c.translate(e.x,e.y);
   c.globalAlpha = 1-t;
-  if (e.type === 'discovery') {
+  if (e.type === 'mail') {
+    // The two signals meet above the dish as the letter arrives.
+    const sweep = 1-(1-t)**3;
+    const radius = 30+45*sweep;
+    aura(c,0,0,94,rose,0.55);
+    arc(c,rose+'99',1.5,24+124*sweep);
+    for (const sign of [-1,1]) {
+      const head = Math.PI/2+sign*Math.PI*sweep;
+      const tail = head-sign*Math.min(1.4,Math.PI*sweep);
+      arc(c,rose,2,radius,Math.min(head,tail),Math.max(head,tail));
+      lamp(c,radius*Math.cos(head),radius*Math.sin(head),3,rose);
+    }
+  } else if (e.type === 'discovery') {
     // Return sweep over the exposed hull.
     for (let i = 0; i < 3; i++) arc(c,lilac,1.4,180*(1-t)+i*7);
   } else if (e.type === 'fabrication') {
@@ -621,7 +701,7 @@ function commissioning(c, e, t, sites) {
 }
 
 function burst(c, e, age, sites) {
-  if (e.type === 'discovery' || e.type === 'fabrication' || e.type === 'build') {
+  if (e.type === 'discovery' || e.type === 'fabrication' || e.type === 'build' || e.type === 'mail') {
     if (age >= 0 && age < 1.2) commissioning(c,e,age/1.2,sites);
     return;
   }
@@ -669,6 +749,7 @@ export function paint(ctx, world, player, camera, now) {
   ctx.translate(width/2,height/2);
   ctx.scale(zoom,zoom);
   ctx.translate(-x,-y);
+  express(ctx,world,now,visible);
   signal(ctx,world,now);
   for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now);
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);

@@ -74,3 +74,53 @@ export function broadcast(w,p,site) {
   const status = !site.discovered ? 'ECHO' : site.online ? site.stock+' IN STOCK' : site.built+' / 3';
   return {name, quote, frequency:(site.discovered ? site.name.toUpperCase()+' · ' : '')+status};
 }
+
+// The archive derives its text from the order of delivery. Only signatures
+// and ticks travel in snapshots, never a second copy of the correspondence.
+export const letters = [
+  {
+    title:'The kitchen light',
+    call:'“Could you carry something to FINCH for me?”',
+    body:'FINCH, when Cinder went dark I steered by a light that came on at six. It was too low for a star. Was that you?'
+  },
+  {
+    title:'Six o’clock',
+    call:'“I owe that tug an answer.”',
+    body:'That was the kettle. I had to turn off the survey dish to boil it. The lamp over the stove ran on its own cell.'
+  },
+  {
+    title:'A line on the chart',
+    call:'“Tell FINCH I’ve kept the bearings.”',
+    body:'I marked your window every night for eleven nights. Lay the marks on your survey. I think there’s a straight run between us.'
+  },
+  {
+    title:'Room for two',
+    call:'“One more crossing. Bring this back to Haven.”',
+    body:'Your line missed every rock. I’ve set the last pair of lights. Come over at six. I bought a second cup.'
+  }
+];
+
+export function postalRoute(w,p,route) {
+  if (!w.post || w.post.length>=letters.length || !w.sites.every(s=>s.online)) return null;
+  const parcel=w.rocks.find(a=>a.kind==='mail');
+  if (!parcel || p.beam || (p.tow && p.tow!==parcel.id)) return null;
+  const carrier=w.players.find(other=>other.tow===parcel.id);
+  if (carrier!==p && (w.sites.some(s=>s.id===route) || (carrier && route!=='mail'))) return null;
+  const from=w.sites.find(s=>s.id===parcel.fromId);
+  const to=w.sites.find(s=>s.id===parcel.toId);
+  return {parcel,carrier,from,to};
+}
+
+export function postalGuide(w,p,job,contact,touch,fee) {
+  const {parcel,from,to,carrier}=job;
+  const letter=letters[w.post.length];
+  const radio={name:w.npcs.find(n=>n.id===from.owner).name,frequency:'POST · '+(w.post.length+1)+' / '+letters.length,quote:letter.call};
+  const verb=contact?.kind==='rock'?'Mine':'Tow';
+  if (carrier===p)
+    return {goal:to, title:'Deliver to '+to.name, hint:'Fly through the ring · +'+fee+' CR', verb:'Release', radio};
+  if (carrier)
+    return {goal:to, title:carrier.name+' has the mail', hint:'Meet the next letter at '+to.name+'.', verb, radio};
+  if (contact===parcel)
+    return {goal:parcel, title:'Take the letter', hint:(touch?'Tap Tow':'Press Space')+' for the run to '+to.name+'.', verb:'Tow', radio};
+  return {goal:parcel, title:'Collect the mail', hint:'Follow the rose beacon · '+from.name+' → '+to.name, verb, radio};
+}

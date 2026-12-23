@@ -119,3 +119,10 @@ button:disabled{opacity:.55;cursor:default}
 #routesView p,#logView p{font-size:13px}
 #panel{overscroll-behavior:contain}
 @media(max-width:480px){.channels button{padding:0 6px}#quote{max-width:88vw}#hint{max-width:88vw}#panel strong{font-size:10px}}
+#mailRoute,#chapter{border-color:#ff90ac88;background:#2d1e30}
+#mailRoute b,#chapter b,#postbag small{color:#ffa5bf}
+#mailRoute[aria-pressed=true]{border-color:#ff90ac}
+#letters article{background:linear-gradient(115deg,#241d2e,#141d30);border-left:2px solid #ff90ac;padding:14px 16px;margin:10px 0}
+#letters h3{font:600 19px system-ui;margin:7px 0 0}
+#letters article p{font:16px/1.45 Georgia,serif;color:#fbece5;margin:8px 0}
+#letters footer{color:var(--dim);font:11px/1.5 var(--mono)}

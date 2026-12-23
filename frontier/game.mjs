@@ -1,5 +1,5 @@
-import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY } from './sim.mjs';
-import { broadcast, dispatch, moduleName, project } from './pilotage.mjs';
+import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
+import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
 import { radio } from './audio.mjs';
 
@@ -13,8 +13,9 @@ const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
 let pendingFit;
 let sectorHistory = [];
 let route = '';
-const routeKey = () => 'signal.route.' + (crew ? 'crew' : 'solo');
-const saveKey = 'signal.frontier.1';
+let shortFlight = location.hash==='#post';
+const routeKey = () => 'signal.route.' + (crew ? 'crew' : shortFlight ? 'post' : 'solo');
+const saveKey = () => shortFlight ? 'signal.frontier.post.1' : 'signal.frontier.1';
 let world, id, pilot, socket, crew = false, ready = false, retry, seq, queue = [];
 let cursor = 0, until = 0, notice = '', impulse = null, held = false, tap = false, brake = false, stick = null;
 let frameTime = performance.now(), accumulator = 0, redrawAt = 0, saveAt = 0, resetAt = 0;
@@ -42,7 +43,7 @@ function announce(message,ms=2400) {
   until = performance.now() + ms;
 }
 function save() {
-  if (!crew && world && !store(saveKey,JSON.stringify(world)))
+  if (!crew && world && !store(saveKey(),JSON.stringify(world)))
     text('info','Saving unavailable in this browser. Keep the tab open to continue.');
 }
 function sync(next,pid) {
@@ -66,23 +67,27 @@ function solo(fresh=false) {
   socket = null;
   let state;
   if (!fresh) {
-    try { state = JSON.parse(read(saveKey)); } catch { /* New flight */ }
+    try { state = JSON.parse(read(saveKey())); } catch { /* New flight */ }
   }
   if (!state || !Array.isArray(state.players) || state.players[0]?.id !== 'local'
       || !state.stations?.length || !state.rocks || !state.npcs || !state.events) {
-    state = createWorld();
-    addPlayer(state,'local','Kestrel');
+    state = shortFlight ? postalWorld() : createWorld();
+    if (!shortFlight) addPlayer(state,'local','Kestrel');
   }
   if (fresh) store(routeKey(),'');
   sync(state,'local');
-  text('mode','SOLO');
+  text('mode',shortFlight ? 'POST' : 'SOLO');
   save();
 }
 function events(w) {
   for (const e of w.events) {
     if (e.id <= cursor) continue;
     cursor = e.id;
-    if (e.playerId !== id && !['link','rescue','sell','discovery','build','founded','fabrication','trade'].includes(e.type)) continue;
+    if (e.playerId !== id && !['link','rescue','sell','discovery','build','founded','fabrication','trade','mail'].includes(e.type)) continue;
+    if ((e.type==='founded' && w.sites.every(s=>s.online)) || (e.type==='mail' && e.playerId===id)) {
+      route=w.post.length===MAIL_LEGS?'':'mail';
+      store(routeKey(),route);
+    }
     if (e.text && e.type !== 'break') {
       const actor = [...w.players,...w.npcs].find(p=>p.id===e.playerId);
       const prefix = actor && e.playerId!==id && !e.text.startsWith(actor.name) ? actor.name+' · ' : '';
@@ -173,7 +178,7 @@ function track(value) {
   route=value;
   store(routeKey(),value);
   panel.close();
-  announce(value==='relay' ? 'Tracking the relay chain' : 'Following the founder’s signal');
+  announce(value==='mail' ? 'Tracking the post' : value==='relay' ? 'Tracking the relay chain' : 'Following the founder’s signal');
 }
 function page(name) {
   tab=name;
@@ -196,6 +201,18 @@ function stations() {
   if (tab==='ship') return;
   const selected = project(world,pilot,route);
   if (tab==='routes') {
+    const job=postalRoute(world,pilot,route);
+    const mail=$('mailRoute');
+    mail.hidden=!world.sites.every(s=>s.online);
+    if (!mail.hidden) {
+      const n=world.post.length;
+      const complete=n===MAIL_LEGS;
+      mail.setAttribute('aria-pressed',String(!!job));
+      mail.firstElementChild.textContent=complete?'Express lane open':'Corridor post · '+n+'/'+MAIL_LEGS;
+      mail.children[1].textContent=complete?'Tow along the rose lights for a speed boost.':
+        world.sites[n%2].name+' → '+world.sites[1-n%2].name+' · '+MAIL_FEE+' CR';
+      mail.lastElementChild.textContent=complete?'Read the four letters →':'Carry all four letters to open the express lane.';
+    }
     const chain=$('relayRoute');
     chain.setAttribute('aria-pressed',String(!selected));
     chain.disabled=!world.need;
@@ -215,7 +232,7 @@ function stations() {
         $('contracts').append(row);
       }
       row.disabled=!parent.online;
-      row.setAttribute('aria-pressed',String(selected?.id===site.id));
+      row.setAttribute('aria-pressed',String(!job && selected?.id===site.id));
       const [name,job,details]=row.children;
       name.textContent=pilotName.name+'  /  '+(site.discovered ? site.name : 'Unknown return');
       job.textContent=pilotName.job+' · '+pilotName.credits+' CR · Trust '+(bond?.trust ?? 0);
@@ -228,6 +245,16 @@ function stations() {
     const records = crew ? sectorHistory : world.history;
     if (journalVersion===world.chronicleVersion) return;
     journalVersion=world.chronicleVersion;
+    $('postbag').hidden=!world.post.length;
+    $('letters').replaceChildren(...world.post.map(({by},i)=>{
+      const entry=node('article','');
+      const from=world.sites[i%2], to=world.sites[1-i%2];
+      const author=world.npcs.find(n=>n.id===from.owner);
+      entry.append(node('small','0'+(i+1)+'  /  '+from.name+' → '+to.name),
+        node('h3',letters[i].title),node('p',letters[i].body),
+        node('footer',author.name+'   ·   Carried by '+by));
+      return entry;
+    }));
     $('register').replaceChildren();
     for (const site of world.sites) {
       const npc=world.npcs.find(n=>n.id===site.owner), memory=pilot.bonds?.[site.owner];
@@ -247,6 +274,17 @@ function stations() {
     $('journal').replaceChildren(...(rows.length?rows:[node('li','No transmissions recorded yet.')]));
   }
 }
+$('mailRoute').onclick=()=>world.post.length===MAIL_LEGS?page('log'):track('mail');
+const intro=$('intro').textContent;
+$('chapter').onclick=()=>{
+  if (crew) return;
+  save();
+  shortFlight=!shortFlight;
+  if (/^https?:$/.test(location.protocol))
+    history.replaceState(null,'',location.pathname+location.search+(shortFlight?'#post':''));
+  panel.close();
+  solo();
+};
 $('relayRoute').onclick=()=>track('relay');
 for (const key of ['ship','routes','log']) $(key+'Tab').onclick=()=>page(key);
 
@@ -256,6 +294,13 @@ function menu(name="ship") {
   sound.engine(null);
   text('reset','Restart solo');
   $('reset').disabled = crew;
+  const post=shortFlight && !crew;
+  $('chapter').hidden=crew;
+  $('chapter').firstElementChild.textContent=post?'Return to the campaign':'Fly the mail route';
+  $('chapter').lastElementChild.textContent=post?'Resume your main solo save.':'A short flight between two working stations · Separate save';
+  text('briefing',post?'Four letters across the dark.':'Bring the corridor back.');
+  text('intro',post?'Tap Tow or press Space to collect the capsule. Follow the marker to the other station. Read each delivery in the Logbook.':intro);
+  if (post) text('reset','Restart post');
   $('solo').disabled = !crew;
   $('join').disabled = crew || !/^https?:$/.test(location.protocol);
   text('info',crew ? 'Crew flight continues. After 45 seconds away, rejoin from this browser with a fresh hull.'
@@ -393,6 +438,10 @@ function guidance() {
   const move = touch.matches ? 'Drag to fly' : 'Fly with WASD';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
   if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
+  const mail=postalRoute(world,pilot,route);
+  if (mail) return postalGuide(world,pilot,mail,contact,touch.matches,MAIL_FEE);
+  if (contact?.kind==='mail' && !pilot.beam)
+    return choice(contact,'Take the letter',(touch.matches?'Tap Tow':'Press Space')+' to start the mail run.','Tow');
   const site=project(world,pilot,route);
   if (site) return dispatch(world,pilot,site,contact,{
     touch:touch.matches, price:orePrice(site,pilot), reach:REACH, survey:SURVEY
@@ -424,18 +473,24 @@ function hud(now,guide) {
   const station = world.stations[world.stage+1];
   const first = world.npcs[0].distress;
   const site=project(world,pilot,route);
-  const radio = site ? broadcast(world,pilot,site) : {
+  const radio = guide.radio || (site ? broadcast(world,pilot,site) : {
     name:first ? 'GULL-7' : 'PROSPECT',
     frequency:first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE',
     quote:first ? '“My engines are fine. I can’t hear home.”' : '“Keep the corridor open. We’ll make the next coil.”'
-  };
+  });
+  const last=world.post.at(-1);
+  if (last && world.tick-last.tick < 420) {
+    radio.name=world.post.length%2?'GULL-7':'FINCH';
+    radio.frequency='LOGBOOK · '+world.post.length+' / '+MAIL_LEGS;
+    radio.quote='“'+letters[world.post.length-1].body+'”';
+  }
   text('sender',radio.name); text('frequency',radio.frequency); text('quote',radio.quote);
   text('objective',guide.title);
-  text('hint',guide.hint);
+  text('hint',express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
   text('verb',guide.verb);
   text('tool',guide.verb);
-  text('progress',site?.discovered ? site.built+' / 3' : world.stage+' / 3');
-  text('routeLabel',site?.discovered ? site.name.toUpperCase() : 'RELAY CHAIN');
+  text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');
+  text('routeLabel',guide.radio ? 'CORRIDOR POST' : site?.discovered ? site.name.toUpperCase() : 'RELAY CHAIN');
   text('credits',pilot.credits);
   const available = world.stage && !pilot.fit && pilot.credits>=FIT_COST &&
     [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE);
@@ -477,15 +532,21 @@ function chart(canvas,big) {
     disc(s,s.range*scale,'#6fffd50d');
     g.strokeStyle='#92ebd326'; g.lineWidth=1; g.stroke();
   }
-  for (const a of world.rocks) disc(a,['coil','frame'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
-    a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
+  if (world.sites.every(s=>s.online)) {
+    const [a,b]=world.sites, t=world.post.length/MAIL_LEGS;
+    lane(a,b,'#ff90ac77',true);
+    if (t) lane(a,{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t},'#ff90ac',false);
+  }
+  for (const a of world.rocks) disc(a,['coil','frame','mail'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
+    a.kind==='mail'?'#ff90ac':a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
   for (const [i,s] of world.stations.entries()) {
     if (i) lane(world.stations[i-1],s,s.online ? mint : '#718597',!s.online);
     const color = s.online ? mint : i===world.stage+1 ? gold : '#92a2b4';
     disc(s,big?13:8,color);disc(s,big?8:5,'#081525');
     label(s,s.name.split(' ')[0].toUpperCase(),color,i===1 || i===3 ? -30 : 47);
   }
-  const selected=project(world,pilot,route);
+  const job=postalRoute(world,pilot,route);
+  const selected=job ? (job.carrier?job.to:job.from) : project(world,pilot,route);
   for (const s of world.sites) {
     const parent=world.stations[s.parent];
     if (!parent.online) continue;
@@ -522,7 +583,7 @@ function cues(goal) {
     const margin = goal.r*z+18;
     const bounds = Math.max(1, Math.abs(dx)/Math.max(55,w*.5-margin), Math.abs(dy)/Math.max(45,h*.5-116));
     const xx = w/2+dx/bounds, yy = h/2+dy/bounds;
-    const r = goal.r*z+10, color = goal.kind === 'rock' ? gold : mint;
+    const r = goal.r*z+10, color = goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;
     ctx.lineWidth=1.6;
     ctx.save(); ctx.translate(xx,yy);
@@ -537,7 +598,7 @@ function cues(goal) {
         ctx.rotate(Math.PI/2);
       }
       const label = goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
-        goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
+        goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);

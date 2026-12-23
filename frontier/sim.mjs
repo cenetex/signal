@@ -114,6 +114,25 @@ export function createWorld(seed = 7) {
   return ensureFrontier(w)
 }
 
+// A separate solo starting point for pilots who want a short mail run.
+export function postalWorld() {
+  const w = createWorld()
+  w.stage = 3
+  w.need = 0
+  for (const s of w.stations) s.online = true
+  for (const s of w.sites) {
+    Object.assign(s, { online: true, discovered: true, built: 3 })
+    const n = w.npcs.find(n => n.id === s.owner)
+    Object.assign(n, { x: s.x - 240, y: s.y, distress: false, job: 'Survey ' + s.name })
+  }
+  const p = addPlayer(w, 'local', 'Kestrel')
+  p.x = w.sites[0].x - 53
+  p.y = w.sites[0].y - 47
+  p.angle = bearing(...w.sites)
+  sendMail(w)
+  return w
+}
+
 export function addPlayer(w, id, name) {
   const known = w.players.find(p => p.id === id)
   if (known) return known
