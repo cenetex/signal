@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { stripVTControlCharacters } from 'node:util';
 
 let authority: ChildProcess;
 let url: string;
@@ -9,10 +11,16 @@ test.beforeAll(async () => {
     env: { ...process.env, PORT: '0', HOST:'127.0.0.1', FRONTIER_SAVE:'off' },
     stdio:['ignore', 'pipe', 'inherit']
   });
-  const [line] = await once(authority.stdout!, 'data');
-  const port = String(line).match(/listening on port (\d+)/);
-  if (!port) throw Error('Sector did not start');
-  url = 'http://127.0.0.1:' + port[1] + '/frontier/';
+  // Playwright workers can force ANSI escapes around numeric console
+  // arguments. A stdout chunk need not contain a complete line either.
+  const lines = createInterface({ input: authority.stdout! });
+  for await (const line of lines) {
+    const port = stripVTControlCharacters(line).match(/listening on port (\d+)/);
+    if (!port) continue;
+    url = 'http://127.0.0.1:' + port[1] + '/frontier/';
+    return;
+  }
+  throw Error('Sector server exited before announcing its port');
 });
 test.afterAll(async () => {
   if (authority?.exitCode === null) {
