@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070e19">
+<title>Signal · The Broken Corridor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<canvas id="space" aria-label="Flight view. Use WASD or drag to fly. Hold Space to mine. Shift brakes."></canvas>
+<header>
+  <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small>BROKEN CORRIDOR</small></div></div>
+  <div id="instruments">
+    <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
+    <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
+    <div class="credit"><span id="credits">0</span> CR</div>
+  </div>
+  <nav>
+    <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
+    <button id="sound" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/><path id="slash" d="M3 3l18 18"/></svg></button>
+    <button id="menu" aria-label="Flight manual and settings"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  </nav>
+</header>
+<div id="transmission" role="status"></div>
+<section class="orders">
+  <div id="channel"><i></i><span id="sender">GULL-7</span><span id="frequency">DISTRESS</span></div>
+  <div id="quote"></div>
+  <h1 id="objective">Acquire the signal</h1>
+  <div id="hint"></div>
+</section>
+<button id="route" aria-label="Open sector chart"><div><span>RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
+<div id="controls"><kbd>WASD</kbd> Fly <kbd>SHIFT</kbd> Brake <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
+<div id="touch"><div id="pad" aria-label="Drag to fly"><i></i></div><button id="stop">Brake</button><button id="tool">Mine</button></div>
+<dialog id="panel">
+  <div class="row"><strong>SIGNAL &nbsp; / &nbsp; FLIGHT DECK</strong><button id="close" aria-label="Resume flight">×</button></div>
+  <section id="map"><canvas id="largeChart" width="1200" height="456"></canvas><p id="log"></p></section>
+  <h2>Bring the corridor back.</h2>
+  <p>Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Pick up the coil it makes, then tow it to the dark relay.</p>
+  <p><b>WASD</b>, arrows or drag to thrust. <b>Shift</b> to brake. Press the tool again to throw ore along your heading, or gently release a coil. Double red arcs warn of a lethal approach. Prospect repairs your hull.</p>
+  <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
+  <p id="info"></p>
+  <div class="row"><button id="reset">Restart solo</button><button id="resume">Resume flight</button></div>
+</dialog>
+<script type="module" src="./game.mjs"></script>
+</body>
+</html>

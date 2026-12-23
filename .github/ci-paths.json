@@ -18,6 +18,18 @@
   ],
   "categories": [
     {
+      "name": "frontier-sector",
+      "scope": "separate-release",
+      "reason": "The standalone sector runs its model, authority and browser tests in Chromium smoke.",
+      "paths": [
+        "frontier/**",
+        "tests/frontier.spec.ts"
+      ],
+      "lanes": [
+        "browser"
+      ]
+    },
+    {
       "name": "core-runtime",
       "scope": "shipping",
       "paths": [
