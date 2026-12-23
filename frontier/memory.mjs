@@ -1,6 +1,6 @@
 // The transient effect stream is not a journal. Capture names and places
 // while they are known. A departed pilot's work stays on the station.
-const milestones = new Set(['link','rescue','discovery','fabrication','build','founded','trade','death']);
+const milestones = new Set(['link','rescue','discovery','fabrication','build','founded','trade','mail','death']);
 
 function bond(pilot, owner, points, words) {
   pilot.bonds ??= {};
@@ -52,6 +52,10 @@ export function remember(w, e, actor) {
         line = actor.id===owner.id ? owner.name+' towed in the last frame and opened '+site.name+'.'
           : actor.name+' delivered the last frame. '+owner.name+' opened '+site.name+'.';
       } else line = actor.name+' installed the '+part+' at '+site.name+'.';
+    } else if (e.type === 'mail') {
+      words = 'You brought the first letters across the dark.'
+      line = actor.name+' carried letter '+w.post.length+' to '+site.name+'.'
+      if (w.post.length===4) line += ' The express lane is open.'
     } else if (e.type === 'trade') {
       words = 'You brought ore when our bins ran dry.';
       line = actor.name+' supplied '+site.name+'.';

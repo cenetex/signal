@@ -6,6 +6,9 @@ export const DT = 1 / 60
 export const REACH = 175
 export const INTAKE = 92
 export const SURVEY = 180
+export const MAIL_FEE = 60
+export const MAIL_LEGS = 4
+export const LANE_RADIUS = 140
 export const FIT_COST = 40
 export const reach = p => p.fit === 'winch' ? 265 : REACH
 const TAU = Math.PI * 2
@@ -50,6 +53,11 @@ export function ensureFrontier(w) {
     { ...relay('Haven', 1190, -1020), id: 'haven', owner: 'npc1', parent: 1 },
     { ...relay('Farwatch', 2720, 660), id: 'farwatch', owner: 'npc2', parent: 3 }
   ].map(site => ({ ...site, discovered: false, built: 0, stock: 0 }))
+  if (!w.post) {
+    // Old saves can already have both markets.
+    w.post = []
+    sendMail(w)
+  }
   for (const n of w.npcs) n.job ??= n.distress ? 'Await rescue' : 'Survey belt'
   return w
 }
@@ -151,7 +159,7 @@ function split(w, rock, actor) {
 function latch(w, p, item) {
   p.tow = item.id
   p.beam = null
-  const label = item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : 'Ferrite'
+  const label = item.kind === 'mail' ? 'Letter' : item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : 'Ferrite'
   event(w, 'tow', item, label + ' locked', p)
 }
 
@@ -163,7 +171,7 @@ function release(w, p, item) {
   item.owner = p.id
   item.flight = ore ? 75 : 12
   p.tow = null
-  event(w, 'throw', item, ore ? 'Ferrite away' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
+  event(w, 'throw', item, ore ? 'Ferrite away' : item.kind === 'mail' ? 'Letter released' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
 }
 
 function tool(w, p, down) {
@@ -201,6 +209,16 @@ function refit(w, p, request) {
   event(w, 'fit', p, (choice === 'winch' ? 'Winch' : 'Shield') + ' fitted  −' + FIT_COST, p)
 }
 
+// Only a loaded tug travelling along the lit corridor gets the boost.
+export function express(w, p) {
+  if (!p.tow || w.post?.length !== MAIL_LEGS) return false
+  const [a, b] = w.sites
+  const dx = b.x - a.x, dy = b.y - a.y, x = p.x - a.x, y = p.y - a.y
+  const length = Math.hypot(dx, dy), along = (x * dx + y * dy) / length
+  return along >= 0 && along <= length && Math.abs(x * dy - y * dx) <= LANE_RADIUS * length &&
+    Math.abs(p.vx * dx + p.vy * dy) > 0.85 * length * Math.hypot(p.vx, p.vy)
+}
+
 function fly(w, p, input) {
   let home = w.stations[0], d = distance(p, home)
   for (const s of w.stations) {
@@ -233,7 +251,7 @@ function fly(w, p, input) {
     p.vx += (home.x - p.x) * pull
     p.vy += (home.y - p.y) * pull
   }
-  const max = p.tow ? 214 : 255
+  const max = express(w, p) ? 300 : p.tow ? 214 : 255
   const drag = Math.min(input.brake ? 0.82 : p.thrust ? 0.98 : 0.965,
     max / Math.max(1, Math.hypot(p.vx, p.vy)))
   p.vx *= drag
@@ -335,9 +353,10 @@ function drift(w, r) {
     r.vy += (ship.y - r.y) * force - r.vy * 11 * DT
   } else if (r.flight) {
     if (--r.flight === 0) delete r.owner
-  } else if (r.kind === 'coil' || r.kind === 'frame') {
+  } else if (r.kind === 'coil' || r.kind === 'frame' || r.kind === 'mail') {
     // A wrecked tug never strands the only part on the far side of the sector.
-    const home = w.stations[w.sites.find(s => s.id === r.siteId)?.parent ?? 0]
+    const home = r.kind === 'mail' ? w.sites.find(s => s.id === r.fromId)
+      : w.stations[w.sites.find(s => s.id === r.siteId)?.parent ?? 0]
     const d = Math.max(1, distance(r, home))
     const pull = limit(d - 88, 150) * DT / d
     r.vx += (home.x - r.x) * pull - r.vx * DT
@@ -352,7 +371,27 @@ function drift(w, r) {
   r.angle += DT * (r.kind === 'rock' ? 0.08 : 0.8)
 }
 
+// One physical letter at a time. A lost tow drifts back to the sender.
+function sendMail(w) {
+  if (w.post.length >= MAIL_LEGS || !w.sites.every(s => s.online) ||
+      w.rocks.some(r => r.kind === 'mail')) return
+  const from = w.sites[w.post.length % 2], to = w.sites[1 - w.post.length % 2]
+  const angle = bearing(from, to)
+  const letter = spawn(w, 'mail', from.x + 74 * Math.cos(angle), from.y + 74 * Math.sin(angle), 15)
+  letter.fromId = from.id
+  letter.toId = to.id
+}
+
 function frontierHandoff(w, p, item) {
+  if (item.kind === 'mail') {
+    const dest = w.sites.find(s => s.id === item.toId)
+    if (distance(item, dest) > INTAKE) return false
+    w.post.push({ by: p.name, tick: w.tick })
+    p.credits += MAIL_FEE
+    const msg = w.post.length === MAIL_LEGS ? 'Express lane open' : 'Letter delivered'
+    event(w, 'mail', dest, msg + '  +' + MAIL_FEE, p, 0, 1, { siteId: dest.id })
+    return true
+  }
   for (const site of w.sites) {
     if (!site.discovered) continue
     const parent = w.stations[site.parent]
@@ -399,9 +438,10 @@ function handoff(w, p) {
     w.rocks.splice(w.rocks.indexOf(item), 1)
     p.tow = null
     if (item.kind === 'ore') w.delivered++
+    if (item.kind === 'mail' || item.kind === 'frame') sendMail(w)
     return
   }
-  if (item.kind === 'frame') return
+  if (item.kind === 'frame' || item.kind === 'mail') return
   const coil = item.kind === 'coil'
   const home = w.stations[0]
   const station = coil ? w.stations[w.stage + 1] : home
@@ -540,7 +580,7 @@ function replenish(w, ships) {
 }
 
 export function step(w, inputs = {}) {
-  if (!w.sites) ensureFrontier(w)
+  if (!w.sites || !w.post) ensureFrontier(w)
   w.tick++
   for (const site of w.sites) {
     if (!site.online || !site.stock || w.tick < site.consumeAt) continue
