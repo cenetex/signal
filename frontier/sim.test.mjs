@@ -67,6 +67,11 @@ test('a complete sector via controls alone, with GULL-7 salvaging the other halv
   assert.equal(w.need, 0)
   assert.equal(p.credits, 3 * (50 + 12))
   assert.ok(w.events.length <= 24)
+  const farwatch = w.sites[1]
+  flyTo(farwatch)
+  assert.equal(farwatch.surveyor, 'Rook')
+  assert.equal(w.sites[0].discovered, false)
+  assert.equal(p.bonds[farwatch.owner].trust, 1)
 })
 
 test('network snapshot can resume mid-beam with identical outcomes', () => {

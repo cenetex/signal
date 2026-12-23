@@ -23,14 +23,24 @@ Use Node 22 or newer with the repository dependencies installed. From the reposi
 - Solo progress is saved in this browser. The flight deck pauses solo play. Use **Join crew** to enter a separate shared sector. Open a second browser context on the same server to fly together. The shared clock keeps running while anyone is connected.
 - The flight deck offers **Save offline flight** for a self-contained copy of the game. It starts an independent solo save. You can also run `node frontier/offline.mjs > Signal-Frontier.html`.
 
+## Found a station
+
+Once Cinder is lit, follow GULL-7's faint return. Fly within 180 metres to discover Haven. You can always tap the radio, choose **Routes**, then select **Prospect** to continue the relay chain. Lighting Terminus opens FINCH's route to Farwatch. Either settlement can come first.
+
+1. Mine the exposed seam. Tow ore through the parent ring (Cinder for Haven, Terminus for Farwatch).
+2. Hook the violet frame at the press. Tow it through the wreck. The first frame lights the beacon, the second opens a repair dock, the third opens the market. After your first installation the founder can help haul frames. Abandoned frames return to the press.
+3. Bring ore directly to an open market. An empty market offers 36 credits. Each load in stock cuts the base offer by 6 to a minimum of 12. Trust adjusts your price by two credits per point. A station consumes one load every 30 seconds of simulation time.
+
+Rescue, exploration, construction and relief deliveries earn trust. Hitting the founder with thrown ore costs three points. Open **Logbook** for each pilot's last memory, permanent construction credits and the sector's 36 most recent milestones. The route chart shows each founder's current job, wallet and trust in you.
+
 ## Operational boundaries
 
-One process hosts one small sector for up to eight pilots. HOST defaults to loopback. PORT defaults to 8787. The server checkpoints to `saves/frontier.json` every ten seconds and on ordinary shutdown. Use FRONTIER_SAVE=off for an ephemeral sector. Reconnect from the same tab within 45 seconds to keep the same pilot. A longer absence releases the slot and its wallet. There is no public account system. Keep this server private.
+One process hosts one small sector for up to eight pilots. HOST defaults to loopback. PORT defaults to 8787. The server checkpoints to `saves/frontier.json` every ten seconds and on ordinary shutdown. Use FRONTIER_SAVE=off for an ephemeral sector. Reconnect from the same browser within 45 seconds to keep your hull. After that the hull releases its cargo and slot. The server retains up to 128 dormant profiles with credits, fittings and trust. Clearing browser storage loses access to that identity. There is no public account system. Keep this server private.
 
 Simulation advances at 60 Hz. The server accepts controls, coalesces movement, preserves action edges and sends snapshots at 15 Hz. Clients predict movement and replay unacknowledged inputs. Only confirmed events generate crew audio. Snapshot size is bounded by a small belt and event window. A public, larger world would need interest management and durable identities.
 
 ## Verification
 
-Run `node --test frontier/*.test.mjs` for simulation and server coverage. The browser lane runs `tests/frontier.spec.ts` against a disposable server, exercising the controls, offline edition and transitions between solo and shared flight.
+Run `node --test frontier/*.test.mjs` for simulation and server coverage. The browser lane runs `tests/frontier.spec.ts` against a disposable server, exercising the controls, survey records, route switching, offline edition and transitions between solo and shared flight.
 
-The three relays form one complete expedition. Mining and throwing remain available afterwards. This sector does not import the original campaign, station currency zones, construction catalogue, signed cargo history or production network.
+The expedition spans three relays and two fixed outposts. Trade continues after construction. This sector does not import the original campaign, station currency zones, construction catalogue, signed cargo history or production network.

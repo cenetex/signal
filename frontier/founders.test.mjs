@@ -77,6 +77,10 @@ test('tow frames from Cinder, then watch GULL-7 finish and supply Haven', () => 
     assert.ok(seen.some(e => e.type === type && e.siteId === site.id && e.playerId === owner.id), type)
   }
   assert.equal(site.stock, 1)
+  assert.equal(site.surveyor, 'Rook')
+  assert.deepEqual(site.builders, ['Rook', 'Rook', 'GULL-7'])
+  assert.equal(p.bonds[site.owner].trust, 5)
+  assert.equal(orePrice(site, p), 40)
   assert.equal(orePrice(site), 30)
   run(1800, { brake: true })
   assert.equal(site.stock, 0)

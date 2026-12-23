@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
@@ -31,7 +32,8 @@ test.afterAll(async () => {
 });
 
 test('frontier model and multiplayer protocol', () => {
-  execFileSync(process.execPath, ['--test','frontier/sim.test.mjs','frontier/server.test.mjs'],
+  const cases = readdirSync('frontier').filter(name => name.endsWith('.test.mjs'));
+  execFileSync(process.execPath, ['--test', ...cases.map(name => 'frontier/' + name)],
     {stdio:'inherit', timeout:30000});
 });
 
@@ -77,4 +79,33 @@ test('frontier portable solo edition has no server dependency', async ({page,req
   await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
   await page.locator('#menu').click();
   await expect(page.locator('#join')).toBeDisabled();
+});
+
+test('surveying Haven records the pilot and leaves the relay route open', async ({page}) => {
+  // Start on approach. The browser performs the survey on its first simulation step.
+  const save = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { createWorld, addPlayer } from './frontier/sim.mjs';
+    const world = createWorld();
+    world.stage = 1;
+    world.need = 2;
+    world.stations[1].online = true;
+    world.npcs[0].distress = false;
+    const pilot = addPlayer(world, 'local', 'Rook');
+    pilot.x = world.sites[0].x;
+    pilot.y = world.sites[0].y;
+    process.stdout.write(JSON.stringify(world));
+  `], { encoding:'utf8' });
+  await page.addInitScript(value => localStorage.setItem('signal.frontier.1', value), save);
+  await page.setViewportSize({ width:390, height:844 });
+  await page.goto(url);
+  await expect(page.locator('#frequency')).toContainText('HAVEN');
+  await page.locator('#route').click();
+  await expect(page.locator('#route-haven')).toContainText('Cinder press → beacon');
+  await expect(page.locator('#route-farwatch')).toBeDisabled();
+  await page.locator('#logTab').click();
+  await expect(page.locator('#register')).toContainText('Surveyed by Rook');
+  await expect(page.locator('#journal')).toContainText('Rook found a derelict at Haven.');
+  await page.locator('#routesTab').click();
+  await page.locator('#relayRoute').click();
+  await expect(page.locator('#sender')).toHaveText('PROSPECT');
 });
