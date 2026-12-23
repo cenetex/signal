@@ -40,7 +40,7 @@ function sector() {
   return { w, p, run, mine, flyTo, install }
 }
 
-test('a complete sector via controls alone, with GULL-7 salvaging the other halves', () => {
+test('restore all relays then found Farwatch with FINCH using flight controls alone', () => {
   const { w, p, run, mine, flyTo, install } = sector()
   assert.ok(w.npcs[0].distress)
   mine()
@@ -72,6 +72,21 @@ test('a complete sector via controls alone, with GULL-7 salvaging the other halv
   assert.equal(farwatch.surveyor, 'Rook')
   assert.equal(w.sites[0].discovered, false)
   assert.equal(p.bonds[farwatch.owner].trust, 1)
+
+  for (const point of [{ x: 2420, y: 450 }, { x: 2295, y: 265 }]) {
+    flyTo(point)
+    assert.equal(target(w, p)?.kind, 'rock')
+    run(130, { action: true })
+    flyTo(w.stations[3])
+    assert.equal(target(w, p)?.siteId, farwatch.id)
+    run(1, { action: true })
+    flyTo(farwatch)
+  }
+  run(3200, { brake: true })
+  assert.ok(farwatch.online)
+  assert.deepEqual(farwatch.builders, ['Rook', 'Rook', 'FINCH'])
+  assert.ok(w.history.some(e => e.line === 'FINCH towed in the last frame and opened Farwatch.'))
+  assert.ok(w.history.some(e => e.line === 'FINCH supplied Farwatch.'))
 })
 
 test('network snapshot can resume mid-beam with identical outcomes', () => {

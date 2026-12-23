@@ -48,8 +48,10 @@ export function remember(w, e, actor) {
       site.builders ??= [];
       site.builders[site.built-1] = actor.name;
       words = ['You gave us a voice.','You made it safe to dock.','You opened our market.'][site.built-1];
-      line = e.type === 'founded' ? owner.name+' opened '+site.name+' with '+actor.name+' on the final tow.'
-        : actor.name+' installed the '+part+' at '+site.name+'.';
+      if (e.type === 'founded') {
+        line = actor.id===owner.id ? owner.name+' towed in the last frame and opened '+site.name+'.'
+          : actor.name+' delivered the last frame. '+owner.name+' opened '+site.name+'.';
+      } else line = actor.name+' installed the '+part+' at '+site.name+'.';
     } else if (e.type === 'trade') {
       words = 'You brought ore when our bins ran dry.';
       line = actor.name+' supplied '+site.name+'.';
