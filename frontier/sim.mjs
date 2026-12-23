@@ -6,6 +6,7 @@ export const DT = 1 / 60
 export const REACH = 175
 export const INTAKE = 92
 export const SURVEY = 180
+export const FREIGHT_FEE = 24
 export const MAIL_FEE = 60
 export const MAIL_LEGS = 4
 export const LANE_RADIUS = 140
@@ -170,6 +171,7 @@ function split(w, rock, actor) {
   const angle = bearing(rock, actor)
   for (const dir of [angle, angle + Math.PI]) {
     const ore = spawn(w, 'ore', rock.x + 18 * Math.cos(dir), rock.y + 18 * Math.sin(dir), 11)
+    if (rock.origin) ore.origin = rock.origin
     ore.vx = rock.vx + 32 * Math.cos(dir)
     ore.vy = rock.vy + 32 * Math.sin(dir)
   }
@@ -427,11 +429,12 @@ function frontierHandoff(w, p, item) {
     }
     if (item.kind !== 'ore') continue
     if (site.online && distance(item, site) <= INTAKE) {
-      const payout = orePrice(site, p)
+      const extra = item.origin && item.origin !== site.id ? FREIGHT_FEE : 0
+      const payout = orePrice(site, p) + extra
       if (!site.stock) site.consumeAt = w.tick + 1800
       site.stock++
       p.credits += payout
-      event(w, 'trade', site, site.name + '  /  Ferrite  +' + payout, p, 0, 1, details)
+      event(w, 'trade', site, site.name + (extra ? '  /  Express freight  +' : '  /  Ferrite  +') + payout, p, 0, 1, details)
       return true
     }
     if (!site.online && distance(item, parent) <= INTAKE && needsFrame(w, site)) {
@@ -584,6 +587,18 @@ function bump(w, a, b) {
   }
 }
 
+// Two small seams feed the new route. Leave the channel itself clear.
+function replenishFreight(w, ships) {
+  if (w.post.length !== MAIL_LEGS) return
+  for (const s of w.sites) {
+    if (w.rocks.length >= 29 || w.rocks.some(r => r.kind === 'rock' && r.origin === s.id)) continue
+    const angle = bearing(s, w.sites.find(other => other !== s)) + 0.82
+    const pos = { x: s.x + 300 * Math.cos(angle), y: s.y + 300 * Math.sin(angle) }
+    if (!ships.some(p => distance(pos, p) < 205) && !w.rocks.some(a => distance(pos, a) < 100))
+      spawn(w, 'rock', pos.x, pos.y, 29).origin = s.id
+  }
+}
+
 // Replenish vacant pockets without spawning over a pilot. Culling only
 // inaccessible loose ore bounds snapshots even after long multiplayer runs.
 function replenish(w, ships) {
@@ -644,5 +659,8 @@ export function step(w, inputs = {}) {
     }
     if (p.tow) handoff(w, p)
   }
-  if (w.tick % 180 === 0) replenish(w, ships)
+  if (w.tick % 180 === 0) {
+    replenishFreight(w, ships)
+    replenish(w, ships)
+  }
 }

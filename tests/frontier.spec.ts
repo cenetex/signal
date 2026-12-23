@@ -109,3 +109,28 @@ test('surveying Haven records the pilot and leaves the relay route open', async 
   await page.locator('#relayRoute').click();
   await expect(page.locator('#sender')).toHaveText('PROSPECT');
 });
+
+test('Corridor Post resumes after the chart and keeps a separate solo save', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(url);
+  await page.locator('#menu').click();
+  await page.locator('#chapter').click();
+  await expect(page.locator('#objective')).toHaveText('Take the letter');
+  await page.locator('#route').click();
+  await expect(page.locator('#mailRoute')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#route-haven')).toHaveAttribute('aria-pressed','false');
+  await page.locator('#mailRoute').click();
+  await page.locator('#tool').click();
+  await expect(page.locator('#objective')).toHaveText('Deliver to Farwatch');
+  await page.locator('#menu').click();
+  await page.locator('#chapter').click();
+  await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
+  await page.locator('#menu').click();
+  await page.locator('#chapter').click();
+  await expect(page.locator('#objective')).toHaveText('Deliver to Farwatch');
+  await page.reload();
+  await expect(page.locator('#objective')).toHaveText('Deliver to Farwatch');
+  expect(errors).toEqual([]);
+});

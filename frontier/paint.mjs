@@ -280,7 +280,10 @@ function cargo(c, a, now) {
   } else {
     const ore = a.kind === 'ore', seed = hash(a.id) % 12;
     const image = tile('stone'+seed+ore, 144, (g,s) => basalt(g,s,seed,ore));
-    if (ore) aura(c,0,0,2.7*r,amber,0.55);
+    if (a.origin) {
+      aura(c,0,0,2.9*r,rose,0.5);
+      for (const t of [0,Math.PI]) arc(c,rose,1.3,r+5,t-0.47,t+0.47);
+    } else if (ore) aura(c,0,0,2.7*r,amber,0.55);
     c.rotate(a.angle);
     c.drawImage(image,-1.14*r,-1.14*r,2.28*r,2.28*r);
     if (a.hp < a.maxHp) {

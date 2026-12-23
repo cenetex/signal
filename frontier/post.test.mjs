@@ -72,3 +72,32 @@ test('old sectors issue one letter, contested pickup has one courier', () => {
   assert.equal(postalRoute(w,q,'mail').carrier,w.players[0])
   assert.equal(postalRoute(w,q,''),null)
 })
+
+test('a mined cross-market load reaches express speed and earns the freight premium', () => {
+  const w = postalWorld(), p = w.players[0]
+  w.post = Array.from({length:4},()=>({by:'Kestrel',tick:0}))
+  w.rocks = w.rocks.filter(r=>r.kind!=='mail')
+  const fly = (input,n=1) => { for(let i=0;i<n;i++) step(w,{local:input}) }
+  let peak=0
+  function approach(point) {
+    for (let i=0;i<900;i++) {
+      const x=point.x-p.x, y=point.y-p.y, d=Math.hypot(x,y)
+      if (d < 18) break
+      fly({x:x/d,y:y/d})
+      peak=Math.max(peak,Math.hypot(p.vx,p.vy))
+    }
+    fly({brake:true},35)
+  }
+  fly({brake:true},180)
+  const seam=w.rocks.find(r=>r.origin==='haven')
+  assert.ok(seam)
+  approach(seam)
+  fly({action:true},100)
+  const item=w.rocks.find(a=>a.id===p.tow)
+  assert.equal(item.origin,'haven')
+  approach(w.sites[1])
+  assert.equal(peak>290,true)
+  assert.equal(p.credits,60)
+  assert.equal(w.sites[1].stock,1)
+  assert.equal(p.tow,null)
+})

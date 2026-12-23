@@ -1,4 +1,4 @@
-import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
+import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
 import { radio } from './audio.mjs';
@@ -84,7 +84,7 @@ function events(w) {
     if (e.id <= cursor) continue;
     cursor = e.id;
     if (e.playerId !== id && !['link','rescue','sell','discovery','build','founded','fabrication','trade','mail'].includes(e.type)) continue;
-    if ((e.type==='founded' && w.sites.every(s=>s.online)) || (e.type==='mail' && e.playerId===id)) {
+    if ((e.type==='founded' && w.sites.every(s=>s.online) && !w.post.length) || (e.type==='mail' && e.playerId===id)) {
       route=w.post.length===MAIL_LEGS?'':'mail';
       store(routeKey(),route);
     }
@@ -209,7 +209,7 @@ function stations() {
       const complete=n===MAIL_LEGS;
       mail.setAttribute('aria-pressed',String(!!job));
       mail.firstElementChild.textContent=complete?'Express lane open':'Corridor post · '+n+'/'+MAIL_LEGS;
-      mail.children[1].textContent=complete?'Tow along the rose lights for a speed boost.':
+      mail.children[1].textContent=complete?'Tow along the lights · +'+FREIGHT_FEE+' CR for local ore at the far market.':
         world.sites[n%2].name+' → '+world.sites[1-n%2].name+' · '+MAIL_FEE+' CR';
       mail.lastElementChild.textContent=complete?'Read the four letters →':'Carry all four letters to open the express lane.';
     }
@@ -233,9 +233,9 @@ function stations() {
       }
       row.disabled=!parent.online;
       row.setAttribute('aria-pressed',String(!job && selected?.id===site.id));
-      const [name,job,details]=row.children;
+      const [name,activity,details]=row.children;
       name.textContent=pilotName.name+'  /  '+(site.discovered ? site.name : 'Unknown return');
-      job.textContent=pilotName.job+' · '+pilotName.credits+' CR · Trust '+(bond?.trust ?? 0);
+      activity.textContent=pilotName.job+' · '+pilotName.credits+' CR · Trust '+(bond?.trust ?? 0);
       details.textContent=!parent.online ? 'Restore '+parent.name+' to receive this signal.' :
         !site.discovered ? 'Survey the echo beyond '+parent.name+'  ·  +20 CR' :
         site.online ? 'Bid '+orePrice(site,pilot)+' CR  ·  '+site.stock+' loads in stock' :
@@ -444,7 +444,7 @@ function guidance() {
     return choice(contact,'Take the letter',(touch.matches?'Tap Tow':'Press Space')+' to start the mail run.','Tow');
   const site=project(world,pilot,route);
   if (site) return dispatch(world,pilot,site,contact,{
-    touch:touch.matches, price:orePrice(site,pilot), reach:REACH, survey:SURVEY
+    touch:touch.matches, price:orePrice(site,pilot), reach:REACH, survey:SURVEY, freight:FREIGHT_FEE
   });
   if (contact?.kind==='frame' && !cargo)
     return choice(contact,'Collect the frame',touch.matches?'Tap Tow to latch.':'Press Space to latch.','Tow');
@@ -538,7 +538,7 @@ function chart(canvas,big) {
     if (t) lane(a,{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t},'#ff90ac',false);
   }
   for (const a of world.rocks) disc(a,['coil','frame','mail'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
-    a.kind==='mail'?'#ff90ac':a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
+    a.origin || a.kind==='mail'?'#ff90ac':a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
   for (const [i,s] of world.stations.entries()) {
     if (i) lane(world.stations[i-1],s,s.online ? mint : '#718597',!s.online);
     const color = s.online ? mint : i===world.stage+1 ? gold : '#92a2b4';
@@ -583,7 +583,7 @@ function cues(goal) {
     const margin = goal.r*z+18;
     const bounds = Math.max(1, Math.abs(dx)/Math.max(55,w*.5-margin), Math.abs(dy)/Math.max(45,h*.5-116));
     const xx = w/2+dx/bounds, yy = h/2+dy/bounds;
-    const r = goal.r*z+10, color = goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
+    const r = goal.r*z+10, color = goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;
     ctx.lineWidth=1.6;
     ctx.save(); ctx.translate(xx,yy);
@@ -598,7 +598,7 @@ function cues(goal) {
         ctx.rotate(Math.PI/2);
       }
       const label = goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
-        goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
+        goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);

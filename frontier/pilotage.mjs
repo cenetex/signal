@@ -4,6 +4,8 @@ const modules = ['beacon','repair dock','market'];
 export const moduleName = site => modules[site.built];
 export function project(w, p, route) {
   const cargo = w.rocks.find(a=>a.id===p.tow);
+  if (cargo?.origin && !w.sites.some(s=>s.id===route))
+    return w.sites.find(s=>s.id!==cargo.origin);
   if (cargo?.kind==='coil') return null;
   if (cargo?.kind==='frame') return w.sites.find(s=>s.id===cargo.siteId);
   const open = w.sites.filter(s=>w.stations[s.parent].online);
@@ -12,7 +14,7 @@ export function project(w, p, route) {
     (w.need ? null : open.slice().sort((a,b)=>a.stock-b.stock)[0]);
 }
 
-export function dispatch(w,p,site,contact,{touch,price,reach,survey}) {
+export function dispatch(w,p,site,contact,{touch,price,reach,survey,freight}) {
   const parent = w.stations[site.parent];
   const owner = w.npcs.find(n=>n.id===site.owner);
   const load = w.rocks.find(a=>a.id===p.tow);
@@ -28,6 +30,8 @@ export function dispatch(w,p,site,contact,{touch,price,reach,survey}) {
   if (load?.kind==='frame')
     return offer(site,'Install the '+part,'Tow the frame through '+site.name+'’s centre.','Release');
   if (load) {
+    if (load.origin && load.origin!==site.id)
+      return offer(site,'Freight to '+site.name,'Follow the rose lights · '+(price+freight)+' CR including freight','Throw');
     if (site.online) return offer(site,'Supply '+site.name,'Ferrite bid · '+price+' CR per load','Throw');
     if (!site.discovered || frames.length+site.built>=3)
       return offer(w.stations[0],'Tow the ore home','Prospect still buys surplus ore.','Throw');
@@ -46,9 +50,12 @@ export function dispatch(w,p,site,contact,{touch,price,reach,survey}) {
   }
   if (contact?.kind==='rock' || p.beam) {
     const focus = w.rocks.find(a=>a.id===p.beam) || contact;
+    if (focus?.origin) return offer(focus,p.beam?'Cutting ferrite':'Mine express freight',
+      'Hold '+(touch?'Mine':'Space')+' · +'+freight+' CR at the far market.','Mine');
     return offer(focus,p.beam?'Cutting ferrite':'Mine for '+site.name,'Hold '+(touch?'Mine':'Space')+' until the tether catches.','Mine');
   }
   const goal = nearest(w.rocks.filter(r=>free(r) && (r.kind==='rock'||r.kind==='ore')));
+  if (goal?.origin) return offer(goal,'Find express freight','Mine by the rose lights · +'+freight+' CR at the far market.');
   return offer(goal,site.online?'Supply '+site.name:'Ore for the '+part,
     'Close to '+reach+' m. '+(site.online?'Bid · '+price+' CR':'The press is at '+parent.name+'.'));
 }
