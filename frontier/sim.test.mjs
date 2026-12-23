@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { addPlayer, createWorld, hazard, removePlayer, step, target } from './sim.mjs'
+import { addPlayer, createWorld, hazard, reach, removePlayer, step, target } from './sim.mjs'
 
 function sector() {
   const w = createWorld()
@@ -146,4 +146,69 @@ test('a low-speed contact gives feedback without damage, a tangent gives no alar
   run(5)
   assert.equal(p.hull, 100)
   assert.equal(w.events.filter(e => e.type === 'bump').length, 1)
+})
+
+test('refitting costs 40 per change after Cinder, at an online ring only', () => {
+  const { w, p, run } = sector()
+  p.credits = 119
+  p.x = 0
+  const request = { fit: 'winch' }
+  run(1, request)
+  assert.equal(p.fit, null)
+  w.stage = 1
+  w.stations[1].online = true
+  run(1)
+  p.x = 93
+  run(1, request)
+  p.x = 0
+  run(1, request) // Entering range while held must not buy retroactively.
+  assert.equal(p.credits, 119)
+  run(1)
+  p.x = w.stations[2].x
+  p.y = w.stations[2].y
+  run(1, request)
+  assert.equal(p.fit, null)
+  run(1)
+  p.x = w.stations[1].x
+  p.y = w.stations[1].y
+  p.vx = p.vy = 0
+  run(10, request)
+  run(1)
+  run(1, request)
+  assert.equal(p.fit, 'winch')
+  assert.equal(p.credits, 79)
+  p.x = p.y = 0
+  run(1, { fit: 'shield' })
+  assert.equal(p.fit, 'shield')
+  assert.equal(p.credits, 39)
+  run(1, request)
+  assert.equal(p.fit, 'shield')
+  assert.equal(p.credits, 39)
+  assert.equal(w.events.filter(e => e.type === 'fit').length, 2)
+})
+
+test('the winch extends both beam acquisition and sustained mining', () => {
+  const { w, p, run } = sector()
+  p.x = 116
+  assert.equal(reach(p), 175)
+  assert.equal(target(w, p), null)
+  p.fit = 'winch'
+  assert.equal(reach(p), 265)
+  assert.equal(target(w, p), w.rocks[0])
+  run(80, { action: true })
+  assert.equal(w.rocks.find(a => a.id === p.tow)?.kind, 'ore')
+})
+
+test('shield halves damage rounded up and turns a fatal forecast into a survivable hit', () => {
+  const { w, p, run } = sector()
+  p.x = 256
+  p.vx = 245
+  p.hull = 15
+  assert.ok(hazard(w, p).lethal)
+  p.fit = 'shield'
+  assert.equal(hazard(w, p).lethal, false)
+  run(1)
+  // After drag, normal speed 236.425 gives 19 damage normally, 10 shielded.
+  assert.equal(p.hull, 5)
+  assert.equal(p.respawn, 0)
 })

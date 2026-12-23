@@ -1,4 +1,5 @@
 // One authoritative sector. The browser and server share only the simulation.
+import { offlinePage } from './offline.mjs';
 import { createServer as httpServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -44,7 +45,8 @@ function load(saveFile, graceMs) {
 function validInput(m, previous) {
   return m?.type === 'input' && Number.isSafeInteger(m.seq) && m.seq > previous &&
     Number.isFinite(m.x) && Number.isFinite(m.y) && Math.abs(m.x) <= 1 && Math.abs(m.y) <= 1 &&
-    typeof m.action === 'boolean' && typeof m.brake === 'boolean';
+    typeof m.action === 'boolean' && typeof m.brake === 'boolean' &&
+    (m.fit === undefined || m.fit === 'winch' || m.fit === 'shield');
 }
 
 export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
@@ -58,6 +60,10 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
     if (path === '/health') return res.writeHead(200, {'Content-Type':'application/json'}).end('{"ok":true}');
     if (path === '/frontier') return res.writeHead(308, { Location: '/frontier/' }).end();
     const file = path.replace(/^\/(?:frontier\/)?/, '') || 'index.html';
+    if (file === 'solo.html') {
+      res.setHeader('Content-Disposition', 'attachment; filename="Signal-Frontier.html"');
+      return res.writeHead(200, {'Content-Type':'text/html;charset=utf-8'}).end(offlinePage());
+    }
     if (!assets.has(file)) return res.writeHead(404).end();
     try {
       const buffer = await readFile(new URL(file, import.meta.url));
@@ -159,10 +165,10 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
       }
       if (!validInput(m, session.seq)) return reject('Invalid controls');
       const scale = Math.max(1, Math.hypot(m.x, m.y));
-      const cmd = { x: m.x / scale, y: m.y / scale, action: m.action, brake: m.brake, seq: m.seq };
+      const cmd = { x: m.x / scale, y: m.y / scale, action: m.action, brake: m.brake, seq: m.seq, fit:m.fit };
       // Preserve quick down/up taps across a tick, coalesce redundant movement.
       const queue = session.pending;
-      if (queue.at(-1)?.action === cmd.action) queue.pop();
+      if (!queue.at(-1)?.fit && queue.at(-1)?.action === cmd.action) queue.pop();
       if (queue.length >= 8) return reject('Too many action changes');
       queue.push(cmd);
       session.lastInput = now;
@@ -173,15 +179,21 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
   function tick(now) {
     const inputs = {};
     for (const s of sessions.values()) {
-      if (!s.ws) continue;
-      if (now - s.lastInput > 500) {
+      if (!s.ws || now - s.lastInput > 500) {
+        const pilot = world.players.find(p => p.id === s.id);
+        if (pilot) delete pilot.controls;
+        s.pending = [];
         s.input = null;
-        s.pending.length = 0;
         continue;
       }
       if (s.pending.length) s.input = s.pending.shift();
       if (!s.input) continue;
       inputs[s.id] = s.input;
+      // The latest analogue state is safe to predict. Never repeat a purchase.
+      const { x, y, action, brake } = s.input;
+      const pilot = world.players.find(p => p.id === s.id);
+      pilot.controls = { x, y, action, brake };
+      if (s.input.fit) s.input = { ...s.input, fit:undefined };
       s.ack = s.input.seq;
     }
     step(world, inputs);

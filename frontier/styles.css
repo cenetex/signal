@@ -90,3 +90,10 @@ button:disabled{opacity:.55;cursor:default}
   #transmission{top:23%}
 }
 @media(max-width:365px){:root{--pad:10px}.brand{letter-spacing:3px}.gauge{width:65px}#crew{padding:0 6px}#instruments{gap:10px}}
+#fitting{padding:0 7px;gap:4px;min-height:31px}
+#fitting.available{color:var(--ink);background:var(--amber)}
+#equipment{padding:15px 0 18px;margin:12px 0;border-block:1px solid #afdfed26}
+#equipment button{letter-spacing:0}
+#equipment [aria-pressed=true]{border-color:var(--ice);color:var(--ice)}
+#offline{color:var(--ice);font:12px var(--mono)}
+@media(max-width:380px){#instruments{gap:7px}.gauge{width:65px}#fitting{padding:0 4px}#route{width:57px}}

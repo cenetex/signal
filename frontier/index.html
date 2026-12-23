@@ -15,7 +15,7 @@
   <div id="instruments">
     <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
     <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
-    <div class="credit"><span id="credits">0</span> CR</div>
+    <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
   </div>
   <nav>
     <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
@@ -36,11 +36,17 @@
 <dialog id="panel">
   <div class="row"><strong>SIGNAL &nbsp; / &nbsp; FLIGHT DECK</strong><button id="close" aria-label="Resume flight">×</button></div>
   <section id="map"><canvas id="largeChart" width="1200" height="456"></canvas><p id="log"></p></section>
+  <section id="equipment" hidden>
+    <h2>Refit the tug</h2>
+    <p id="yard"></p>
+    <div class="row"><button id="winch">Winch · 265 m</button><button id="shield">Shield · ½ damage</button></div>
+  </section>
   <h2>Bring the corridor back.</h2>
   <p>Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Pick up the coil it makes, then tow it to the dark relay.</p>
   <p><b>WASD</b>, arrows or drag to thrust. <b>Shift</b> to brake. Press the tool again to throw ore along your heading, or gently release a coil. Double red arcs warn of a lethal approach. Prospect repairs your hull.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
+  <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>
   <div class="row"><button id="reset">Restart solo</button><button id="resume">Resume flight</button></div>
 </dialog>
 <script type="module" src="./game.mjs"></script>

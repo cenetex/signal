@@ -59,3 +59,14 @@ for (const phone of [false,true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('frontier portable solo edition has no server dependency', async ({page,request}) => {
+  const response = await request.get(url + 'solo.html');
+  expect(response.ok()).toBeTruthy();
+  const html = await response.text();
+  expect(html).not.toContain('src="./game.mjs"');
+  await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
+  await page.locator('#menu').click();
+  await expect(page.locator('#join')).toBeDisabled();
+});

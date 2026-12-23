@@ -3,6 +3,8 @@
 export const DT = 1 / 60
 export const REACH = 175
 export const INTAKE = 92
+export const FIT_COST = 40
+export const reach = p => p.fit === 'winch' ? 265 : REACH
 const TAU = Math.PI * 2
 const distance = (a, b) => Math.hypot(b.x - a.x, b.y - a.y)
 const bearing = (a, b) => Math.atan2(b.y - a.y, b.x - a.x)
@@ -37,7 +39,8 @@ function relay(name, x, y, online = false) {
 
 function ship(id, name, x, y) {
   return { ...body(id, x, y, 13), name, hull: 100, credits: 0, tow: null,
-    beam: null, signal: 1, respawn: 0, thrust: false, pressed: false, grace: 0 }
+    beam: null, signal: 1, respawn: 0, thrust: false, pressed: false, grace: 0,
+    fit: null, fitPressed: null }
 }
 
 export function createWorld(seed = 7) {
@@ -83,7 +86,7 @@ function claimed(w, rock) {
 
 export function target(w, p) {
   if (p.respawn || p.tow) return null
-  let best = null, range = REACH
+  let best = null, range = reach(p)
   for (const rock of w.rocks) {
     const d = distance(rock, p)
     if (d > range || rock.flight || claimed(w, rock)) continue
@@ -132,7 +135,7 @@ function tool(w, p, down) {
   // Continuing to hold after launch or handoff must not fire a second tool.
   if (!tap && !p.beam) return
   const item = p.beam ? cargo(w, p.beam) : target(w, p)
-  if (!item || distance(item, p) > REACH) {
+  if (!item || distance(item, p) > reach(p)) {
     p.beam = null
     return
   }
@@ -143,6 +146,17 @@ function tool(w, p, down) {
     split(w, item, p)
     latch(w, p, w.rocks.at(-2))
   }
+}
+
+function refit(w, p, request) {
+  const choice = request === 'winch' || request === 'shield' ? request : null
+  if (choice === p.fitPressed) return
+  p.fitPressed = choice
+  if (!choice || p.fit === choice || !w.stage || p.credits < FIT_COST) return
+  if (!w.stations.some(s => s.online && distance(p, s) <= INTAKE)) return
+  p.credits -= FIT_COST
+  p.fit = choice
+  event(w, 'fit', p, (choice === 'winch' ? 'Winch' : 'Shield') + ' fitted  −' + FIT_COST, p)
 }
 
 function fly(w, p, input) {
@@ -277,7 +291,10 @@ function handoff(w, p) {
 }
 
 const solid = (r, p) => r.kind === 'rock' || (r.kind === 'ore' && r.flight && r.owner !== p.id)
-const damage = speed => Math.max(0, Math.round((speed - 153) * 0.23))
+function damage(p, speed) {
+  const base = Math.max(0, Math.round((speed - 153) * 0.23))
+  return p.fit === 'shield' ? Math.ceil(base / 2) : base
+}
 
 // Same normal-speed rule for forecast and actual hit. Only closing paths
 // count. A fast tangent is harmless even if the closing speed is high now.
@@ -297,7 +314,7 @@ export function hazard(w, p) {
     const seconds = Math.max(0, (dot - root) / speed2)
     if (seconds > 0.9 || seconds < p.grace * DT ||
         (a.flight && seconds > a.flight * DT)) continue
-    const loss = damage(root / R)
+    const loss = damage(p, root / R)
     if (!loss) continue
     const lethal = loss >= p.hull
     if (best && (lethal !== best.lethal ? best.lethal : best.seconds <= seconds)) continue
@@ -328,7 +345,7 @@ function contact(w, p, a) {
     a.vy += ny * kick * 0.2
   }
   if (speed < 25) return
-  const loss = p.grace ? 0 : damage(speed)
+  const loss = p.grace ? 0 : damage(p, speed)
   if (!loss && w.tick < (p.nextBump ?? 0)) return
   p.nextBump = w.tick + 12
   p.hull = Math.max(0, p.hull - loss)
@@ -397,6 +414,7 @@ export function step(w, inputs = {}) {
       autopilot(w, p)
     } else {
       const input = inputs[p.id] || {}
+      refit(w, p, input.fit)
       fly(w, p, input)
       tool(w, p, Boolean(input.action))
     }

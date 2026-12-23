@@ -1,4 +1,4 @@
-import { createWorld, addPlayer, step, DT, target, hazard, REACH } from './sim.mjs';
+import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST } from './sim.mjs';
 import { paint } from './paint.mjs';
 import { radio } from './audio.mjs';
 
@@ -9,6 +9,7 @@ const camera = {x:192,y:0,width:0,height:0,zoom:1};
 const touch = matchMedia('(pointer:coarse),(max-width:660px)');
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
 const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
+let pendingFit;
 const saveKey = 'signal.frontier.1';
 let world, id, pilot, socket, crew = false, ready = false, retry, seq, queue = [];
 let cursor = 0, until = 0, notice = '', impulse = null, held = false, tap = false, brake = false, stick = null;
@@ -53,6 +54,7 @@ function sync(next,pid) {
   redrawAt = 0;
 }
 function solo(fresh=false) {
+  pendingFit = undefined;
   crew = false;
   clearTimeout(retry);
   socket?.close();
@@ -112,7 +114,7 @@ function connect(attempt=0) {
       world = msg.world;
       events(world);
       queue = queue.filter(input => input.seq > msg.ack);
-      for (const input of queue) step(world,{[id]:input});
+      for (const input of queue) predict(input);
       pilot = world.players.find(p => p.id === id);
     }
     text('mode','CREW '+world.players.length);
@@ -121,10 +123,12 @@ function connect(attempt=0) {
     clearTimeout(timer);
     if (ws !== socket || !crew) return;
     ready = false;
-    if (reject || attempt >= 4) {
+    if (reject === 'Pilot already connected' && attempt>0 && attempt<9) {
+      retry = setTimeout(() => connect(attempt+1),3500);
+    } else if (reject || attempt >= 9) {
       solo();
       announce((reject || 'Crew unavailable')+' · Solo flight restored',4500);
-    } else retry = setTimeout(() => connect(attempt+1),500*2**attempt);
+    } else retry = setTimeout(() => connect(attempt+1),Math.min(3500,500*2**attempt));
   };
 }
 function release() {
@@ -133,6 +137,21 @@ function release() {
   stick = null;
   $('pad').firstElementChild.style.transform = '';
 }
+function equipment() {
+  const online = world.stations.find(s => s.online && dist(s,pilot)<=INTAKE);
+  const active = world.stage>0 && online && !pilot.respawn && ready;
+  $('equipment').hidden = !world.stage;
+  for (const fit of ['winch','shield']) {
+    $(fit).disabled = !active || pilot.credits<FIT_COST || pilot.fit===fit;
+    $(fit).setAttribute('aria-pressed',String(fit===pilot.fit));
+  }
+  const status = pilot.fit ? pilot.fit.toUpperCase()+' fitted' : 'Standard tug';
+  text('yard',status+' · '+(active ? '40 CR to switch. One slot.' : 'Fly inside a live ring to refit.'));
+}
+for (const fit of ['winch','shield']) $(fit).onclick = () => {
+  pendingFit=fit;
+  panel.close();
+};
 function menu() {
   if (panel.open) return panel.close();
   release();
@@ -140,15 +159,17 @@ function menu() {
   text('reset','Restart solo');
   $('reset').disabled = crew;
   $('solo').disabled = !crew;
-  $('join').disabled = crew || location.protocol === 'file:';
+  $('join').disabled = crew || !/^https?:$/.test(location.protocol);
   text('info',crew ? 'Crew flight continues. Rejoin within 45 seconds to keep your ship.'
-    : location.protocol === 'file:' ? 'Offline flight · Run the sector server to fly with a crew.'
+    : !/^https?:$/.test(location.protocol) ? 'Offline flight · Run the sector server to fly with a crew.'
     : 'Solo flight paused. Join up to seven other pilots on this server.');
+  equipment();
+  $('offline').hidden = !/^https?:$/.test(location.protocol);
   panel.showModal();
   chart($('largeChart'),true);
 }
 $('pilot').value = read('callsign') || 'Kestrel';
-$('menu').onclick = $('route').onclick = $('crew').onclick = menu;
+$('fitting').onclick = $('menu').onclick = $('route').onclick = $('crew').onclick = menu;
 $('close').onclick = $('resume').onclick = () => panel.close();
 $('sound').onclick = () => $('sound').setAttribute('aria-pressed',String(sound.toggle()));
 $('modes').onsubmit = e => {
@@ -233,6 +254,13 @@ for (const button of [$('tool'),$('stop')]) {
     else brake = false;
   };
 }
+function predict(input) {
+  const controls = { [id]:input };
+  for (const other of world.players) {
+    if (other.id !== id && other.controls) controls[other.id] = other.controls;
+  }
+  step(world,controls);
+}
 function tick() {
   if (!ready || (!crew && panel.open)) return;
   const down = (a,b) => Number(keys.has(a) || keys.has(b));
@@ -242,6 +270,7 @@ function tick() {
   const input = { x:x/length,y:y/length,action:tap || held || keys.has('Space'),
     brake:brake || keys.has('ShiftLeft') || keys.has('ShiftRight') || panel.open };
   tap = false;
+  if (pendingFit) { input.fit = pendingFit; pendingFit = undefined; }
   if (crew) {
     if (socket.readyState !== WebSocket.OPEN) return;
     if (queue.length >= 30 || socket.bufferedAmount > 32768) { socket.close(); return; }
@@ -249,12 +278,13 @@ function tick() {
     socket.send(JSON.stringify({type:'input',...input}));
     queue.push(input);
   }
-  step(world,{[id]:input});
-  if (!crew) events(world);
+  if (crew) predict(input);
+  else { step(world,{[id]:input}); events(world); }
 }
 
 const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
 function guidance() {
+  const REACH = reach(pilot);
   const cargo = world.rocks.find(a=>a.id === pilot.tow);
   const coil = world.rocks.find(a=>a.kind === 'coil');
   const contact = target(world,pilot);
@@ -267,6 +297,9 @@ function guidance() {
     return choice(next,'Light '+next.name,'Follow the arrow. Tow the coil through the ring.','Release');
   if (cargo)
     return choice(world.stations[0],'Tow the ore home',move+' through Prospect’s ring.','Throw');
+  if (!contact && !coil && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
+      world.stations.some(s=>s.online && dist(pilot,s)<=INTAKE))
+    return choice(null,'Refit available','Open your credit balance to fit a winch or shield.',contact?.kind==='rock'?'Mine':'Tow');
   const inUse = a => world.players.some(p=>p.tow === a.id) || world.npcs.some(p=>p.tow === a.id);
   if (coil && !inUse(coil) && !pilot.beam) {
     if (contact === coil) return choice(coil,'Take the relay coil',touch.matches ? 'Tap Tow to latch the coil.' : 'Press Space to latch the coil.','Tow');
@@ -286,14 +319,17 @@ function hud(now,guide) {
   const first = world.npcs[0].distress;
   text('sender', first ? 'GULL-7' : 'PROSPECT');
   text('frequency',first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE');
-  text('quote',first ? '“My engines are fine. I can’t hear home.”' :
-    station ? '“Keep the corridor open. We’ll make the next coil.”' : '“We can hear you all the way to Terminus.”');
+  text('quote',!station ? '“We can hear you all the way to Terminus.”' : first ? '“My engines are fine. I can’t hear home.”' :
+    '“Keep the corridor open. We’ll make the next coil.”');
   text('objective',guide.title);
   text('hint',guide.hint);
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',world.stage+' / '+(world.stations.length-1));
   text('credits',pilot.credits);
+  const available = world.stage && !pilot.fit && pilot.credits>=FIT_COST &&
+    world.stations.some(s=>s.online && dist(pilot,s)<=INTAKE);
+  $('fitting').classList.toggle('available',Boolean(available));
   for (const [key,value] of [['hp',pilot.hull],['link',pilot.signal*100]]) {
     const amount = Math.round(value)+'%';
     text(key,amount);
@@ -304,7 +340,7 @@ function hud(now,guide) {
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
   chart($('chart'),false);
-  if (panel.open) chart($('largeChart'),true);
+  if (panel.open) { chart($('largeChart'),true); equipment(); }
 }
 function chart(canvas,big) {
   const g = canvas.getContext('2d'), width = canvas.width, height = canvas.height;
