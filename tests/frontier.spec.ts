@@ -201,3 +201,52 @@ test('the cockpit map books a nested warship and restores a reservation on mobil
   await expect(chart.locator('[data-action]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a commission survives reload and the cockpit shows the next yard shift', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(url+'#map');
+  const yard=page.locator('[data-yard]');
+  await expect(yard.locator('[data-build="warship"]')).toBeDisabled();
+  await yard.locator('[data-build="carrier"]').click();
+  await expect(yard).toContainText('Carrier · Refining');
+  await page.reload();
+  await expect(yard).toContainText('10 supplies');
+  await page.locator('[data-resume]').click();
+  await expect(page.locator('#quote')).toContainText('Next shift');
+  await expect(page.locator('#routeLabel')).toHaveText('ORBITAL YARD');
+  expect(errors).toEqual([]);
+});
+
+test('the mobile helm can load ore and launch a commissioned warship', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  // Produce the saved fleet with real shifts, without idling for thirteen watches in Chromium.
+  const fleet=execFileSync(process.execPath,['--input-type=module','-e',`
+    import { universe } from './frontier/scales.mjs'
+    import { pulse } from './frontier/society.mjs'
+    import { yardOrder, advanceYards, receiveFreight } from './frontier/yards.mjs'
+    const g=universe()
+    for(const kind of ['carrier','warship']){
+      receiveFreight(g,8)
+      yardOrder(g,kind)
+      for(let i=0;i<6;i++){ pulse(g); advanceYards(g) }
+    }
+    console.log(JSON.stringify(g))
+  `],{encoding:'utf8'});
+  await page.addInitScript(data=>localStorage.setItem('signal.passage.1',data),fleet);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(url+'#map');
+  const chart=page.locator('#starmap');
+  await expect(chart.locator('[data-command]')).toHaveValue(/Carrier/);
+  await chart.locator('[data-up]').click();
+  await expect(chart.locator('[data-command]')).toHaveValue(/Warship/);
+  await chart.locator('[data-freight]').click();
+  await expect(chart.locator('[data-freight]')).toHaveAttribute('aria-pressed','true');
+  await chart.locator('[data-berth="4"]').click();
+  await expect(page.locator('#objective')).toContainText('Command Prospect Warship');
+  await page.keyboard.press('Space');
+  await expect(page.locator('#drive')).toHaveText(/ABOARD|WARP/);
+  await expect(page.locator('#speed')).toContainText('carriers');
+  expect(errors).toEqual([]);
+});

@@ -72,6 +72,26 @@ Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliv
 
 Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
 
+### Build a fleet
+
+Press **X** at a settled star. In **Orbital yard**, commission a hull using local supplies. Resume flight to start the next shift. A level-one port can run one order at a time. Other ports in the same sector keep working while you fly. Leaving the sector suspends its clock.
+
+| Hull | Berths | Deposit | Ore | Max freight |
+| --- | --- | ---: | ---: | ---: |
+| Carrier | 48 tugs | 2 supplies | 2 | 2 |
+| Liner | 96 tugs | 4 supplies | 4 | 4 |
+| Warship | 48 carriers | 6 supplies | 8 | 8 |
+
+One ore lot makes two plates. The fabricator turns a pair into one drive section. Fitters install the sections on the hull. Prospect starts with one lot. The yard buys one missing lot per watch for one supply at ore-rich ports, two elsewhere. A new Prospect carrier normally launches after three watches. Deliver ferrite to run the furnace immediately. Build relay infrastructure to improve throughput. Rescue crews for extra shifts. Stopping a build keeps the materials but forfeits the deposit.
+
+The newest ship at the current scale takes the helm by default. Choose another hull or public passage in **Your fleet**. Choose **Load** for freight, then select a destination. Hold **Space** within 245 m of port. Your ship departs three seconds after boarding. Each lot costs the origin two supplies. Successful delivery adds ore to the destination yard, paying 4 CR per accepted lot. Raiders can steal freight. Bins hold 24 lots.
+
+A warship requires a completed carrier or liner. Both remain in service. Use **Wider** for the warship's sector routes. Its batteries do double damage. A crossing without losses leaves a patrol for three watches.
+
+### Regional industry
+
+New sectors have distinct charts, port names and resources. Metalworks have dense rings. Hydroponics ports sit in light shoals. Observatories follow spiral arms. Narrow spokes surround core foundries. The first seam stays within cutter reach. Survey reports record the specialty of each discovered port.
+
 ### Sell the news
 
 You start with Prospect plus three captains' tips. A pale flare marks a rumour. Select one to see the source. Take the free flight on hearsay, or spend 5 CR for a survey from a direct neighbour. It records the flag, patrols, ships, supplies, relics, risk at the time of reporting and leads to the next ports. Dots mark unconfirmed lanes. A clock marks reports four watches old. Conditions change while you fly.

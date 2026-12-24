@@ -15,6 +15,17 @@ const remaining = (y,p)=>Math.max(0,p.lots-y.job.fitted-y.sections-y.plates/2)
 const inventory = y=>y.ore+' ore · '+y.plates+' plates · '+y.sections+(y.sections===1?' section':' sections')
 const fee = s=>price(s)===1?'1 supply':'2 supplies'
 
+// Painting the slipway never needs the order list or localized strings.
+export function hullProgress(y){
+  const {kind,fitted}=y.job
+  const p=plans[kind]
+  // A cancelled order can leave more components than this hull needs.
+  const refined=Math.min(p.lots-fitted,y.sections+y.plates/2)
+  const fabricated=Math.min(p.lots-fitted,y.sections)
+  const progress=(3*fitted+fabricated+refined)/(3*p.lots)
+  return {progress,refined,fabricated,level:p.level,capacity:p.capacity}
+}
+
 // Chart previews must not create a yard or claim Prospect's starting ore.
 export function yardView(g){
   const s=home(g), y=s.yard??initial(g,s)
@@ -22,27 +33,24 @@ export function yardView(g){
   if(!s.pop) return {stage:'No port',progress:0,lines:[...lines,'Found a port to commission ships.'],orders}
   if(!y.job){
     for(const [kind,p] of Object.entries(plans)){
-      const label=p.name+' · '+p.capacity+(p.level===1?' tugs':' carriers')
+      const label='Build '+p.name+' · '+p.capacity+(p.level===1?' tugs':' carriers')
       const reason=p.level===2 && !g.ships?.some(ship=>ship.level===1)?'Build a carrier first':
         s.stock<p.cost?'Need '+p.cost+' supplies':''
       orders.push({kind,label:label+' · '+p.cost+' supplies',reason})
     }
     lines.push('Carrier 2 ore · Liner 4 · Warship 8')
-    lines.push('Haul ore or pay '+fee(s)+' per missing lot. Crews work each watch.')
+    lines.push('Miners use '+fee(s)+' per missing lot. Haul ore to save supplies.')
     if(y.crew) lines.push(y.crew+(y.crew===1?' extra crew shift ready':' extra crew shifts ready'))
     return {stage:'Ready',progress:0,lines,orders}
   }
   const {kind,fitted}=y.job
   const p=plans[kind], missing=remaining(y,p)
   const need=Math.max(0,missing-y.ore)
-  // A cancelled order can leave more components than this hull needs.
-  const refined=Math.min(p.lots-fitted,y.sections+y.plates/2)
-  const fabricated=Math.min(p.lots-fitted,y.sections)
-  const progress=(3*fitted+fabricated+refined)/(3*p.lots)
+  const {progress,refined,fabricated}=hullProgress(y)
   const blocked=need && !y.ore && !refined && s.stock<price(s)
   const stage=blocked?'Awaiting ore':missing?'Refining':refined>fabricated?'Fabricating':'Assembling'
   lines.push(fitted+' / '+p.lots+' fitted · '+rate(g,s)+' per shift'+(y.crew?' · '+y.crew+(y.crew===1?' extra shift':' extra shifts'):''))
-  if(need) lines.push('Haul '+need+' ore or pay '+fee(s)+' per lot from local miners.')
+  if(need) lines.push('Need '+need+' ore. Miners draw '+fee(s)+' per lot automatically.')
   else lines.push('All ore secured. Crews work each watch.')
   orders.push({kind:'cancel',label:'Stop build · Keep parts, lose deposit'})
   return {stage:p.name+' · '+stage,level:p.level,capacity:p.capacity,progress,lines,orders}

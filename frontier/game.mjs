@@ -6,7 +6,7 @@ import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { advanceYards, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
+import { hullProgress, advanceYards, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
 import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
@@ -477,7 +477,10 @@ function menu(name="ship") {
 }
 $('pilot').value = read('callsign') || 'Kestrel';
 $('fitting').onclick = $('menu').onclick = $('crew').onclick = () => menu('ship');
-$('route').onclick = $('channel').onclick = () => menu('routes');
+$('route').onclick = $('channel').onclick = () => {
+  if(cruising() && realm.stars[realm.location].yard?.job) plot();
+  else menu('routes');
+};
 $('close').onclick = $('resume').onclick = () => panel.close();
 $('sound').onclick = () => $('sound').setAttribute('aria-pressed',String(sound.toggle()));
 $('modes').onsubmit = e => {
@@ -854,7 +857,7 @@ function cues(goal,view) {
 function slipway(g) {
   const job=g.stars[g.location].yard?.job;
   if(job) {
-    const {level,capacity,progress}=yardView(g);
+    const {level,capacity,progress}=hullProgress(g.stars[g.location].yard);
     return {level,capacity,progress,stage:'building',flag:job.owner,color:g.empires[job.owner].color};
   }
   const last=g.ships?.at(-1);

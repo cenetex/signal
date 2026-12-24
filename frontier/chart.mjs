@@ -222,7 +222,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       freight=false;
       pick(selected);
     };
-    box.append(cap('Your fleet · '+ships.length+' '+g.scaleName.toLowerCase()),select);
+    box.append(cap('Your fleet · '+g.scaleName),select);
     if(helm) {
       const limit=cargoLimit(realm,helm);
       const cargo=button(!limit?'Need 2 stores for freight':freight?'✓ Load '+limit+' ore · '+2*limit+' stores':'Load '+limit+' ore · '+2*limit+' stores',()=>{
@@ -251,6 +251,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       box.append(bar);
     }
     for(const line of y.lines) box.append(note(line));
+    if(y.level) box.append(note('Resume flight for the next shift · '+time(40-realm.clock%2400/60)));
     const controls=el('div','orders-here');
     for(const {kind,label,reason} of y.orders) {
       const b=button(label,()=>pick(home.id,order(kind)));
