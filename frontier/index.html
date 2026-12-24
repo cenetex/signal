@@ -19,6 +19,7 @@
     <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
   </div>
   <nav>
+    <button id="empireButton" aria-label="Open empire command">EMPIRE <span>X</span></button>
     <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
     <button id="sound" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/><path id="slash" d="M3 3l18 18"/></svg></button>
     <button id="menu" aria-label="Flight manual and settings"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
@@ -43,6 +44,7 @@
     <button id="stop">Brake</button><button id="tool">Mine</button>
   </div>
 </div>
+<dialog id="empire" aria-label="Empire command"></dialog>
 <dialog id="panel">
   <div class="row"><strong>SIGNAL &nbsp; / &nbsp; BROKEN CORRIDOR</strong><button id="close" aria-label="Resume flight">×</button></div>
   <div class="channels">

@@ -16,9 +16,9 @@ export const techs = {
   drills:['Deep cores',20,null,'Each foundry yields 2 extra metal'],
   fusion:['Fusion',48,'drills','Each colony yields 2 extra credits'],
   automation:['Automata',96,'fusion','Construction runs at double speed'],
-  optics:['Long lenses',20,null,'Survey detected systems for free'],
+  optics:['Long lenses',20,null,'Save 5 credits on every survey'],
   archives:['Archives',48,'optics','Each observatory yields 2 extra science'],
-  ascension:['Ascension',96,'archives','Hold four relics to transmit the final signal'],
+  ascension:['Ascension',144,'archives','Hold four relics for three turns to transmit the final signal'],
   armor:['Armour',20,null,'Add 10 defence to each colony'],
   lasers:['Pulse lasers',48,'armor','Add 3 power per ship'],
   carriers:['Carriers',96,'lasers','Add 3 more power per ship. Cross any lane in one turn']
@@ -55,10 +55,14 @@ function settle(g,e,s,home=false) {
 export function campaign(seed=7) {
   const stars=galaxy(seed).map(s=>({...s,known:0,owner:-1,pop:0,ships:0,buildings:[],queue:null}))
   const empires=flags.map(([name,color,style],id)=>({id,home:id,name,color,style,
-    known:stars.map(()=>0),metal:38,credits:40,science:12,tech:[],surveyed:0}))
+    known:stars.map(()=>0),metal:38,credits:40,science:12,tech:[],surveyed:0,ready:1}))
   const relations=flags.map(()=>flags.map(()=>({status:'peace',trust:40,since:1,until:10})))
   const g={version:1,seed,stars,empires,relations,turn:1,location:0,fleets:[],log:[],outcome:null,sortie:null}
   for(const e of empires) settle(g,e,stars[e.home],true)
+  for(const e of empires) for(const j of [0,1,2,3]) {
+    if(!e.known[j]) e.known[j]=1
+    stars[j].known=empires[0].known[j]
+  }
   report(g,'Your first three signals are in range. Survey a neighbour, then charter a colony.')
   return g
 }
@@ -101,7 +105,7 @@ function victory(g) {
     let reason
     if(ranks.length===1) reason='Last empire'
     else if(r.worlds>=16) reason='Galactic dominion'
-    else if(r.relics>=4 && has(g.empires[r.id],'ascension')) reason='Final signal'
+    else if(g.empires[r.id].transmit>=3 && r.relics>=4) reason='Final signal'
     else if(ranks.length>=3 && r.worlds>=8 && r.allies===ranks.length-1) reason='United charter'
     else if(g.turn>=100) reason='Centennial score'
     if(reason) return {winner:r.id,reason,turn:g.turn}
@@ -121,11 +125,12 @@ function diplomacy(g,e,j,type) {
   if(!other || i===j || !alive(g,j)) return 'No active counterpart'
   const label=e.name+' · '+other.name
   if(type==='gift'){
+    if(r.gift===g.turn) return 'One grant per turn'
     if(r.status==='war' || r.trust>=100) return 'Gift unavailable'
     if(e.credits<20) return 'Needs 20 credits'
     e.credits-=20
     other.credits+=20
-    relation(g,i,j,{trust:Math.min(100,r.trust+12)})
+    relation(g,i,j,{gift:g.turn,trust:Math.min(100,r.trust+12)})
     report(g,label+' exchanged a grant. Trust rose.')
     return null
   }
@@ -146,6 +151,10 @@ function diplomacy(g,e,j,type) {
   return null
 }
 
+export function surveyCost(g,i,s) {
+  return (s.links.some(j=>g.stars[j].owner===i)?0:10)+(has(g.empires[i],'optics')?0:5)
+}
+
 function apply(g,i,cmd) {
   const {type,id,key}=cmd, e=g.empires[i],s=g.stars[id]
   if(!alive(g,i)) return 'No colonies left'
@@ -164,9 +173,9 @@ function apply(g,i,cmd) {
   if(!s || !Number.isInteger(id)) return 'Select a system'
   const adjacent=s.links.some(j=>g.stars[j].owner===i)
   if(type==='survey') {
-    if(e.known[id]!==1 || !adjacent) return 'Survey from a neighbouring colony'
-    const cost=has(e,'optics')?0:5
-    if(e.credits<cost) return 'Needs 5 credits'
+    if(e.known[id]!==1) return 'Choose a detected system'
+    const cost=surveyCost(g,i,s)
+    if(e.credits<cost) return 'Needs '+cost+' credits'
     e.credits-=cost
     e.surveyed++
     reveal(g,e,s)
@@ -176,13 +185,27 @@ function apply(g,i,cmd) {
   }
   if(type==='colonize') {
     if(!adjacent || e.known[id]!==2 || s.owner!==-1) return 'Choose an adjacent, surveyed free world'
+    if(g.turn<e.ready) return 'Next colony charter on turn '+e.ready
     if(e.credits<12 || e.metal<18) return 'Needs 18 metal and 12 credits'
-    e.metal-=18; e.credits-=12
+    e.metal-=18; e.credits-=12; e.ready=g.turn+3
     settle(g,e,s)
     return null
   }
+  if(type==='recover') {
+    if(s.owner!==i || !s.relic || s.decoded) return 'Requires an untouched relic colony'
+    if(!['salvage','study','awaken'].includes(key)) return 'Choose how to use the relic'
+    s.decoded=key
+    if(key==='salvage') e.metal+=35
+    if(key==='study') e.science+=30
+    if(key==='awaken') s.ships+=5
+    if(!i || s.known===2) report(g,e.name+' recovered a relic at '+s.name+'.',id)
+    return null
+  }
   if(s.owner!==i) return 'Select one of your colonies'
-  if(type==='focus') {
+  if(type==='govern') {
+    if(!['manual','develop','defend'].includes(key)) return 'Unknown policy'
+    s.policy=key
+  } else if(type==='focus') {
     if(!['balanced','industry','science'].includes(key)) return 'Unknown focus'
     s.focus=key
   } else if(type==='build') {
@@ -212,8 +235,9 @@ function arrive(g,f) {
   if(s.owner===f.owner){s.ships+=f.ships; return}
   if(g.relations[f.owner][opponent].status!=='war'){
     const home=holdings(g,f.owner).sort((a,b)=>Math.hypot(a.x-s.x,a.y-s.y)-Math.hypot(b.x-s.x,b.y-s.y))[0]
-    if(home) home.ships+=f.ships
-    if(!f.owner) report(g,'Stand down at '+s.name+'. Fleet diverted to '+home?.name+'.',s.id)
+    if(!home) return
+    home.ships+=f.ships
+    if(!f.owner) report(g,'Stand down at '+s.name+'. Fleet diverted to '+home.name+'.',s.id)
     return
   }
   const power=f.ships*strength(e), guard=defence(s,g.empires[opponent])
@@ -224,6 +248,7 @@ function arrive(g,f) {
     s.pop=Math.max(1,s.pop-1)
     s.growth=0
     s.focus='balanced'
+    s.policy='manual'
     reveal(g,e,s)
   } else s.ships=Math.max(1,s.ships-Math.floor(power/strength(g.empires[opponent])))
   if(s.known===2 || !f.owner || !opponent)
@@ -238,7 +263,15 @@ function advance(g) {
     const k=Math.floor(random()*(n+1))
     ;[order[n],order[k]]=[order[k],order[n]]
   }
+  for(const s of holdings(g,0)) {
+    if(!s.policy || s.policy==='manual' || s.queue) continue
+    const keys=s.policy==='defend'?['fort','port','ship']:['mine','farm','lab','port','fort']
+    const key=keys.find(k=>!built(s,k))
+    if(key && g.empires[0].metal>=works[key][1]+18) apply(g,0,{type:'build',id:s.id,key})
+  }
   for(const i of order) if(alive(g,i)) plan(g,i,c=>apply(g,i,c),random)
+  for(const s of g.stars) if(s.owner>0 && s.relic && !s.decoded)
+    apply(g,s.owner,{type:'recover',id:s.id,key:['','salvage','study','awaken'][s.owner]})
   g.turn++
   for(const e of g.empires) {
     if(!alive(g,e.id)) continue
@@ -270,7 +303,12 @@ function advance(g) {
   }
   for(const f of [...arriving.values()].sort((a,b)=>Number(g.stars[b.to].owner===b.owner)-Number(g.stars[a.to].owner===a.owner))) arrive(g,f)
   g.fleets=enroute.filter(f=>alive(g,f.owner))
-  if(g.stars[g.location].owner!==0) g.location=holdings(g,0)[0]?.id ?? 0
+  for(const e of g.empires) {
+    const sites=holdings(g,e.id).filter(s=>s.relic).length
+    e.transmit=sites>=4 && has(e,'ascension') ? (e.transmit||0)+1 : 0
+    if(e.transmit) report(g,e.name+' is broadcasting from four relics. '+e.transmit+' / 3 turns.')
+  }
+  if(g.stars[g.location].owner!==0){g.location=0; g.sortie=null}
 }
 
 export function command(g,cmd) {
@@ -282,4 +320,24 @@ export function command(g,cmd) {
   }
   g.outcome=victory(g)
   return null
+}
+
+// Award the first personal delivery of each turn. Cargo profits in the
+// cockpit stay separate from the shared reserves shown on the galaxy map.
+export function bounty(g,s) {
+  return {metal:6+2*s.ore,credits:4,science:2*s.science}
+}
+export function flightReward(g,event) {
+  if(!g || g.outcome || event.playerId!=='local') return ''
+  const e=g.empires[0], s=g.stars[g.location]
+  let grant
+  if(['sell','trade','fabrication'].includes(event.type) && g.paid!==g.turn && s.owner===0) {
+    g.paid=g.turn
+    grant=bounty(g,s)
+  } else if(['link','build','mail'].includes(event.type)) grant={science:6,credits:8}
+  else return ''
+  for(const [key,n] of Object.entries(grant)) e[key]+=n
+  const msg=Object.entries(grant).filter(([,n])=>n).map(([key,n])=>'+'+n+' '+key).join(' · ')
+  report(g,s.name+' flight · '+msg,s.id)
+  return msg
 }

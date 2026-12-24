@@ -566,6 +566,7 @@ export function paint(ctx, world, player, camera, now) {
   const home = world.stations[0];
   ctx.save();
   sky(ctx,camera);
+  if(world.tint) aura(ctx,width*0.72,height*0.2,width*0.8,world.tint,0.22);
   ctx.translate(width/2,height/2);
   ctx.scale(zoom,zoom);
   ctx.translate(-x,-y);

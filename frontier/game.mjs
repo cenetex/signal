@@ -2,6 +2,7 @@ import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_CO
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
 import { flightInput, follow } from './flight.mjs';
+import { openCouncil, campaign, flightReward } from './council.mjs';
 import { radio } from './audio.mjs';
 
 const $ = id => document.getElementById(id);
@@ -53,7 +54,63 @@ function announce(message,ms=2400) {
   notice = message;
   until = performance.now() + ms;
 }
+const empireView=$('empire');
+const empireKey='signal.empire.1';
+let realm;
+function saveRealm(){
+  return store(empireKey,JSON.stringify(realm));
+}
+function strategic(){
+  if (crew || shortFlight || panel.open || empireView.open) return;
+  release();
+  sound.engine(null);
+  save();
+  openCouncil(empireView,realm,{
+    save:saveRealm,
+    fly:location=>{
+      if(!location) realm.sortie=null;
+      else if(realm.location!==location || !realm.sortie)
+        realm.sortie=expedition(realm.stars[location],realm);
+      realm.location=location;
+      empireView.close();
+    },
+    restart:next=>{ realm=next; saveRealm(); }
+  });
+}
+function expedition(star,g){
+  const field=createWorld((g.seed+star.id*737+g.turn)>>>0);
+  field.stations.length=1;
+  field.stations[0].name=star.name+' Dock';
+  field.tint=star.color;
+  field.npcs=[];
+  field.sites=[];
+  field.need=0;
+  const ship=addPlayer(field,'local','Kestrel');
+  ship.fit=g.empires[0].tech.includes('optics')?'winch':g.empires[0].tech.includes('armor')?'shield':null;
+  // Each colony has a different approach. Keep its first tow lined up
+  // with the dock, including the return through the ring in reverse.
+  const angle=(star.id*2.4+g.seed)%6.28;
+  for(const obj of [...field.rocks,ship]){
+    const {x,y}=obj;
+    obj.x=x*Math.cos(angle)-y*Math.sin(angle);
+    obj.y=x*Math.sin(angle)+y*Math.cos(angle);
+  }
+  ship.angle=angle;
+  return field;
+}
+$('empireButton').onclick=strategic;
+empireView.onclose=()=>{
+  release();
+  saveRealm();
+  if(realm.sortie) sync(realm.sortie,'local');
+  else if(world.tint) solo();
+  document.body.classList.toggle('expedition',!!realm.sortie);
+  frameTime=performance.now();
+  redrawAt=0;
+};
 function save() {
+  if(!crew && !shortFlight && realm) saveRealm();
+  if(world?.tint) return;
   if (!crew && world && !store(saveKey(),JSON.stringify(world)))
     text('info','Saving unavailable in this browser. Keep the tab open to continue.');
 }
@@ -85,7 +142,12 @@ function solo(fresh=false) {
     if (!shortFlight) addPlayer(state,'local','Kestrel');
   }
   if (fresh) store(routeKey(),'');
-  sync(state,'local');
+  if(!shortFlight && !realm){
+    try {realm=JSON.parse(read(empireKey));} catch {}
+    if(realm?.version!==1 || realm.stars?.length!==32) realm=campaign(7);
+  }
+  sync(shortFlight ? state : realm.sortie || state,'local');
+  document.body.classList.toggle('expedition',!!world.tint);
   text('mode',shortFlight ? 'POST' : 'SOLO');
   save();
 }
@@ -105,6 +167,10 @@ function events(w) {
     }
     if (e.playerId === id && ['hit','bump'].includes(e.type))
       impulse = { ...e, at:performance.now() };
+    if (!crew && !shortFlight) {
+      const bonus=flightReward(realm,e);
+      if(bonus) {announce('Empire · '+bonus,3200);save();}
+    }
     sound.event(e,w.stage);
   }
 }
@@ -299,6 +365,7 @@ $('relayRoute').onclick=()=>track('relay');
 for (const key of ['ship','routes','log']) $(key+'Tab').onclick=()=>page(key);
 
 function menu(name="ship") {
+  if(world.tint) return strategic();
   if (panel.open) return panel.close();
   release();
   sound.engine(null);
@@ -350,6 +417,11 @@ $('reset').onclick = () => {
 panel.onclose = () => { release(); resetAt = 0; };
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if(empireView.open) {
+    if(e.code==='KeyX' && !e.repeat && e.target.tagName!=='INPUT') empireView.close();
+    return;
+  }
+  if(e.code==='KeyX' && !panel.open && !e.repeat) {strategic(); return;}
   if (panel.open) {
     if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
     return;
@@ -436,6 +508,13 @@ function guidance() {
   const move = touch.matches ? 'Turn, then thrust' : 'Turn with A/D, thrust with W';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
   if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if(world.tint) {
+    const name=world.stations[0].name;
+    if(realm.paid===realm.turn) return choice(null,'Cargo received','Open Empire to issue orders or end this turn.',contact?.kind==='ore'?'Tow':'Mine');
+    if(cargo) return choice(world.stations[0],'Return to '+name,'Hold reverse from rest, then release inside the ring.','Throw');
+    if(contact?.kind==='ore') return choice(contact,'Take the ferrite','Tap the tool to tow.','Tow');
+    return choice(contact || world.rocks[0],'Mine for '+realm.stars[realm.location].name,'Hold '+key+' to fracture the rock. Deliver one load for the empire.','Mine');
+  }
   const mail=postalRoute(world,pilot,route);
   if (mail) return postalGuide(world,pilot,mail,contact,touch.matches,MAIL_FEE);
   if (contact?.kind==='mail' && !pilot.beam)
@@ -471,9 +550,11 @@ function guidance() {
 }
 function hud(now,guide) {
   const station = world.stations[world.stage+1];
-  const first = world.npcs[0].distress;
+  $('empireButton').hidden=crew || shortFlight;
+  const first = world.npcs[0]?.distress;
   const site=project(world,pilot,route);
-  const radio = guide.radio || (site ? broadcast(world,pilot,site) : {
+  const radio = world.tint ? {name:realm.stars[realm.location].name.toUpperCase(),frequency:'TURN '+realm.turn,
+    quote:'Prospect Union · Colony flight'} : guide.radio || (site ? broadcast(world,pilot,site) : {
     name:first ? 'GULL-7' : 'PROSPECT',
     frequency:first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE',
     quote:first ? '“My engines are fine. I can’t hear home.”' : '“Keep the corridor open. We’ll make the next coil.”'
@@ -510,7 +591,8 @@ function hud(now,guide) {
   const warning = hazard(world,pilot);
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
-  chart($('chart'),false);
+  if(!world.tint) chart($('chart'),false);
+  else { text('routeLabel','EMPIRE'); text('progress','T'+realm.turn); }
   if (panel.open) { chart($('largeChart'),true); equipment(); stations(); }
 }
 function chart(canvas,big) {
@@ -652,6 +734,7 @@ function cues(goal,view) {
   ctx.restore();
 }
 function frame(now) {
+  if(empireView.open) {frameTime=now;requestAnimationFrame(frame);return;}
   const elapsed = clamp((now-frameTime)/1000,0,.1);
   frameTime = now;
   accumulator += elapsed;
@@ -693,4 +776,5 @@ function frame(now) {
 }
 size();
 solo();
+if(location.hash==='#empire') strategic();
 requestAnimationFrame(frame);

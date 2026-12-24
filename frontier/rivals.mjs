@@ -35,14 +35,14 @@ export function plan(g,i,act,random) {
   const value = s => s.ore*(i===1?3:1) + s.food + s.science*(i===2?3:1) +
     (s.relic ? i===2 ? 18 : 9 : 0) + s.links.length*(i===3?2:1) + random()
   const open = best(edge.filter(s=>free(s) && e.known[s.id]===2),value)
-  const atWar = s => s.owner>=0 && !owns(s) && relations[s.owner].status==='war'
+  const atWar = s => e.known[s.id] && s.owner>=0 && !owns(s) && relations[s.owner].status==='war'
   const embattled = edge.some(atWar)
-  let founded = 0
+  const ready = e.ready ?? 1
   for (const s of open) {
-    if (embattled && e.metal<30) break
+    if (g.turn<ready || (embattled && e.metal<30)) break
     if (!act({type:'colonize',id:s.id})) {
       colonies.push(s)
-      if (++founded >= (i===1 ? 2 : 1)) break
+      break
     }
   }
 
@@ -52,6 +52,14 @@ export function plan(g,i,act,random) {
   const size = id => g.stars.filter(s=>e.known[s.id] && s.owner===id).length
   const wars = () => relations.filter(r=>r?.status==='war').length
   const pressure = id => size(id)*2 + borders.filter(s=>s.owner===id).length - relations[id].trust/30
+  // A buffer colony may have cut off the old front. Release the war
+  // commitment when neither side still has an invading fleet in transit.
+  for (const [id,r] of relations.entries()) {
+    if (r?.status!=='war' || rivals.includes(id)) continue
+    const crossing = g.fleets.some(f=>(f.owner===i && g.stars[f.to].owner===id) ||
+      (f.owner===id && owns(g.stars[f.to])))
+    if (!crossing) act({type:'peace',id})
+  }
   for (const id of best(rivals,pressure)) {
     const r = relations[id]
     if (r.status==='war') {
@@ -61,7 +69,7 @@ export function plan(g,i,act,random) {
     if (r.status==='alliance') continue
     const threatened = size(id)>=8 || borders.some(s=>s.owner===id && e.known[s.id]===2 && s.relic && i===2)
     const aggressive = i===3 || threatened || (i===1 && !open.length && g.turn>=18)
-    if (aggressive && !wars() && g.turn>=Math.max(r.until,id===0 ? 11 : 8)) {
+    if (aggressive && !wars() && g.turn>=Math.max(r.until||0,id===0 ? 11 : 8)) {
       act({type:'war',id})
     } else if (!aggressive && r.trust>=35 && r.status==='peace') {
       act({type:'trade',id})
@@ -76,7 +84,7 @@ export function plan(g,i,act,random) {
   const exposed = s => nearby(s).some(n=>e.known[n.id] && !owns(n) && !free(n))
   const priority = s => incoming(s)*10 + (hot(s)?8:exposed(s)?3:0) +
     (s.relic?2:0) + (s.buildings.includes('mine')?0:3) + random()
-  const reserve = !embattled && !founded && open.length ? 18 : 0
+  const reserve = !wars() && g.turn+1>=(e.ready ?? 1) && open.some(free)
   for (const s of best(colonies.filter(s=>!s.queue),priority)) {
     const has = key => s.buildings.includes(key)
     const front = hot(s)
@@ -91,7 +99,7 @@ export function plan(g,i,act,random) {
     else if (!has('farm') && s.pop<8) key='farm'
     else if (!has('port')) key='port'
     else if (s.ships<12 || wars()) key='ship'
-    if (!key || (reserve && e.metal<reserve+18)) continue
+    if (!key || (reserve && e.metal<36)) continue
     act({type:'build',id:s.id,key})
   }
 
@@ -116,7 +124,8 @@ export function plan(g,i,act,random) {
 
   const aid = best(colonies,s=>incoming(s)-s.ships)[0]
   const rally = incoming(aid)>aid.ships ? aid : aim?.from ??
-    best(colonies.filter(exposed),s=>priority(s)-s.ships)[0]
+    best(colonies.filter(exposed),s=>nearby(s).filter(atWar).length*5 +
+      nearby(s).filter(n=>e.known[n.id] && !owns(n) && !free(n)).length + (s.relic?2:0))[0]
   if (!rally) return
   // Breadth first over friendly systems. Each reserve moves at most one
   // hop. A severed pocket keeps its garrison until a lane reopens.
