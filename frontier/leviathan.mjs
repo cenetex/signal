@@ -111,8 +111,9 @@ function standard(c,x,y,flag,color){
 // Cache just the active carrier. Cargo and the moving drive are drawn over
 // it, so changing the manifest never invalidates the large image.
 let hull
-function carrier(capacity,color,flag){
-  if(hull && hull.capacity===capacity && hull.color===color && hull.flag===flag) return hull
+function carrier({capacity,color,flag,owned}){
+  const privateHull=!!owned
+  if(hull && hull.capacity===capacity && hull.color===color && hull.flag===flag && hull.privateHull===privateHull) return hull
   const cols=capacity===192?16:capacity===48?8:12
   const rows=capacity/(cols*2)
   const w=cols*21+44, h=95+rows*30
@@ -221,8 +222,21 @@ function carrier(capacity,color,flag){
   plate(c,bow+8,0,100,78,14,steel)
   for(let j=-2;j<=2;j++) plate(c,bow+12,12*j,74,8,3,slate)
   plate(c,bow+48,0,19,70,4,color)
+  // The pilot's copper wing tips become swept vanes on the large hull.
+  // Keep the flag visible even when flying a borrowed standard.
+  if(privateHull) for(const s of both){
+    plate(c,bow+71,s*77,132,14,6,'#fd8228')
+    for(let i=0;i<6;i++){
+      const x=stern+117-i*24, y=s*(h+8+i*8)
+      plate(c,x,y,42,23,6,i===3?shell:'#ff8e37')
+    }
+    for(const side of both){
+      plate(c,side*w*.24,s*h,85,26,7,'#fa7426')
+      plate(c,side*w*.24+22,s*h,15,26,4,shell)
+    }
+  }
   for(const sign of both) coil(c,ring*sign,radius,true)
-  hull={capacity,color,flag,width,height,berths,engines,radius,ring,stern,image:c.canvas}
+  hull={capacity,color,flag,privateHull,width,height,berths,engines,radius,ring,stern,image:c.canvas}
   return hull
 }
 
@@ -298,8 +312,13 @@ function escort(c,x,y,angle,hostile,hit){
   c.restore()
 }
 
+// A hull in its cradle has no passengers, exhaust, or patrol screen.
+export function carrierImage(yard){
+  return carrier({...yard,owned:true}).image
+}
+
 export function convoy(c,v,t){
-  const a=carrier(v.capacity,v.color,v.flag)
+  const a=carrier(v)
   const jumping=v.phase==='warp'
   c.save()
   c.translate(v.x,v.y)

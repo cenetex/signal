@@ -1,5 +1,5 @@
-import { convoy } from './leviathan.mjs';
-import { armada } from './armada.mjs';
+import { convoy, carrierImage } from './leviathan.mjs';
+import { armada, warshipImage } from './armada.mjs';
 // World art is generated once in a bounded set of atlas tiles. Camera and
 // sim coordinates never enter a cache key. No simulation state is modified.
 import { model, project } from './cel.mjs';
@@ -617,6 +617,125 @@ function flotilla(c,v,player,t,clock) {
   }
 }
 
+// The yard hangs behind the flight plane. Its keel is anchored to the
+// refinery, so the ring remains the only physical docking target.
+function gantry(v) {
+  for(const s of [-1,1]){
+    v.box(-6,4*s,0,6,4*s,1,'slate');
+    v.box(-5,4*s,2,5,4*s,2,'steel');
+    v.box(-5,4*s,3,-3,4*s,3,'copper');
+    v.box(3,4*s,3,5,4*s,3,'copper');
+    v.set(0,4*s,3,'mint');
+    for(let i=0;i<5;i++){
+      v.set((i+1)*s,i-2,0,'steel');
+      v.set((i+1)*s,2-i,0,'steel');
+    }
+  }
+  v.box(-1,-3,1,1,3,1,'ink');
+  v.box(0,-3,2,0,3,2,'gold');
+}
+function welder(v){
+  v.box(-2,-1,0,2,1,0,'steel');
+  v.box(-1,-1,1,1,1,1,'gold');
+  v.set(0,0,2,'ice');
+  for(const s of [-1,1]){
+    v.box(-1,2*s,0,2,2*s,0,'slate');
+    v.set(2,2*s,1,'fire');
+  }
+}
+
+// Reuse the same full-scale sprites as the passage. Progress only moves
+// the travelling crane and its cut line, never the sprite cache key.
+export function slipway(c,yard,t){
+  const ready=yard.stage==='moored', dread=yard.level===2;
+  const image=dread?warshipImage(yard):carrierImage(yard);
+  const w=dread?420:320+(yard.capacity===192?42:yard.capacity===96?22:0);
+  const h=w*image.height/image.width, r=w/2;
+  const p=ready?1:Math.max(0,Math.min(1,yard.progress));
+  const front=-r+w*(.1+.9*p);
+  const x=90,y=-153;
+  const signal=ready?mint:amber;
+  c.save();
+  // Floodlit service spine descends from the slipway to the active ring.
+  line(c,ink,12,0,y,0,-28);
+  for(const side of [-1,1]) line(c,'#40556d',2,side*5,y,side*5,-28);
+  for(let i=0;i<6;i++) {
+    const at=-108+((t*25+i*11)%66);
+    line(c,signal+'ae',2,-2,at,2,at);
+  }
+  c.translate(x,y);
+  c.scale(1,.72);
+  // Skeletal ribs are still visible ahead of the armoured sections.
+  if(!ready){
+    c.save();
+    c.globalAlpha*=.23;
+    c.drawImage(image,-r,-h/2,w,h);
+    c.restore();
+    for(let i=0;i<17;i++){
+      const u=-r+(i+.5)*w/17;
+      const span=h*(i%2 ? .23 : .32);
+      line(c,'#4c779b',3,u,-span,u,span);
+      line(c,'#213f5a',5,u-7,-span,u+7,-span);
+      line(c,'#213f5a',5,u-7,span,u+7,span);
+    }
+    for(const side of [-1,1]) line(c,'#8bbed3',3,-r,side*8,r,side*8);
+  }
+  // The copper trusses are in two identical rows. Draw from a single
+  // voxel stamp to keep the number of projected faces independent of time.
+  const count=dread?16:13;
+  for(const side of [-1,1]){
+    const at=side*(h*.5+7);
+    line(c,'#213f5a',4,-r,at,r,at);
+    for(let i=0;i<=count;i++){
+      c.save();
+      c.translate(-r+w*i/count,at);
+      miniature(c,'gantry',gantry,44,2);
+      c.restore();
+    }
+    for(const end of [-1,1]) lamp(c,end*r,at,3.5,signal);
+  }
+  c.save();
+  if(!ready){
+    c.beginPath();
+    // A stepped leading edge keeps the cut legible across large jumps
+    // in delivered material. The spine reaches the nose first.
+    for(let i=-4;i<=4;i++)
+      c.rect(-r,(i-.5)*h/9,front+r+12-4*Math.abs(i),h/9+.5);
+    c.clip();
+  }
+  c.drawImage(image,-r,-h/2,w,h);
+  c.restore();
+  if(ready){
+    // The sign is painted on the gantry, away from any flight labels.
+    c.fillStyle=ink;
+    c.fillRect(-53,h*.5-2,106,19);
+    c.fillStyle=mint;
+    c.font='bold 13px ui-monospace,monospace';
+    c.textAlign='center';
+    c.fillText((yard.name || (dread?'Warship':'Carrier')).toUpperCase(),0,h*.5+12,98);
+    for(const side of [-1,1]) lamp(c,side*r*.86,0,3+Math.sin(3*t),mint);
+  }else{
+    line(c,ink,10,front,-h/2,front,h/2);
+    line(c,'#ff9239',5,front,-h/2,front,h/2);
+    for(const side of [-1,1]){
+      const u=front+17+5*Math.cos(t*2), v=side*h*(.31+.11*Math.sin(t*2.5));
+      const hit=side*h*(.18+.12*Math.sin(t*3));
+      c.save();
+      c.translate(u,v);
+      miniature(c,'welder',welder,20,2.4);
+      c.restore();
+      line(c,'#abf4ff',1.4,u,v,front,hit);
+      lamp(c,front,hit,4+1.4*Math.sin(t*27),'#75e9ff');
+      for(let i=0;i<8;i++){
+        const f=(t*1.8+i*.37)%1, a=i*2.4;
+        c.fillStyle=i%2?amber:'#fdffd5';
+        c.fillRect(front+Math.cos(a)*f*25,hit+Math.sin(a)*f*25,3*(1-f),3*(1-f));
+      }
+    }
+  }
+  c.restore();
+}
+
 function neighbours(c,camera,t,player){
   const s=camera.star, house=camera.house;
   if(!s) return;
@@ -684,6 +803,7 @@ export function paint(ctx, world, player, camera, now) {
     ctx.restore();
     return;
   }
+  if(!v && camera.yard && visible({x:90,y:-153},250)) slipway(ctx,camera.yard,now);
   express(ctx,world,now,visible);
   signal(ctx,world,now);
   for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now);

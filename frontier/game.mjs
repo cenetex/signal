@@ -4,9 +4,10 @@ import { paint } from './paint.mjs';
 import { flightInput, follow } from './flight.mjs';
 import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
-import { scale, universe, enter, passengers } from './scales.mjs';
+import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { WATCH, sailing, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
+import { advanceYards, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
+import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
 
@@ -83,9 +84,15 @@ function plot(){
       save();
       return result;
     },
-    sailing:(to,level=1)=>sailing(scale(realm,level),to,pilot),
-    book:(to,level)=>{
-      if(!reserve(realm,to,pilot,level)) return;
+    yard:()=>yardView(realm),
+    order:kind=>{
+      const news=yardOrder(realm,kind);
+      saveRealm();
+      return news;
+    },
+    sailing:(to,level,command)=>charter(realm,to,pilot,level,command),
+    book:(to,level,command)=>{
+      if(!reserve(realm,to,pilot,level,command)) return;
       if(to!==null) {
         const s=notebook(realm,level).stars[to];
         realm.voyage.brief=s.stale?'Stale report':s.hint || 'Survey · '+s.danger+'% ambush risk';
@@ -130,7 +137,9 @@ function crossing(input){
   const effect=passage(g,pilot,input);
   if(g.clock%WATCH===0){
     const news=pulse(g);
-    if(news && !v && performance.now()>until) announce(news,4500);
+    const yardNews=advanceYards(g);
+    if(yardNews) announce(yardNews,4500);
+    else if(news && !v && performance.now()>until) announce(news,4500);
   }
   if(!v){
     const raid=raider(g);
@@ -163,6 +172,19 @@ function crossing(input){
     if(v.repelled){
       pilot.credits+=v.repelled*6;
       news=deed(g,'defend',g.location,v.repelled)+' · +'+v.repelled*6+' CR';
+    }
+    if(v.owned) {
+      const log=[];
+      if(v.level===2 && !v.lost) log.push(deed(g,'screen'));
+      if(v.freight) {
+        const accepted=receiveFreight(g,v.freight);
+        pilot.credits+=4*accepted;
+        log.push(accepted+' ore unloaded · +'+4*accepted+' CR');
+        if(accepted<v.freight) log.push('Ore bins full');
+      }
+      if(v.lost) log.push(v.lost+' ships lost');
+      if(v.repelled) log.push('Defence +'+6*v.repelled+' CR');
+      news=log.join(' · ');
     }
     if(news) announce(news,4600);
     g.voyage=null;
@@ -228,7 +250,9 @@ function events(w) {
     if (!crew && !shortFlight) {
       const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'ore',mail:'rescue',rescue:'rescue'}[e.type];
       if(kind && e.playerId===id){
-        announce(deed(realm,kind),3500);
+        const service=deed(realm,kind);
+        const news=supplyYard(realm,kind);
+        announce(news?news+' · '+service:service,3500);
         save();
       }
     }
@@ -675,6 +699,16 @@ function hud(now,guide) {
   if(!world.tint && !voyage()) chart($('chart'),false);
   else { text('routeLabel','STAR MAP'); text('progress','W'+realm.turn); }
   document.body.classList.toggle('passenger',!!voyage());
+  if(here?.yard?.job && !voyage()) {
+    const y=yardView(realm);
+    text('routeLabel','ORBITAL YARD');
+    text('progress',Math.floor(y.progress*100)+'%');
+    if(!guide.radio) {
+      text('sender',here.name.toUpperCase());
+      text('frequency',y.stage.toUpperCase());
+      text('quote',y.lines[0]+' · Next shift in '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s');
+    }
+  }
   if(here) text('sectorName',here.name.toUpperCase()+' · '+realm.empires[realm.faction].symbol+' '+(realm.leader?'COMMAND':'W'+realm.turn));
   else text('sectorName','BROKEN CORRIDOR');
   if (panel.open) { chart($('largeChart'),true); equipment(); stations(); }
@@ -817,6 +851,16 @@ function cues(goal,view) {
   }
   ctx.restore();
 }
+function slipway(g) {
+  const job=g.stars[g.location].yard?.job;
+  if(job) {
+    const {level,capacity,progress}=yardView(g);
+    return {level,capacity,progress,stage:'building',flag:job.owner,color:g.empires[job.owner].color};
+  }
+  const last=g.ships?.at(-1);
+  if(last) return {...last,flag:last.owner,stage:'moored',progress:1};
+}
+
 function frame(now) {
   if(starMap.open) {frameTime=now;requestAnimationFrame(frame);return;}
   const elapsed = clamp((now-frameTime)/1000,0,.1);
@@ -841,6 +885,7 @@ function frame(now) {
     view.house=realm.empires[view.star.owner];
     view.raid=raider(realm);
     view.voyage=v;
+    if(!v) view.yard=slipway(realm);
     view.clock=realm.clock;
     view.due=realm.dragon.due-realm.turn;
   }

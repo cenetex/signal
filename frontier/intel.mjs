@@ -14,8 +14,8 @@ const hint=s=>s.patrol?'Escort reported':s.danger>=60?'Raiders reported':'No esc
 // Reporting a port reveals its departures, never the links between two leads.
 function record(g,chart,s,source,firsthand) {
   const {reports}=page(g,chart.level)
-  const {id,owner,patrol,danger,ships,stock,pop,type,color,relic}=s
-  reports[id]={known:2,at:g.clock,source,firsthand,owner,patrol,danger,ships,stock,pop,type,color,relic}
+  const {id,owner,patrol,danger,ships,stock,pop,type,color,relic,specialty}=s
+  reports[id]={known:2,at:g.clock,source,firsthand,owner,patrol,danger,ships,stock,pop,type,color,relic,specialty}
   for(const dest of s.links) {
     const other=chart.stars[dest]
     if(!reports[dest]) reports[dest]={known:1,at:g.clock,

@@ -202,6 +202,18 @@ function framing(c,a,v){
       rect(c,side*48,sign*18,5,15,gold)
     }
   }
+  if(v.owned) for(const sign of sides){
+    // Copper racing bands wrap the private batteries and spinal cannon.
+    for(const side of sides){
+      const x=side*span*.62-18*side, y=sign*(beam+51)
+      armor(c,x,y,31,43,'#ff812d')
+      rect(c,x+6*side,y,8,43,shell)
+    }
+    for(let i=0;i<4;i++)
+      armor(c,708-i*18,sign*(53+i*7),24,20,i===2?shell:'#ff812d')
+    armor(c,-621,sign*111,82,33,'#ff812d')
+    rect(c,-595,sign*111,13,33,shell)
+  }
   // Quarterdeck. Lit windows are grouped into unbroken city blocks,
   // tiny alongside the launch wells.
   for(const side of sides){
@@ -255,14 +267,13 @@ function passenger(v){
 // scales in memory. Passenger count is deliberately not part of the key.
 const cache=[]
 function blueprint(v){
-  const key=[v.level,v.capacity,v.color,v.flag].join(':')
+  const key=[v.level,v.capacity,v.color,v.flag,!!v.owned].join(':')
   const hit=cache.find(a=>a.key===key)
   if(hit) return hit
   const a=plan(v)
   const c=sheet(1700,760,1.5)
   framing(c,a,v)
   a.key=key
-  a.ship=passenger(v)
   a.image=c.canvas
   a.bays=[]
   for(let j=0;j<a.rows;j++) for(let i=0;i<a.cols/2;i++)
@@ -302,8 +313,13 @@ function screenShip(c,x,y,angle,a,enemy,hit=0){
   c.restore()
 }
 
+export function warshipImage(yard){
+  return blueprint({...yard,owned:true}).image
+}
+
 export function armada(c,v,t){
   const a=blueprint(v), warp=v.phase==='warp'
+  if(!a.ship) a.ship=passenger(v)
   c.save()
   c.translate(v.x,v.y)
   if(warp){

@@ -1,4 +1,5 @@
 import { drawAtlas, portrait } from './atlas.mjs';
+import { cargoLimit } from './passage.mjs';
 import { actions } from './society.mjs';
 
 // A distant pin is a preview. Reservations are always for a single direct sailing.
@@ -44,9 +45,10 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order}) {
   const voyage=realm.voyage;
-  let g,home,level;
+  let g,home,level,ships,helm,freight;
+  const command=()=>helm?{id:helm.id,freight}:null;
   const style=el('style','',rules);
   const mast=el('div','mast'), rail=el('div','rail'), left=el('div','space-chart');
   const host=el('div','sky'), key=el('div','legend');
@@ -75,6 +77,9 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   function zoom(next) {
     if(next<1 || (voyage && next!==(voyage.level||1))) return;
     level=next;
+    ships=(realm.ships||[]).filter(ship=>ship.level===level);
+    helm=ships.at(-1);
+    freight=false;
     refresh();
     back.textContent='▷ '+home.name;
     back.title='Locate '+home.name;
@@ -112,6 +117,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(s.known===2) detail.append(note(protection));
     detail.append(risk(s));
     rail.replaceChildren(title,detail);
+    if(s.specialty) detail.prepend(note(s.specialty));
     if(!local) {
       const age=s.age===0?'This watch':s.age===1?'1 watch ago':s.age+' watches ago';
       rail.append(note(s.source+' · '+age));
@@ -122,18 +128,19 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       rail.append(el('div',f.kind==='raid'?'hazard':'caution',
         g.empires[f.owner].name+' '+f.kind+' from '+g.stars[f.from].name+' next watch.'));
     }
+    if(!voyage && ships.length) rail.append(bridge(selected));
     if(voyage) {
       const waiting=voyage.phase==='waiting';
       rail.append(cap((waiting?'Reserved':'In transit')+' · '+g.stars[voyage.to].name),note(manifest(voyage)));
       if(waiting) {
-        rail.append(words('Hold Space or Board within 245 m of the port. Missed berths roll over.'),button('Cancel reservation',()=>book(null,level)));
+        rail.append(words(voyage.owned?'Dock within 245 m. Hold Space to launch on your signal.':'Hold Space or Board within 245 m of the port. Missed berths roll over.'),button('Cancel reservation',()=>book(null,level)));
       }
     } else if(local) {
       rail.append(cap('Departures · '+home.name));
       for(const id of s.links) rail.append(berth(id));
-      rail.append(note('Reserve a berth, then board at the port. Timetables pause here.'));
+      rail.append(note(helm?'Choose a lane. Hold Space within 245 m of port to launch.':'Reserve a berth, then board at the port. Timetables pause here.'));
     } else if(path.length>1) {
-      const next=path[1], ferry=sailing(next,level);
+      const next=path[1], ferry=sailing(next,level,command());
       rail.append(cap(path.length>2?'First leg · transfer at each stop':'Next departure'));
       if(path.length>2) rail.append(words(path.map(i=>g.stars[i].name).join(' → ')));
       if(level===1) rail.append(words(manifest(ferry)));
@@ -142,6 +149,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     }
     report.textContent=feedback;
     rail.append(report);
+    if(!voyage && local && level===1) rail.append(shipyard());
     if(!voyage) {
       const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
       rail.append(cap('Survey exchange · '+credits()+' CR'));
@@ -201,13 +209,68 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(feedback) report.scrollIntoView({block:'nearest'});
     else rail.scrollTop=0;
   }
+  function bridge(selected) {
+    const box=el('div','bridge');
+    const select=el('select');
+    select.setAttribute('aria-label','Choose ship');
+    select.dataset.command='';
+    select.append(el('option','','Public passage'));
+    for(const ship of ships) select.append(el('option','',ship.name+' · '+ship.capacity+' '+g.passengerName));
+    select.selectedIndex=ships.indexOf(helm)+1;
+    select.onchange=()=>{
+      helm=ships[select.selectedIndex-1];
+      freight=false;
+      pick(selected);
+    };
+    box.append(cap('Your fleet · '+ships.length+' '+g.scaleName.toLowerCase()),select);
+    if(helm) {
+      const limit=cargoLimit(realm,helm);
+      const cargo=button(!limit?'Need 2 stores for freight':freight?'✓ Load '+limit+' ore · '+2*limit+' stores':'Load '+limit+' ore · '+2*limit+' stores',()=>{
+        freight=!freight;
+        pick(selected);
+      });
+      cargo.dataset.freight='';
+      cargo.disabled=!limit;
+      cargo.setAttribute('aria-pressed',String(freight));
+      box.append(cargo,note(level===2?'Double firepower. A lossless drop leaves a three-watch patrol.':'Deliver ore to the next yard for 4 CR per lot. Raiders can take cargo.'));
+    }
+    return box;
+  }
+  function shipyard() {
+    const y=yard();
+    const box=el('section','yard');
+    box.dataset.yard='';
+    const head=el('div','lane-state');
+    head.append(el('strong','','Orbital yard'),el('span','',y.stage));
+    box.append(head);
+    if(y.level) {
+      const bar=el('progress');
+      bar.value=y.progress;
+      bar.max=1;
+      bar.setAttribute('aria-label','Hull construction');
+      box.append(bar);
+    }
+    for(const line of y.lines) box.append(note(line));
+    const controls=el('div','orders-here');
+    for(const {kind,label,reason} of y.orders) {
+      const b=button(label,()=>pick(home.id,order(kind)));
+      b.dataset.build=kind;
+      b.disabled=!!reason;
+      if(reason) b.append(note(reason));
+      controls.append(b);
+    }
+    box.append(controls);
+    if(realm.ships?.some(ship=>ship.level===2))
+      box.append(button('Command warship · Wider',()=>zoom(2),'back'));
+    return box;
+  }
   function berth(id) {
-    const s=g.stars[id], route=sailing(id,level);
-    const b=button('',()=>book(id,level),'berth');
+    const s=g.stars[id], route=sailing(id,level,command());
+    const b=button('',()=>book(id,level,command()),'berth');
     b.dataset.berth=String(id);
     b.disabled=!!route.reason;
     b.title=route.reason || manifest(route);
-    b.append(flag(g.empires[s.owner],s.name),risk(s),el('b','','Book · '+time(route.seconds)));
+    b.append(flag(g.empires[s.owner],s.name),risk(s),el('b','',helm?'Launch':'Book · '+time(route.seconds)));
     b.append(note(manifest(route)));
     if(route.reason) b.append(note(route.reason));
     return b;
@@ -234,7 +297,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     const row=el('div','seed');
     row.append(input,reset);
     more.append(el('summary','','Chart seed · '+g.root),
-      words('Replacing the chart clears faction progress and all away ports. Your Prospect flight is kept.'),row);
+      words('Replacing the chart clears ships, yards, faction progress and all away ports. Your Prospect flight is kept.'),row);
     return more;
   }
   zoom(voyage?.level||1);
@@ -299,6 +362,14 @@ const rules=`
 #starmap .berth .detail{grid-column:1/-1}
 #starmap .berth:hover{background:#132d36}
 #starmap .berth:hover b{background:var(--ice);color:var(--ink)}
+#starmap .yard,#starmap .bridge{display:grid;gap:6px;padding:11px;border-radius:8px;border:1px solid #67caaf59;background:linear-gradient(115deg,#103039,#0b1a2c)}
+#starmap .yard strong{font:700 12px var(--mono);text-transform:uppercase;color:var(--ice);letter-spacing:1px}
+#starmap .yard .lane-state{color:var(--amber);font:12px var(--mono);gap:6px}
+#starmap .yard progress{width:100%;accent-color:var(--ice);height:9px}
+#starmap .bridge .bearing{border:0;margin:0;padding:0}
+#starmap .bridge select{width:100%;min-width:0;font:600 13px var(--mono);padding:8px;color:var(--ice);background:#102338;border:1px solid var(--rule);border-radius:4px}
+#starmap .bridge button[aria-pressed=true]{background:var(--ice);color:#071927}
+#starmap .yard .orders-here button:last-child:nth-child(odd){grid-column:1/-1}
 #starmap .orders-here{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 #starmap .orders-here button{padding:9px 6px;display:block;line-height:1.35;font-size:12px;min-height:44px}
 #starmap .orders-here button:disabled{opacity:.75}

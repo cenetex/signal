@@ -88,6 +88,7 @@ export function galaxy(seed = 7) {
       chart[id] = { id, name:i===0 ? homes[q] : titles.pop(), x,y,links:[],type,color,
         ore:Math.min(3,ore+bonus)+(i===0 ? 1 : 0), food:Math.min(3,food+bonus),
         science:Math.min(3,science+bonus), relic:i===ruin || (i===7 && q%2===relicDiagonal) }
+      chart[id].specialty=industry(chart[id])
       return id
     })
     arms.push(ids)
@@ -103,4 +104,91 @@ export function galaxy(seed = 7) {
     link(arms[q][7],next[7])
   }
   return chart
+}
+
+// Regional geography changes bearings without invalidating a booked lane.
+// Keep 40 units from unrelated lanes. Moves shorter than that cannot drag
+// a lane across a junction. Cache just a few projections for chart previews.
+const layouts=new Map()
+function clear(p,a,b) {
+  const x=b.x-a.x, y=b.y-a.y
+  const t=Math.max(0,Math.min(1,((p.x-a.x)*x+(p.y-a.y)*y)/(x*x+y*y)))
+  return (p.x-a.x-x*t)**2+(p.y-a.y-y*t)**2>=40**2
+}
+export function regionalLayout(stars,seed){
+  let points=layouts.get(seed)
+  if(!points){
+    const random=rng(seed^0x8b4295e3)
+    const horizontal=random()<.5, vertical=random()<.5
+    const lines=[]
+    for(const a of stars) {
+      if(horizontal) a.x=1000-a.x
+      if(vertical) a.y=660-a.y
+      for(const i of a.links) if(i>a.id) lines.push([a,stars[i]])
+    }
+    for(let pass=0;pass<2;pass++) for(const a of shuffle(random,stars)){
+      for(let attempt=0;attempt<5;attempt++){
+        const angle=random()*Math.PI*2, radius=37-attempt*6
+        const p={x:Math.round(a.x+radius*Math.cos(angle)),y:Math.round(a.y+radius*Math.sin(angle))}
+        if(p.x<70 || p.x>930 || p.y<56 || p.y>598) continue
+        if(stars.some(s=>a!==s && (s.x-p.x)**2+(s.y-p.y)**2<100**2)) continue
+        if(lines.some(([b,c])=>a!==b && a!==c && !clear(p,b,c))) continue
+        if(a.links.some(i=>stars.some(s=>s!==a && s.id!==i && !clear(s,p,stars[i])))) continue
+        Object.assign(a,p)
+        break
+      }
+    }
+    points=stars.map(({x,y})=>({x,y}))
+    if(layouts.size>=8) layouts.delete(layouts.keys().next().value)
+    layouts.set(seed,points)
+  } else for(const s of stars) Object.assign(s,points[s.id])
+}
+
+const habitat={
+  Metalworks:['Forge','Desert'],
+  Hydroponics:['Ocean','Terran'],
+  Observatory:['Ice','Gas'],
+  'Core foundry':['Forge','Ice']
+}
+const colours={
+  Forge:['#ff764c','#ed5174','#ffad47'], Desert:['#ffcf87','#fba17f','#f5b946'],
+  Ocean:['#56cef5','#23dace','#618bff'], Terran:['#90dcb4','#5af09a','#e0ef91'],
+  Ice:['#affaee','#bbe6fc','#d0c4ff'], Gas:['#db8afd','#ffada3','#9877ef']
+}
+const stems='Ald And Arc Ast Aur Bel Cal Cas Cor Del Eld Ery Ess Gal Hel Ind Kel Kin Lor Lys Mir Nor Orb Pel Per Rig Ser Tal Val Vel Xan Zel'.split(' ')
+const endings='ara os in ie us ia en um eth on ax is ana ian ae or eos ice illa idis uma es ena uni ies eo une el ene iro ora iri'.split(' ')
+
+// Odd strides permute all 32 stems. A sector keeps its own cadence while
+// each of its systems gets a distinct, short radio name.
+export function placeName(seed,index){
+  const stem=stems[((seed>>>11)+index*((seed>>>18)|1))&31]
+  const suffix=endings[(seed+index*((seed>>>5)|1))&31]
+  return stem+suffix
+}
+function industry(s) {
+  if(s.relic) return 'Core foundry'
+  if(s.ore>=s.food && s.ore>=s.science) return 'Metalworks'
+  return s.food>=s.science?'Hydroponics':'Observatory'
+}
+export function habitatAt(seed,specialty){
+  const choices=habitat[specialty]
+  const type=choices[(seed>>>13)&1]
+  const [,ore,food,science]=worlds[type]
+  return {type,ore,food,science,color:colours[type][(seed>>>8)%3],relic:specialty==='Core foundry',specialty}
+}
+
+export function populateRegion(stars,seed,port) {
+  regionalLayout(stars,seed)
+  const random=rng(seed^0xd40142c5)
+  const language=Math.floor(random()*4294967296)
+  // Keep an opening at each outer port for nearby food, ore and research.
+  // Beyond it, resource clusters give each reach a different advantage.
+  for(const s of stars) {
+    if(s.id===0) continue
+    s.name=placeName(language,s.id)
+    if(s.name===port.name) s.name=placeName(language,0)
+    const rare=s.relic || (port.relic && s.id>6 && random()<.19)
+    const specialty=rare?'Core foundry':s.id>6 && !port.relic && random()<.52?port.specialty:industry(s)
+    Object.assign(s,habitatAt(Math.floor(random()*4294967296),specialty))
+  }
 }
