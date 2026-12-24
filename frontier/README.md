@@ -24,6 +24,12 @@ Use Node 22 or newer with the repository dependencies installed. From the reposi
 - Solo progress is saved in this browser. The flight deck pauses solo play. Use **Join crew** to enter a separate shared sector. Open a second browser context on the same server to fly together. The shared clock keeps running while anyone is connected.
 - The flight deck offers **Save offline flight** for a self-contained copy of the game. It starts an independent solo save. You can also run `node frontier/offline.mjs > Signal-Frontier.html`.
 
+## The asteroid belt
+
+Blue-grey rocks in the distance move in parallax. The brighter, copper-veined bodies in the flight plane are solid. Hold the beam on one to cut through the outer blocks. The opening exposes a hot vein. A partial cut stays on the rock after you release the beam or reload. At fracture, the tug catches one of two ore fragments. The smaller flying chips are visual debris.
+
+The client projects the exposed faces of seeded cubic solids, caching only the latest raster of each nearby body. The sector keeps its existing circular collision envelope until fracture. Saves record the cut direction, pose and health. They never store voxel meshes.
+
 ## Found a station
 
 Once Cinder is lit, follow GULL-7's faint return. Fly within 180 metres to discover Haven. You can always tap the radio, choose **Routes**, then select **Prospect** to continue the relay chain. Lighting Terminus opens FINCH's route to Farwatch. Either settlement can come first.

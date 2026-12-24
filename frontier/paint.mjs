@@ -1,5 +1,7 @@
 // World art is generated once in a bounded set of atlas tiles. Camera and
 // sim coordinates never enter a cache key. No simulation state is modified.
+import { voxel } from './voxel.mjs';
+import { cutting, fracture } from './ejecta.mjs';
 import { LANE_RADIUS } from './sim.mjs';
 
 const TAU = 2 * Math.PI;
@@ -158,6 +160,8 @@ function sky(c, {width:w, height:h, x, y, zoom}) {
   layer(tile('stars', 1024, (g,n) => stars(g,n,false)), 960, 0.16);
   const size = Math.min(w*0.7, h*0.62, 670);
   c.drawImage(tile('moon', 512, moon), w*0.88-size*0.5-x*0.066, h*0.92-size*0.5-y*0.066, size, size);
+  layer(tile('outerBelt',960,(g,n)=>belt(g,n,false)),940,0.24);
+  layer(tile('innerBelt',1024,(g,n)=>belt(g,n,true)),1150,0.46);
   // Near dust helps a pilot judge drift, even in a sparsely populated lane.
   const rand = random(152);
   const sx = x*zoom, sy = y*zoom;
@@ -169,42 +173,36 @@ function sky(c, {width:w, height:h, x, y, zoom}) {
   }
 }
 
-// Uneven concentric ridges. Every triangle shares its neighbours' vertices;
-// a few high-contrast inclusions make the ore visible from flight altitude.
-function basalt(c, size, seed, ore) {
-  c.translate(size/2, size/2);
-  const rand = random(seed*197 + 211);
-  const count = ore ? 7 : 13;
-  const rings = [1, 0.64, 0.31, 0].map((r,j) =>
-    Array.from({length:count}, (_,i) => {
-      const t = (i+rand()*0.42+(j%2)*0.38)*TAU/count;
-      const d = r*(54+rand()*12);
-      return [d*Math.cos(t)-8*(1-r), d*Math.sin(t)-10*(1-r)];
-    }));
-  const tones = ['#192336','#243144','#344358','#495972','#708299','#9ba9b8','#d2d6ca'];
-  const metals = ['#58271c','#803922','#ba562a','#d97334','#fc9943','#ffd57b','#ffebac'];
-  fill(c, tones[0], ...rings[0].flat());
-  for (let j = 0; j < 3; j++) {
-    for (let i = 0; i < count; i++) {
-      const k = (i+1)%count;
-      const a = rings[j][i], b = rings[j][k], d = rings[j+1][i], e = rings[j+1][k];
-      const light = -(a[0]*0.55+a[1])/30;
-      const vein = ore || (i+j*2+seed)%6 === 0;
-      const shade = Math.floor(2.1+light+rand()*1.5);
-      const tone = (n, rich) => (rich ? metals : tones)[Math.max(0,Math.min(6,n))];
-      fill(c, tone(shade, ore), ...a,...b,...d);
-      fill(c, tone(shade-1, vein), ...b,...e,...d);
-      line(c, light > 0.8 ? '#c4e5ff96' : '#0d15246b', j === 0 ? 1.9 : 0.75, ...a,...b);
-      if (vein) {
-        line(c, amber, ore ? 2.8 : 1.8, ...b,...d);
-        aura(c, ...d, 13, '#ff7632', 0.6);
+// A distant belt passes behind the stations. Two layers move at different
+// rates. The blue tint separates distant silhouettes from solid, warm ore.
+function belt(c, size, near) {
+  const rand=random(near?9127:43056)
+  const tilt=near?-0.53:-0.45
+  for(let i=0;i< (near?34:80);i++) {
+    const x=rand()*size
+    const y=(size*1.88+x*tilt+size*(rand()+rand()-1)*0.30)%size
+    const r=near?4+23*rand()**3:2+9*rand()**3
+    for (const ox of [0,x<size/2?size:-size]) for (const oy of [0,y<size/2?size:-size]) {
+      if(x+ox < -r || x+ox >size+r || y+oy < -r || y+oy >size+r) continue
+      c.save()
+      c.translate(x+ox,y+oy)
+      c.globalAlpha=near?0.72:0.48
+      const variant=i%8
+      voxel(c,'distant'+variant,variant,r,variant*0.4)
+      for(let j=0;j<8;j++) {
+        const d=r*(1.4+j*0.3)
+        const a=i+j*2.37
+        c.fillStyle=j%2?'#435774':'#8bb3e3'
+        const width=r*(0.05+0.17*(j%3)/3)
+        c.fillRect(Math.cos(a)*d,Math.sin(a)*d,width,width)
       }
+      c.restore()
     }
   }
-  for (let i = 0; i < 72; i++) {
-    const x = rand()*100-50, y = rand()*100-50, d = rand()*5;
-    if (x*x+y*y < 2250) fill(c, rand() < 0.65 ? '#10132068' : '#ffefbb5a', x,y,x+d,y-d,x+d*2,y);
-  }
+  c.globalCompositeOperation='source-atop'
+  c.fillStyle=near?'#14264096':'#162841b8'
+  c.fillRect(0,0,size,size)
+  c.globalCompositeOperation='source-over'
 }
 
 const lilac = '#cabaff', rose = '#ff90ac';
@@ -278,23 +276,14 @@ function cargo(c, a, now) {
       arc(c, '#ffffff', 0.10*r, r*0.46,-0.29,0.29);
     }
   } else {
-    const ore = a.kind === 'ore', seed = hash(a.id) % 12;
-    const image = tile('stone'+seed+ore, 144, (g,s) => basalt(g,s,seed,ore));
+    const ore=a.kind==='ore'
     if (a.origin) {
       aura(c,0,0,2.9*r,rose,0.5);
       for (const t of [0,Math.PI]) arc(c,rose,1.3,r+5,t-0.47,t+0.47);
-    } else if (ore) aura(c,0,0,2.7*r,amber,0.55);
-    c.rotate(a.angle);
-    c.drawImage(image,-1.14*r,-1.14*r,2.28*r,2.28*r);
-    if (a.hp < a.maxHp) {
-      const heat = 1-a.hp/a.maxHp;
-      aura(c,0,0,1.5*r,'#ff6a23',heat*0.7);
-      for (let i = 0; i < 6*heat; i++) {
-        c.rotate(2.4);
-        line(c,'#ffdeb2',0.9,0,0,r*0.45,5);
-        line(c,amber,0.7,r*0.45,5,r*0.86,0);
-      }
-    }
+    } else if (ore) aura(c,0,0,2.7*r,amber,0.64);
+    const heat=1-a.hp/a.maxHp;
+    if (heat>0) aura(c,0,0,1.65*r,'#ff641f',heat*0.7);
+    voxel(c,a.id,hash(a.id),r,a.angle,ore,heat,a.cut,a.cutPose);
   }
   c.restore();
 }
@@ -674,12 +663,6 @@ function cable(c, ship, cargo, now) {
     line(c,'#ff7c2433',7,0,0,d,0);
     line(c,amber,2.3,0,0,d,0);
     line(c,'#fffae1',0.95,0,0,d,0);
-    aura(c,d,0,24+Math.sin(61*now)*5,'#ff973d');
-    for (let i = 0; i < 12; i++) {
-      const t = (now*3 + i*0.47)%1;
-      const dx = t*30*Math.cos(i*3), dy = t*32*Math.sin(i*3);
-      line(c,'#fff5bc',0.85*(1-t),d-Math.abs(dx),dy,d-Math.abs(dx)*0.7,dy*0.7);
-    }
   } else {
     line(c,'#82ffec57',4,0,0,d,0);
     line(c,mint,1,0,0,d,0);
@@ -734,6 +717,7 @@ function commissioning(c, e, t, sites) {
 }
 
 function burst(c, e, age, sites) {
+  if (e.type==='break') return fracture(c,e,age);
   if (e.type === 'discovery' || e.type === 'fabrication' || e.type === 'build' || e.type === 'mail') {
     if (age >= 0 && age < 1.2) commissioning(c,e,age/1.2,sites);
     return;
@@ -799,6 +783,8 @@ export function paint(ctx, world, player, camera, now) {
       line(ctx,'#ffc575',1.2,a.x,a.y,a.x-a.vx*0.09,a.y-a.vy*0.09);
     }
     cargo(ctx,a,now);
+    if (a.kind==='rock' && a.hp<a.maxHp)
+      for (const miner of ships) if (miner.beam===a.id) cutting(ctx,a,miner,world.tick);
   }
   for (const ship of ships)
     if (!ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
@@ -819,6 +805,8 @@ export function paint(ctx, world, player, camera, now) {
     const half = Math.min(90, ctx.measureText(caption).width/2)+7;
     const left = Math.max(half, Math.min(width-half, at));
     const top = Math.round(height/2+(o.y-y+offset)*zoom)+14;
+    const radio=camera.radio;
+    if (radio && left-half<radio.right && top>=radio.top-5 && top<=radio.bottom+8) return;
     ctx.fillStyle = color;
     ctx.strokeText(caption,left,top,180);
     ctx.fillText(caption,left,top,180);

@@ -657,11 +657,21 @@ function frame(now) {
   accumulator += elapsed;
   while (accumulator >= DT) { tick(); accumulator-=DT; }
   const {width:w,height:h} = camera;
-  const scale = Math.min(2.25, w/700, h/445);
-  const zoom = Math.max(.6,w<660 ? Math.min(w/453,h/500) : scale);
-  camera.zoom = zoom;
+  const scale = Math.min(2.55, w/700, h/462);
+  const base = Math.max(.6,w<660 ? Math.min(w/430,h/500) : scale);
+  const subject=pilot.beam && world.rocks.find(a=>a.id===pilot.beam);
+  const close=subject && dist(pilot,subject)<150 && Math.hypot(pilot.vx,pilot.vy)<42;
+  const zoom=base*(close ? 1.31 : 1);
+  camera.zoom = camera.reset ? zoom : camera.zoom + (zoom-camera.zoom)*(1-Math.exp(-elapsed*4));
   follow(camera,pilot,elapsed,touch.matches);
   const view = {...camera};
+  // Zoom about the midpoint of the tow, keeping the beam and the tug in frame.
+  if (close) {
+    const fraction=Math.max(0,1-base/view.zoom);
+    view.x+=((pilot.x+subject.x)/2-view.x)*fraction;
+    view.y+=((pilot.y+subject.y)/2-view.y)*fraction;
+  }
+  view.radio=radioEdge;
   if (impulse) {
     const t = (now-impulse.at)/310;
     if (t>=1) impulse=null;

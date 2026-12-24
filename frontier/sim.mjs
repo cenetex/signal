@@ -54,6 +54,20 @@ export function ensureFrontier(w) {
     { ...relay('Haven', 1190, -1020), id: 'haven', owner: 'npc1', parent: 1 },
     { ...relay('Farwatch', 2720, 660), id: 'farwatch', owner: 'npc2', parent: 3 }
   ].map(site => ({ ...site, discovered: false, built: 0, stock: 0 }))
+  // Seed the flanks once, including on old saves. Never materialize
+  // a boulder across an existing hull, structure or tow.
+  if (!w.belt) {
+    w.belt=true
+    const occupied = [...w.stations,...w.sites,...w.players,...w.npcs]
+    for (const [x,y,r] of [[-172,-258,57],[380,-155,48],[296,157,52],
+      [970,-936,49],[1412,-1085,62],[1570,-889,38],[1450,-365,55],
+      [2015,-424,49],[2310,560,51],[2770,444,62],[2475,796,51]]) {
+      const pos={x,y}
+      if (occupied.some(o=>distance(pos,o)<r+o.r+32) ||
+          w.rocks.some(o=>distance(pos,o)<r+o.r+10)) continue
+      spawn(w,'rock',x,y,r).angle=r*0.37
+    }
+  }
   if (!w.post) {
     // Old saves can already have both markets.
     w.post = []
@@ -167,8 +181,8 @@ export function target(w, p) {
 
 function split(w, rock, actor) {
   w.rocks.splice(w.rocks.indexOf(rock), 1)
-  event(w, 'break', rock, 'Ferrite exposed', actor)
   const angle = bearing(rock, actor)
+  event(w, 'break', rock, 'Ferrite exposed', actor, angle, 1, { radius:rock.r })
   for (const dir of [angle, angle + Math.PI]) {
     const ore = spawn(w, 'ore', rock.x + 18 * Math.cos(dir), rock.y + 18 * Math.sin(dir), 11)
     if (rock.origin) ore.origin = rock.origin
@@ -212,6 +226,8 @@ function tool(w, p, down) {
   }
   if (item.kind !== 'rock') return latch(w, p, item)
   p.beam = item.id
+  item.cut ??= bearing(item, p)
+  item.cutPose ??= item.angle
   item.hp -= 0.45 + p.signal * 0.55
   if (item.hp <= 0) {
     split(w, item, p)
@@ -399,6 +415,18 @@ function autopilot(w, p) {
       ;[x, y] = [-y * sign, x * sign]
       break
     }
+  }
+  // Leave space for a miner lining up a cut, especially at launch.
+  if (!destination && !p.tow) for (const pilot of w.players) {
+    if (pilot.respawn || Math.hypot(pilot.vx,pilot.vy)>20) continue
+    const dx=p.x-pilot.x, dy=p.y-pilot.y, d=Math.hypot(dx,dy)
+    if (d>125 || !d || x*dx + y*dy>0) continue
+    const repel = Math.min(1.6,(125-d)/38)
+    x+=dx/d*repel
+    y+=dy/d*repel
+    const norm=Math.max(1,Math.hypot(x,y))
+    x/=norm
+    y/=norm
   }
   const throttle = goal === site ? 0.57 : 0.36
   fly(w, p, { x: x * throttle, y: y * throttle })
@@ -631,7 +659,7 @@ function bump(w, a, b) {
 function replenishFreight(w, ships) {
   if (w.post.length !== MAIL_LEGS) return
   for (const s of w.sites) {
-    if (w.rocks.length >= 29 || w.rocks.some(r => r.kind === 'rock' && r.origin === s.id)) continue
+    if (w.rocks.length >= 40 || w.rocks.some(r => r.kind === 'rock' && r.origin === s.id)) continue
     const angle = bearing(s, w.sites.find(other => other !== s)) + 0.82
     const pos = { x: s.x + 300 * Math.cos(angle), y: s.y + 300 * Math.sin(angle) }
     if (!ships.some(p => distance(pos, p) < 205) && !w.rocks.some(a => distance(pos, a) < 100))
@@ -645,7 +673,7 @@ function replenish(w, ships) {
   w.rocks = w.rocks.filter(a => a.kind !== 'ore' || a.flight || claimed(w, a)
     || w.stations.some(s => s.online && distance(a, s) < s.range + 300)
     || w.sites.some(s => s.built && distance(a, s) < s.range + 300))
-  if (w.rocks.length >= 27 || w.rocks.filter(a => a.kind === 'rock').length >= 17) return
+  if (w.rocks.length >= 38 || w.rocks.filter(a => a.kind === 'rock').length >= 28) return
   const angle = random(w) * TAU, radius = 245 + 460 * random(w)
   const pos = { x: radius * Math.cos(angle), y: radius * Math.sin(angle) }
   if (!ships.some(p => distance(pos, p) < 205) && !w.rocks.some(a => distance(pos, a) < 100)) {
