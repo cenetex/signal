@@ -11,7 +11,7 @@
 <body>
 <canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine."></canvas>
 <header>
-  <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small>BROKEN CORRIDOR</small></div></div>
+  <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
     <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
     <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
@@ -19,7 +19,7 @@
     <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
   </div>
   <nav>
-    <button id="empireButton" aria-label="Open empire command">EMPIRE <span>X</span></button>
+    <button id="starsButton" aria-label="Open star map">STARS <span>X</span></button>
     <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
     <button id="sound" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/><path id="slash" d="M3 3l18 18"/></svg></button>
     <button id="menu" aria-label="Flight manual and settings"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
@@ -44,7 +44,7 @@
     <button id="stop">Brake</button><button id="tool">Mine</button>
   </div>
 </div>
-<dialog id="empire" aria-label="Empire command"></dialog>
+<dialog id="starmap" aria-label="Star map"></dialog>
 <dialog id="panel">
   <div class="row"><strong>SIGNAL &nbsp; / &nbsp; BROKEN CORRIDOR</strong><button id="close" aria-label="Resume flight">×</button></div>
   <div class="channels">
@@ -77,7 +77,7 @@
   <h2 id="briefing">Bring the corridor back.</h2>
   <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
-  <p>The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
+  <p>Press X for the star map. Book a carrier, then press Space near the port to board. At a hostile drop, aim left or right with A or D. Hold Space to fire. The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
   <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>

@@ -1,3 +1,5 @@
+import { convoy } from './leviathan.mjs';
+import { armada } from './armada.mjs';
 // World art is generated once in a bounded set of atlas tiles. Camera and
 // sim coordinates never enter a cache key. No simulation state is modified.
 import { model, project } from './cel.mjs';
@@ -557,6 +559,101 @@ function burst(c, e, age, sites) {
   c.restore();
 }
 
+// The closest two hulls are all the eye can resolve. Every larger jump
+// changes the unit of length, keeping the canvas and coordinates bounded.
+function flotilla(c,v,player,t,clock) {
+  const jump=v.phase==='warp', held=v.phase!=='waiting';
+  const age=(clock-v.boarded)/60;
+  const f=held?Math.min(1,age/Math.max(2,Math.min(5,v.level+1))):0;
+  const layers=Math.max(0,v.level-1);
+  // Travel through a few visible bays, then skip subpixel tiers.
+  const depth=f*Math.min(3,layers);
+  const current=1+Math.floor(depth);
+  const blend=depth%1;
+  const below=v.level>4 && current>2?current+v.level-4:current;
+  const ship=(level,overlay=false)=>{
+    const manifest=level===v.level?v:{...v,level,patrol:0,raiders:[],capacity:96,loaded:76};
+    if(level===1){
+      convoy(c,manifest,t);
+      if(held) tug(c,{...player,x:0,y:0,angle:0,grace:0,thrust:false,boost:false},true,t);
+    } else armada(c,{...manifest,overlay},t);
+  };
+  if(jump){
+    for(let i=0;i<104;i++){
+      const y=((i*2477)%1700)-850;
+      const x=1300-((t*(1200+i*13)+i*947)%2700);
+      line(c,i%6?'#7cafff7a':'#e0fff8',1+i%3,x,y,x+90+i%180,y);
+    }
+  }
+  if(blend>0){
+    const next=v.level>4&&current===2?v.level-1:below+1;
+    c.save();
+    const zoom=1+4*(1-blend)**2;
+    c.scale(zoom,zoom);
+    c.globalAlpha=Math.min(1,blend*2.3);
+    ship(next,true);
+    c.restore();
+  }
+  c.save();
+  const z=0.035+0.965*(1-blend)**2;
+  c.scale(z,z);
+  ship(below);
+  c.restore();
+  if(v.raiders.length){
+    // Illuminate the selected battery and its actual nearest target.
+    const side=v.side, target=v.raiders.find(r=>r.side===side);
+    const x=side*490;
+    lamp(c,x,0,16,amber);
+    if(target){
+      c.save(); c.translate(target.x,target.y);
+      arc(c,amber,5,46,0,TAU*target.hp/48);
+      c.restore();
+    }
+    if(v.shot){
+      const s=v.shot;
+      line(c,'#ff753870',14,490*s.side,0,s.x,s.y);
+      line(c,'#fff3ad',4,490*s.side,0,s.x,s.y);
+    }
+  }
+}
+
+function neighbours(c,camera,t){
+  const s=camera.star, house=camera.house;
+  if(!s) return;
+  // Local flag flies above the anchorage. Green cutters range further from
+  // their nest while tribute is unpaid. Gold is carried towards the hoard.
+  const tone=house.color;
+  line(c,'#9ab6ce',1.6,-26,-53,-26,-90);
+  c.fillStyle=tone;
+  c.fillRect(-26,-90,25,15);
+  c.fillStyle=ink;
+  c.font='bold 12px monospace';
+  c.fillText(house.symbol,-18,-78);
+  for(let i=0;i<s.goblins;i++){
+    const a=i*2.4+t*.35;
+    const d=120+Math.cos(t*.53+i)*(s.paid?18:62);
+    c.save();
+    c.translate(d*Math.cos(a),d*Math.sin(a));
+    c.rotate(a+Math.PI/2);
+    for(const side of [-1,1]){
+      c.fillStyle='#36483e';c.fillRect(-10,side*5-2,14,5);
+      c.fillStyle='#a2e478';c.fillRect(1,side*5-1,6,3);
+    }
+    c.fillStyle='#79b769';c.fillRect(-6,-4,10,8);
+    lamp(c,5,0,1.7,s.paid?amber:'#b0ff97');
+    c.restore();
+  }
+  const raid=camera.fleet?.kind==='raid';
+  for(let i=0;i<s.patrol+(raid?2:0);i++){
+    const hostile=i>=s.patrol;
+    const a=t*.28+i*2.8;
+    const d=hostile?360-200*(camera.clock%2400)/2400:215;
+    const x=d*Math.cos(a),y=d*Math.sin(a);
+    tug(c,{id:'guard',x,y,r:9,angle:a+Math.PI/2,thrust:true},false,t);
+    lamp(c,x,y,2.7,hostile?'#ff475b':tone);
+  }
+}
+
 export function paint(ctx, world, player, camera, now) {
   const {width, height, x, y, zoom} = camera;
   if (!(width > 0 && height > 0 && zoom > 0)) return;
@@ -570,6 +667,13 @@ export function paint(ctx, world, player, camera, now) {
   ctx.translate(width/2,height/2);
   ctx.scale(zoom,zoom);
   ctx.translate(-x,-y);
+  const v=camera.voyage;
+  const locked=v && v.phase!=='waiting';
+  if(v?.phase==='warp' || (locked && v.level>1 && camera.clock-v.boarded>60)){
+    flotilla(ctx,v,player,now,camera.clock);
+    ctx.restore();
+    return;
+  }
   express(ctx,world,now,visible);
   signal(ctx,world,now);
   for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now);
@@ -590,12 +694,15 @@ export function paint(ctx, world, player, camera, now) {
     if (a.kind==='rock' && a.hp<a.maxHp)
       for (const miner of ships) if (miner.beam===a.id) cutting(ctx,a,miner,world.tick);
   }
+  if(v) flotilla(ctx,v,player,now,camera.clock);
+  else neighbours(ctx,camera,now);
   for (const ship of ships)
-    if (!ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
+    if (!locked && !ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
   for (const e of world.events)
     if (visible(e,180)) burst(ctx,e,(world.tick-e.tick)/60,world.sites);
   ctx.restore();
 
+  if(v) return;
   // Constant screen-space captions, including at the smallest touch zoom.
   ctx.save();
   ctx.font = '600 ' + (width < 580 ? 10 : 11) + 'px ui-monospace, monospace';

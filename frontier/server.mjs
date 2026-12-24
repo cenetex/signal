@@ -15,7 +15,7 @@ const FRAME_MS = DT * 1000;
 const assets = new Map([
   ['index.html', 'text/html'], ['styles.css', 'text/css'],
   ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage', 'flight', 'voxel', 'ejecta', 'cel', 'hulls', 'harbours', 'orbit',
-    'galaxy', 'empire', 'rivals', 'atlas', 'council'].map(name => [name + '.mjs', 'text/javascript']),
+    'galaxy', 'society', 'atlas', 'chart', 'leviathan', 'armada', 'scales', 'passage', 'belts'].map(name => [name + '.mjs', 'text/javascript']),
 ]);
 const digest = token => createHash('sha256').update(token).digest('hex');
 

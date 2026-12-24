@@ -128,7 +128,7 @@ function planet(c,s) {
 export function portrait(s) {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=168;
-  canvas.className='xportrait';
+  canvas.className='port-globe';
   canvas.setAttribute('aria-hidden','true');
   const c=canvas.getContext('2d');
   c.scale(3,3);
@@ -136,12 +136,12 @@ export function portrait(s) {
   return canvas;
 }
 
-function bearing(c,x,y,angle,color,count) {
+function bearing(c,x,y,angle,color) {
   c.save();
   c.translate(x,y);
   c.rotate(angle);
   c.beginPath();
-  c.moveTo(9,0); c.lineTo(-7,-6); c.lineTo(-4,0); c.lineTo(-7,6);
+  c.moveTo(10,0); c.lineTo(-7,-6); c.lineTo(-4,0); c.lineTo(-7,6);
   c.closePath();
   c.strokeStyle=ink;
   c.lineWidth=3;
@@ -149,15 +149,6 @@ function bearing(c,x,y,angle,color,count) {
   c.fillStyle=color;
   c.fill();
   c.restore();
-  if(count) {
-    c.font='bold 15px ui-monospace, monospace';
-    c.textAlign='left';
-    c.strokeStyle=ink;
-    c.lineWidth=4;
-    c.strokeText(count,x+9,y+5);
-    c.fillStyle=color;
-    c.fillText(count,x+9,y+5);
-  }
 }
 
 function frame(c,s,tone,r) {
@@ -168,70 +159,60 @@ function frame(c,s,tone,r) {
   }
 }
 
-function lanes(c,g,selected,source) {
+function lanes(c,g,path) {
   for(const s of g.stars) {
-    if(!s.known || s.owner<0) continue;
-    halo(c,s.x,s.y,111,g.empires[s.owner].color,0.25);
+    halo(c,s.x,s.y,115,g.empires[s.owner].color,s.owner===0?0.095:0.24);
   }
-  for(const a of g.stars) {
-    if(!a.known) continue;
-    for(const id of a.links) {
-      const b=g.stars[id];
-      if(id<=a.id || !b.known) continue;
-      const active=a.id===source || b.id===source;
-      const focus=a.id===selected || b.id===selected;
-      const mine=a.owner>=0 && a.owner===b.owner;
-      const color=active?ice:focus?'#b2dbee':mine?g.empires[a.owner].color:'#648ab2';
-      line(c,a.x,a.y,b.x,b.y,ink,4);
-      if(!active && (a.known<2 || b.known<2)) c.setLineDash([5,6]);
-      line(c,a.x,a.y,b.x,b.y,color,active?2.2:1.45);
-      c.setLineDash([]);
-    }
+  for(const a of g.stars) for(const id of a.links) {
+    if(id<=a.id) continue;
+    const b=g.stars[id];
+    const direct=a.id===g.location || b.id===g.location;
+    const local=a.owner===b.owner && a.owner!==0;
+    const color=direct?ice:local?g.empires[a.owner].color:'#6385a6';
+    line(c,a.x,a.y,b.x,b.y,ink,5);
+    if(!a.patrol || !b.patrol) c.setLineDash([6,6]);
+    line(c,a.x,a.y,b.x,b.y,color,direct?2.8:1.55);
+    c.setLineDash([]);
   }
-  for(const fleet of g.fleets) {
-    const a=g.stars[fleet.from], b=g.stars[fleet.to];
-    if(!a.known || !b.known || (fleet.owner!==0 && (a.known<2 || b.known<2))) continue;
-    const t=1-(fleet.eta-0.5)/Math.max(1,fleet.total);
-    const f=Math.max(0.32,Math.min(0.68,t));
-    const color=g.empires[fleet.owner].color;
-    const dx=b.x-a.x, dy=b.y-a.y, angle=Math.atan2(dy,dx);
-    line(c,a.x,a.y,b.x,b.y,color,2.5);
-    bearing(c,a.x+f*dx-7*Math.sin(angle),a.y+f*dy+7*Math.cos(angle),angle,color,fleet.ships);
+  // A raid is already moving before it lands. Its arrow points toward the
+  // port that can still call a patrol this watch.
+  for(const f of g.fleets) {
+    const a=g.stars[f.from], b=g.stars[f.to];
+    const angle=Math.atan2(b.y-a.y,b.x-a.x), color=g.empires[f.owner].color;
+    const x=(a.x+b.x)/2-12*Math.sin(angle), y=(a.y+b.y)/2+12*Math.cos(angle);
+    halo(c,x,y,22,color,0.5);
+    bearing(c,x,y,angle,color);
+  }
+  for(let i=1;i<path.length;i++) {
+    const a=g.stars[path[i-1]], b=g.stars[path[i]];
+    line(c,a.x,a.y,b.x,b.y,'#ffa53a36',11);
+    line(c,a.x,a.y,b.x,b.y,amber,3);
+    bearing(c,(a.x+b.x)/2,(a.y+b.y)/2,Math.atan2(b.y-a.y,b.x-a.x),amber);
   }
 }
 
-function system(c,g,s,selected,source) {
-  if(!s.known) {
-    halo(c,s.x,s.y,19,'#619bdc',0.26);
-    circle(c,s.x,s.y,8,'#86a8d389');
-    c.fillStyle='#98bbdd99';
-    c.fillRect(s.x-1.75,s.y-1.75,3.5,3.5);
-    return;
-  }
-  const empire=g.empires[s.owner], color=empire?.color ?? '#b8c9db';
-  const target=g.stars[source]?.links.includes(s.id);
+function system(c,g,s,selected) {
+  const color=g.empires[s.owner].color;
+  const nearby=g.stars[g.location].links.includes(s.id);
   c.fillStyle=ink;
   c.beginPath();
   c.arc(s.x,s.y,21,0,tau);
   c.fill();
-  if(s.known<2) {
-    halo(c,s.x,s.y,20,'#7ecbff',0.57);
-    line(c,s.x-8,s.y,s.x+8,s.y,'#e0fbff',2);
-    line(c,s.x,s.y-8,s.x,s.y+8,'#e0fbff',2);
-    c.setLineDash([3,4]);
-  } else {
-    planet(c,s);
+  // A carrier can report a world's silhouette before our pilot surveys it.
+  c.save();
+  if(s.known<2) c.globalAlpha=0.48;
+  planet(c,s);
+  c.restore();
+  circle(c,s.x,s.y,21,color,s.owner===0?1.4:2.6);
+  if(nearby) circle(c,s.x,s.y,26,ice,1.6);
+  if(s.id===selected) frame(c,s,amber,31);
+  if(s.id===g.location) {
+    circle(c,s.x,s.y,26,ice,2.2);
+    bearing(c,s.x-38,s.y,0,ice);
   }
-  circle(c,s.x,s.y,21,color,empire?2.4:1);
-  c.setLineDash([]);
-  if(target) circle(c,s.x,s.y,25,ice,1.7);
-  if(s.id===selected) frame(c,s,amber,29);
-  if(s.id===source) frame(c,s,ice,25);
-  if(s.id===g.location) bearing(c,s.x-36,s.y,0,'#ffffff');
-  if(s.known===2 && s.ships>0) bearing(c,s.x+9,s.y-29,-Math.PI/2,color,s.ships);
   if(s.known===2 && s.relic) {
     c.save();
-    c.translate(s.x-15,s.y-27);
+    c.translate(s.x-22,s.y-22);
     c.rotate(Math.PI/4);
     c.fillStyle=amber;
     c.fillRect(-5,-5,10,10);
@@ -245,7 +226,7 @@ function system(c,g,s,selected,source) {
 // caption so text stays crisp on small screens and at arbitrary zoom.
 const rules=`
 [data-atlas] {
-  position:relative;isolation:isolate;min-width:640px;width:100%;aspect-ratio:1000/660;
+  position:relative;isolation:isolate;min-width:660px;width:100%;aspect-ratio:1000/660;
   container-type:inline-size;touch-action:pan-x pan-y;
 }
 [data-atlas] canvas {display:block;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -255,10 +236,14 @@ const rules=`
   border-radius:50%;color:var(--star);touch-action:pan-x pan-y;overflow:visible;
 }
 [data-atlas] button[data-star] span {
-  display:block;position:absolute;left:50%;top:104%;transform:translate(-50%,-50%);
-  font:bold 11px var(--mono,monospace);font-size:clamp(10.5px,1.51cqw,16px);
+  display:block;position:absolute;left:50%;top:114%;transform:translate(-50%,-50%);
+  font:bold 11px var(--mono,monospace);font-size:clamp(10.5px,1.47cqw,16px);
   text-shadow:0 0 4px #020711,0 1px 2px #020711;letter-spacing:.35px;
   white-space:nowrap;background:#050d19cd;padding:1px 3px;border-radius:2px;
+}
+[data-atlas] button[data-star] b {
+  position:absolute;top:11%;right:3%;width:34%;height:34%;display:grid;place-items:center;
+  font:bold clamp(12px,1.8cqw,20px)/1 system-ui;color:var(--flag);border-radius:50%;background:#070e1e;
 }
 [data-atlas] button[data-star]:is(:focus-visible,:hover) {
   z-index:2;outline:1px solid #d4fffaad;outline-offset:-1px;
@@ -266,7 +251,7 @@ const rules=`
 }
 `;
 
-export function drawAtlas(host,g,selected,source,onPick) {
+export function drawAtlas(host,g,selected,path,onPick) {
   const previous=host.querySelector('[data-atlas]');
   const focused=previous?.contains(document.activeElement) ? document.activeElement.dataset.star : null;
   const plane=document.createElement('div');
@@ -280,19 +265,22 @@ export function drawAtlas(host,g,selected,source,onPick) {
   const c=chart.getContext('2d');
   c.drawImage(sky(),0,0);
   c.scale(2,2);
-  lanes(c,g,selected,source);
+  lanes(c,g,path);
   plane.append(style,chart);
   const buttons=new Map();
   for(const s of g.stars) {
-    system(c,g,s,selected,source);
-    if(!s.known) continue;
+    system(c,g,s,selected);
     const button=document.createElement('button');
     button.type='button';
     button.dataset.star=String(s.id);
     button.style.left=100*s.x/W+'%';
     button.style.top=100*s.y/H+'%';
     const empire=g.empires[s.owner];
-    const tone=empire?.color ?? (s.known===2?'#e6effc':'#a7bdd1');
+    const tone=empire.color;
+    const pennant=document.createElement('b');
+    pennant.textContent=empire.symbol;
+    button.style.setProperty('--flag',tone);
+    button.append(pennant);
     button.style.setProperty('--star',s.id===selected?amber:tone);
     const label=document.createElement('span');
     label.textContent=s.name;
@@ -301,7 +289,7 @@ export function drawAtlas(host,g,selected,source,onPick) {
     if(s.known===2 && s.relic) detail.push('Relic');
     if(s.known===2 && s.ships) detail.push(s.ships+' ships');
     if(s.id===g.location) detail.push('Your tug');
-    if(s.id===source) detail.push('Origin');
+    detail.push(s.patrol?'Patrolled':'Unpatrolled',s.danger+'% ambush risk');
     button.title=detail.join(' · ');
     button.setAttribute('aria-label',detail.join(', '));
     button.setAttribute('aria-pressed',String(selected===s.id));
