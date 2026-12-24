@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { passage, sailing, reserve, dockable } from './passage.mjs'
+import { passage, sailing, reserve, dockable, raider, repel } from './passage.mjs'
 import { enter, universe, destination, scale } from './scales.mjs'
 import { belt, carry } from './belts.mjs'
 import { deed } from './society.mjs'
@@ -102,4 +102,18 @@ test('deep routes generate a single 32-node neighbourhood with reversible addres
     trip(g,tug())
   }
   assert.equal(Object.keys(g.archive).length,6)
+})
+
+test('a tug can interrupt a telegraphed raid with a sustained close cut',()=>{
+  const g=universe(),p=tug()
+  g.location=5
+  g.fleets.push({from:6,to:5,owner:4,kind:'raid',ships:2,total:1,eta:1})
+  const r=raider(g)
+  assert.equal(repel(r,p,{action:true},175),false)
+  p.x=r.x
+  p.y=r.y
+  for(let n=0;n<74;n++) assert.equal(repel(r,p,{action:true},175),false)
+  assert.equal(repel(r,p,{action:true},175),true)
+  deed(g,'defend',5,2)
+  assert.equal(raider(g),undefined)
 })

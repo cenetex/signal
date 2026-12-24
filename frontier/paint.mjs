@@ -617,7 +617,7 @@ function flotilla(c,v,player,t,clock) {
   }
 }
 
-function neighbours(c,camera,t){
+function neighbours(c,camera,t,player){
   const s=camera.star, house=camera.house;
   if(!s) return;
   // Local flag flies above the anchorage. Green cutters range further from
@@ -643,14 +643,24 @@ function neighbours(c,camera,t){
     lamp(c,5,0,1.7,s.paid?amber:'#b0ff97');
     c.restore();
   }
-  const raid=camera.fleet?.kind==='raid';
-  for(let i=0;i<s.patrol+(raid?2:0);i++){
-    const hostile=i>=s.patrol;
+  const raid=camera.raid;
+  if(raid) {
+    tug(c,{...raid,thrust:true},false,t);
+    lamp(c,raid.x,raid.y,4,'#ff475b');
+    if(raid.fleet.cut) {
+      line(c,amber,2,player.x,player.y,raid.x,raid.y);
+      c.save();
+      c.translate(raid.x,raid.y);
+      arc(c,amber,3,23,0,TAU*raid.fleet.cut/75);
+      c.restore();
+    }
+  }
+  for(let i=0;i<s.patrol;i++){
     const a=t*.28+i*2.8;
-    const d=hostile?360-200*(camera.clock%2400)/2400:215;
+    const d=215;
     const x=d*Math.cos(a),y=d*Math.sin(a);
     tug(c,{id:'guard',x,y,r:9,angle:a+Math.PI/2,thrust:true},false,t);
-    lamp(c,x,y,2.7,hostile?'#ff475b':tone);
+    lamp(c,x,y,2.7,tone);
   }
 }
 
@@ -695,7 +705,7 @@ export function paint(ctx, world, player, camera, now) {
       for (const miner of ships) if (miner.beam===a.id) cutting(ctx,a,miner,world.tick);
   }
   if(v) flotilla(ctx,v,player,now,camera.clock);
-  else neighbours(ctx,camera,now);
+  else neighbours(ctx,camera,now,player);
   for (const ship of ships)
     if (!locked && !ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
   for (const e of world.events)

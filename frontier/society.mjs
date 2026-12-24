@@ -73,7 +73,7 @@ function service(g,s,points){
   s.renown=clamp(s.renown+1,20)
   const e=g.empires[s.owner]
   e.trust=clamp(e.trust+points,99)
-  return s.captain+' · '+e.name+' trust '+e.trust+' · '+s.renown+' local favours'
+  return s.captain+' · '+e.name+' trust '+e.trust+' · '+s.renown+(s.renown===1?' local favour':' local favours')
 }
 
 // Cores cannot be bought with credits. A nest eats scrap and trades recovered

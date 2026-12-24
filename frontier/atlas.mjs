@@ -283,7 +283,7 @@ export function drawAtlas(host,g,selected,path,onPick) {
     button.append(pennant);
     button.style.setProperty('--star',s.id===selected?amber:tone);
     const label=document.createElement('span');
-    label.textContent=s.name;
+    label.textContent=g.level>1?s.name.split(' ')[0]:s.name;
     button.append(label);
     const detail=[s.name,empire?.name ?? 'Unclaimed',s.known===2?s.type:'Unsurveyed'];
     if(s.known===2 && s.relic) detail.push('Relic');

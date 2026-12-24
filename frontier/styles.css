@@ -149,3 +149,10 @@ button:disabled{opacity:.55;cursor:default}
 :is(.expedition,.passenger) #route div{gap:16px}
 .passenger .orders{bottom:clamp(72px,9vh,112px)}
 @media(max-width:660px),(pointer:coarse){.passenger .orders{bottom:115px}}
+
+.throttle{display:contents}
+.clamped .throttle,.clamped #boost,.clamped #stop,.clamped #ahead{display:none}
+.clamped #tool{min-width:88px}
+.passenger #motion{width:auto;min-width:72px}
+.passenger .orders{filter:drop-shadow(0 2px 5px #000)}
+@media(max-width:520px){.passenger #motion{min-width:46px}.passenger #speed{font-size:10px}}

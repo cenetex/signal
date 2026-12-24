@@ -60,16 +60,28 @@ Run `node --test frontier/*.test.mjs` for simulation and server coverage. The br
 
 The expedition spans three relays and two fixed outposts. Trade continues after construction. This sector does not import the original campaign, station currency zones, construction catalogue, signed cargo history or production network.
 
-## Empire
+## Star map
 
-Open [Empire](http://127.0.0.1:8787/#empire) or press **X** in solo flight. Time in the cockpit stops while you issue orders. Only **End turn** advances the map. Click the turn number to review incoming ships, dispatches, charter availability and production. **Legacy** shows scores, victory conditions, recent history and a new campaign option. Replace the strategy save with a new seed to change the map. Your Prospect flight survives.
+Start in the cockpit. Press **X** or tap **Stars**. The map pauses flight. Each watch is 40 seconds of active solo flight. Every port posts the next carrier on each direct lane. Click a distant destination to compare connections. The map highlights a short path, preferring safer arrivals in a tie. Away ports remember mined seams. Prospect retains its original flight save.
 
-- **Explore.** The first chart has 32 systems. Survey Tarn for 5 credits. A deep scan costs 10 more. Each survey reveals new contacts. Settle a transmitter world to recover metal, science or ships.
-- **Expand.** A charter costs 18 metal plus 12 credits. You need an adjacent colony. Another charter becomes available three turns later. Develop grows infrastructure automatically. Defend prioritizes bastions, shipyards and squadrons.
-- **Exploit.** Specialize worlds, trade metal on the exchange, invest in nine discoveries. Trade agreements earn credits. Alliances add science. A grant improves trust. Truces delay declarations of war.
-- **Fight.** Choose Move fleet at a colony. Select a connected, surveyed destination. Set the ship count. Reinforcements land before attacks. Waves from the same empire combine. Combat resolves automatically. Exceed the defending power to capture the world.
-- **Fly.** Launch from a colony to mine its belt. Hold Space on the starting rock. Use S from rest to reverse through the dock. The first delivery per turn funds the empire. Press X to resume command. Flight resumes the current tug. Prospect returns to the original campaign, leaving the colony belt behind.
+Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliver any tow before booking. If you miss the departure, the next ship holds a place. On arrival a patrol secures the drop. Otherwise the chart lists the risk of ambush. In an attack, select the left battery with **A** or the right with **D**, then hold **Space** to fire. Touch pilots use the steering arrows and **Fire**. Raiders take ships from the manifest. Survivors can establish a temporary patrol.
 
-Win by holding 16 systems, eliminating all rivals, uniting eight colonies with alliances across all surviving powers (at least two rivals), broadcasting from four relics for three turns after Ascension, or leading the score at turn 100. Losing the final colony ends your campaign.
+### Scale
 
-Empire saves locally in the current browser. Crew flight and the short mail route use separate worlds. Both remain independent of strategic orders.
+**Wider** changes the unit of travel. A carrier takes 48, 96 or 192 tugs between stars. A warship takes carriers between sectors. A citadel takes warships between clusters. Each wider scale carries the previous one. A berth always starts at the current local port. The chart opens one 32-node neighbourhood at a time. Travel at scale two or higher arrives at the destination's hub. **Closer** changes the view without moving the pilot.
+
+Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
+
+### Captains and colours
+
+Meridian favours ore, Orison seeks relics, Vigil values defended crossings. Free Captains run independent ports. Blackwake hunts vulnerable shipping. A pilot can command any of the five groups. Deliver ore to earn two trust with the local faction plus a favour from the port. At eight trust with two local favours, fly their colours and ask for command. Local orders appear only at your current star. Sponsor patrols, settle or recruit a port, dispatch expeditions. Captains may break away from an overextended flag. Research unlocks deep mining, modular yards, patrol relays.
+
+Void goblins consume scrap. Each nest owes the dragon a core every eight watches. Brigands steal cores from exposed ports to sell to the nests. A missed tribute costs the nest half its population. Fewer goblins weaken the raiding fleet. Protect a rich route, divert a core to buy a truce, or fly for the brigands. Raid arrows on the chart give one watch of notice. Fly within cutter range of the approaching raiders and hold **Space** to break up a raid.
+
+### Design references
+
+- Crownless Carriage's goblin society tests and Crownless 2's Treasure Chain inform the separation of food, money and tribute.
+- Old-School Essentials encounter procedures inform timed approaches and the two-dice reaction check.
+- [RimWorld](https://rimworldgame.com/) informs the use of named people whose relationships can change an outcome.
+- [Europa Universalis IV naval missions](https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/436120/manuals/EUIV_Mare_Nostrum_Mini_Manual_ENG.pdf) inform the choice of protecting trade or living off it.
+- Civilization's settlers and trade routes inform the growth of connected ports. Old World's [orders](https://www.designer-notes.com/old-world-designer-notes-1-orders/) and [opinion](https://www.designer-notes.com/old-world-designer-notes-8-opinion/) inform the cost of commitments and internal loyalty.

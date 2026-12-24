@@ -5,7 +5,7 @@ import { flightInput, follow } from './flight.mjs';
 import { openMap } from './chart.mjs';
 import { scale, universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { WATCH, sailing, reserve, passage, dockable, forecast } from './passage.mjs';
+import { WATCH, sailing, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
 
@@ -120,7 +120,15 @@ function crossing(input){
     const news=pulse(g);
     if(news && !v && performance.now()>until) announce(news,4500);
   }
-  if(!v) return false;
+  if(!v){
+    const raid=raider(g);
+    if(repel(raid,pilot,input,reach(pilot))){
+      announce(deed(g,'defend',g.location,raid.fleet.ships),4000);
+      pilot.credits+=12;
+      save();
+    }
+    return false;
+  }
   if(effect==='missed') announce('Departure missed · Holding your next berth');
   if(v.phase==='waiting') return false;
   if(effect==='drop'){
@@ -474,6 +482,10 @@ addEventListener('keydown', e => {
   if (!/^(Key[WASD]|Arrow(Left|Right|Down|Up)|Space|Shift(Left|Right))$/.test(e.code)) return;
   e.preventDefault();
   if (e.repeat) return;
+  if(aboard()){
+    if(['KeyA','ArrowLeft'].includes(e.code)) voyage().side=-1;
+    if(['KeyD','ArrowRight'].includes(e.code)) voyage().side=1;
+  }
   sound.unlock();
   keys.add(e.code);
   if (e.code === 'Space') tap = true;
@@ -508,6 +520,8 @@ for (const button of $('touch').querySelectorAll('button')) {
     button.setPointerCapture(e.pointerId);
     buttons.set(button.id,e.pointerId);
     if (button.id==='tool') tap=true;
+    if(aboard() && (button.id==='left'||button.id==='right'))
+      voyage().side=button.id==='left'?-1:1;
   };
   button.onlostpointercapture = e => {
     if (buttons.get(button.id)===e.pointerId) buttons.delete(button.id);
@@ -540,7 +554,7 @@ function tick() {
 
 const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
 function guidance() {
-  if(voyage()) return forecast(realm,pilot,touch.matches);
+  if(voyage() && !pilot.respawn) return forecast(realm,pilot,touch.matches);
   const REACH = reach(pilot);
   const cargo = world.rocks.find(a=>a.id === pilot.tow);
   const coil = world.rocks.find(a=>a.kind === 'coil');
@@ -549,7 +563,13 @@ function guidance() {
   const key = touch.matches ? 'Mine' : 'Space';
   const move = touch.matches ? 'Turn, then thrust' : 'Turn with A/D, thrust with W';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
-  if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
+  const raid=cruising() && raider(realm);
+  if(raid && !pilot.tow && !pilot.beam && !pilot.respawn) {
+    const close=dist(pilot,raid)<=REACH;
+    return choice(raid,'Blackwake raid · '+raid.seconds+'s',close?
+      'Hold '+(touch.matches?'Cut':'Space')+' to cut the tow lines.':'Fly within '+REACH+' m of the raiders to intercept.','Cut');
+  }
+  if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
   if(world.tint) {
     const name=world.stations[0].name;
     if(cargo) return choice(world.stations[0],'Return to '+name,'Hold reverse from rest, then release inside the ring.','Throw');
@@ -618,6 +638,8 @@ function hud(now,guide) {
     pilot.thrust?'THRUST':speed>0?'DRIFT':pilot.turn?'TURN':'IDLE';
   text('speed',aboard()?voyage().loaded+' '+passengers(voyage().level):Math.round(speed)+' m/s');
   text('drive',aboard()?voyage().phase.toUpperCase():engine);
+  text('helmVerb',aboard()?'Aim':'Turn');
+  document.body.classList.toggle('clamped',!!aboard());
   text('stop',pilot.reverse || (!pilot.braking && speed===0) ? 'Reverse' : 'Brake');
   text('verb',guide.verb);
   text('tool',guide.verb);
@@ -732,7 +754,7 @@ function cues(goal,view) {
       else if (dx<0 && px>box.right+50) bounds=Math.max(bounds,-dx/(px-box.right-34));
     }
     const xx = px+dx/bounds, yy = py+dy/bounds;
-    const r = goal.r*z+10, color = goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
+    const r = goal.r*z+10, color = goal.kind==='raider'?red:goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;
     ctx.lineWidth=1.6;
     ctx.save(); ctx.translate(xx,yy);
@@ -746,7 +768,7 @@ function cues(goal,view) {
         ctx.beginPath();ctx.moveTo(-r+11,-r);ctx.lineTo(-r,-r);ctx.lineTo(-r,-r+11);ctx.stroke();
         ctx.rotate(Math.PI/2);
       }
-      const label = goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
+      const label = goal.kind==='raider'?'BLACKWAKE':goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
         goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam===goal.id) {
@@ -795,22 +817,22 @@ function frame(now) {
   const v=voyage();
   const locked=aboard();
   const berth=v && (locked || dist(pilot,v)<510);
-  const zoom=berth?Math.min(w/2190,h/1360):base*(close ? 1.31 : 1);
+  const zoomOut=berth?(locked?1:clamp(1-(dist(pilot,v)-245)/265,0,1)):0;
+  const zoom=base*(close?1.31:1)*(1-zoomOut)+Math.min(w/2190,h/1360)*zoomOut;
   camera.zoom = camera.reset ? zoom : camera.zoom + (zoom-camera.zoom)*(1-Math.exp(-elapsed*4));
   follow(camera,pilot,elapsed,touch.matches);
   const view = {...camera};
   if(cruising()){
     view.star=realm.stars[realm.location];
     view.house=realm.empires[view.star.owner];
-    view.fleet=realm.fleets.find(f=>f.to===realm.location);
+    view.raid=raider(realm);
     view.voyage=v;
     view.clock=realm.clock;
     view.due=realm.dragon.due-realm.turn;
   }
   if(berth){
-    const focus=locked?1:clamp(1-(dist(pilot,v)-245)/265,0,1);
-    view.x+=(v.x-view.x)*focus;
-    view.y+=(v.y+42-view.y)*focus;
+    view.x+=(v.x-view.x)*zoomOut;
+    view.y+=(v.y+42-view.y)*zoomOut;
   }
   // Zoom about the midpoint of the tow, keeping the beam and the tug in frame.
   if (close) {

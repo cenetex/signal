@@ -177,7 +177,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
     b.disabled=!!route.reason;
     b.title=route.reason || manifest(route);
     b.append(flag(g.empires[s.owner],s.name),risk(s),el('b','','Book · '+time(route.seconds)));
-    if(level>1) b.append(note(manifest(route)));
+    b.append(note(manifest(route)));
     if(route.reason) b.append(note(route.reason));
     return b;
   }
@@ -243,7 +243,7 @@ const rules=`
 #starmap .rail,#starmap .sky{overflow:auto;min-width:0;min-height:0;touch-action:pan-x pan-y;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#406579 #080f1c}
 #starmap .sky{flex:1;display:grid;align-items:center;grid-template-columns:minmax(0,1fr)}
 #starmap [data-atlas]{margin:auto;max-width:calc((min(96dvh,1040px) - 142px) / .66)}
-#starmap .wide [data-atlas] button[data-star] span{letter-spacing:0;max-width:10cqw;overflow:hidden;text-overflow:ellipsis}
+#starmap .wide [data-atlas] button[data-star] span{letter-spacing:0;font-size:clamp(9px,1.32cqw,13px)}
 #starmap .wide [data-atlas] button[data-star]:is(:focus-visible,:hover,[aria-pressed=true]) span{max-width:none;z-index:3}
 #starmap .legend{display:flex;gap:6px 18px;justify-content:center;align-items:center;flex-wrap:wrap;padding:8px 10px 4px;border-top:1px solid var(--rule)}
 #starmap .caption{color:var(--text);padding:4px 10px 10px;text-align:center;font-size:11px}

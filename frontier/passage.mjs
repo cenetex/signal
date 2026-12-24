@@ -129,12 +129,12 @@ export function forecast(g,p,touch) {
   const v=g.voyage, dest=v.level>1?v.port:g.stars[v.to], seconds=Math.max(0,Math.ceil((v.depart-g.clock)/60))
   const out=(title,hint,verb,goal=null)=>({title,hint,verb,goal,radio:{
     name:v.name.toUpperCase(),frequency:v.loaded+' / '+v.capacity+' '+passengers(v.level).toUpperCase(),
-    quote:dest.name+' · '+(dest.patrol?dest.patrol+' patrol ships':'No patrol')+' · '+dest.danger+'% ambush risk'
+    quote:dest.name+' · '+(dest.patrol?dest.patrol+(dest.patrol===1?' patrol ship':' patrol ships'):'No patrol')+' · '+dest.danger+'% ambush risk'
   }})
   const key=touch?'Board':'Space'
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
     dockable(p)?'Press '+key+' to dock. The carrier leaves on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
-  if(v.phase==='aboard') return out('Cast off in '+seconds+'s','Your tug is secured. Take the carrier’s guns on arrival.','Docked')
+  if(v.phase==='aboard') return out('Cast off in '+seconds+'s','Your tug is secured. Take the guns on arrival.','Docked')
   if(v.phase==='warp') return out('Alcubierre transit · '+dest.name,'On emergence, '+(touch?'tap left or right, hold Fire.':'select a side with A or D. Hold Space to fire.'),'Stand by')
   if(v.raiders.length) {
     const left=v.raiders.filter(r=>r.side===-1).length
@@ -143,4 +143,29 @@ export function forecast(g,p,touch) {
   }
   return out(dest.name+' · '+(v.lost?v.lost+' ships taken':'All clear'),
     v.repelled?v.repelled+' attackers turned back. Releasing clamps.':'Releasing your tug into the belt.','Docked')
+}
+
+// A raiding party circles in from the edge of the belt for one watch.
+// Its position, graphic and cutter range all come from the same clock.
+export function raider(g) {
+  const s=g.stars[g.location]
+  if(s.patrol || s.truce || s.owner===4) return
+  const fleet=g.fleets.find(f=>f.kind==='raid' && f.to===s.id)
+  if(!fleet) return
+  const angle=fleet.from+(g.clock%WATCH)*0.0009
+  const range=410-300*(g.clock%WATCH)/WATCH
+  return {fleet,x:range*Math.cos(angle),y:range*Math.sin(angle),angle:angle+1.83,
+    id:'boarding',r:16,kind:'raider',seconds:Math.ceil((WATCH-g.clock%WATCH)/60)}
+}
+
+export function repel(r,p,input,reach) {
+  if(!r || p.tow || p.respawn || p.beam) return false
+  if(!input.action || Math.hypot(p.x-r.x,p.y-r.y)>reach){
+    r.fleet.cut=0
+    return false
+  }
+  // The same tool that cuts ferrite severs the leading ship's tow gear.
+  input.action=false
+  r.fleet.cut=(r.fleet.cut||0)+1
+  return r.fleet.cut>=75
 }
