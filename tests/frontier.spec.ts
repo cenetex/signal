@@ -85,6 +85,11 @@ test('frontier portable solo edition has no server dependency', async ({page,req
   expect(html).not.toContain('src="./game.mjs"');
   await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
   await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
+  await page.keyboard.press('x');
+  await expect(page.locator('#empire [data-star="0"]')).toBeVisible();
+  await page.locator('#endTurn').click();
+  await expect(page.locator('.xturn')).toContainText('TURN 02');
+  await page.keyboard.press('Escape');
   await page.locator('#menu').click();
   await expect(page.locator('#join')).toBeDisabled();
 });
@@ -166,4 +171,34 @@ test('the helm turns in place, boosts, coasts, brakes and backs up', async ({pag
   await page.keyboard.down('ArrowDown');
   await expect(drive).toHaveText('REV');
   await page.keyboard.up('ArrowDown');
+});
+
+test('a colony flight, fleet transfer and foundry survive reopening the empire on mobile', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(url + '#empire');
+  const empire = page.locator('#empire');
+  const press = (name: RegExp) => empire.getByRole('button',{name}).click();
+  await empire.locator('[data-star="4"]').click();
+  await press(/^Survey · 5/);
+  await press(/^Colonize/);
+  await press(/^Foundry/);
+  await press(/^Fly Tarn/);
+  await expect(page.locator('#objective')).toHaveText('Mine for Tarn');
+  await page.keyboard.press('x');
+  await empire.locator('[data-star="0"]').click();
+  await press(/^Move fleet/);
+  await empire.locator('[data-star="4"]').click();
+  await press(/^Transfer · 7 ships/);
+  for(let i=0;i<3;i++) await empire.locator('#endTurn').click();
+  await empire.locator('.xturn').click();
+  await expect(empire.locator('.xdeck')).toContainText('Tarn completed Foundry');
+  await page.reload();
+  await expect(empire.locator('.xturn')).toContainText('TURN 04');
+  await expect(empire.locator('.xside')).toContainText('9 ships');
+  await expect(empire.locator('.xside')).toContainText('Foundry');
+  await press(/^Prospect ↗/);
+  await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
+  expect(errors).toEqual([]);
 });

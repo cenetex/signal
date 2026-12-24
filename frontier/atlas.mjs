@@ -51,7 +51,7 @@ function sky() {
   // Torn bands of cool dust behind the unexplored systems.
   for(let i=0;i<200;i++) {
     const x=rnd()*W, y=520-x*0.41+70*Math.sin(x*0.009)+(rnd()-0.5)*190;
-    halo(c,x,y,40+rnd()*145,x<580?'#185981':'#535091',0.064);
+    halo(c,x,y,40+rnd()*145,x<580?'#185981':'#535091',0.1);
   }
   for(let i=0;i<1750;i++) {
     const x=rnd()*W, y=rnd()*H, k=rnd()**5;
@@ -125,6 +125,17 @@ function planet(c,s) {
   c.restore();
 }
 
+export function portrait(s) {
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=168;
+  canvas.className='xportrait';
+  canvas.setAttribute('aria-hidden','true');
+  const c=canvas.getContext('2d');
+  c.scale(3,3);
+  planet(c,{...s,x:28,y:28});
+  return canvas;
+}
+
 function bearing(c,x,y,angle,color,count) {
   c.save();
   c.translate(x,y);
@@ -191,7 +202,8 @@ function lanes(c,g,selected,source) {
 
 function system(c,g,s,selected,source) {
   if(!s.known) {
-    circle(c,s.x,s.y,6,'#86a8d34a');
+    halo(c,s.x,s.y,19,'#619bdc',0.26);
+    circle(c,s.x,s.y,8,'#86a8d389');
     c.fillStyle='#98bbdd99';
     c.fillRect(s.x-1.75,s.y-1.75,3.5,3.5);
     return;
@@ -303,6 +315,11 @@ export function drawAtlas(host,g,selected,source,onPick) {
   // Only move the chart when changing targets. Advancing time keeps the
   // player's pan even if the currently selected colony is off-screen.
   const target=g.stars[selected];
+  if(moved && target && host.clientHeight && host.scrollHeight>host.clientHeight) {
+    const y=host.scrollHeight*target.y/H;
+    if(y<host.scrollTop+40 || y>host.scrollTop+host.clientHeight-40)
+      host.scrollTop=y-host.clientHeight/2;
+  }
   if(moved && target && host.clientWidth && host.scrollWidth>host.clientWidth) {
     const x=host.scrollWidth*target.x/W;
     if(x<host.scrollLeft+38 || x>host.scrollLeft+host.clientWidth-38)

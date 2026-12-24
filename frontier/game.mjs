@@ -776,5 +776,6 @@ function frame(now) {
 }
 size();
 solo();
+window.addEventListener('hashchange',()=>{ if(location.hash==='#empire') strategic(); });
 if(location.hash==='#empire') strategic();
 requestAnimationFrame(frame);

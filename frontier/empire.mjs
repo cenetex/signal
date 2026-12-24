@@ -159,6 +159,14 @@ function apply(g,i,cmd) {
   const {type,id,key}=cmd, e=g.empires[i],s=g.stars[id]
   if(!alive(g,i)) return 'No colonies left'
   if(['war','peace','gift','trade','alliance'].includes(type)) return diplomacy(g,e,id,type)
+  if(type==='buy' || type==='sell') {
+    const buy=type==='buy'
+    if(buy && e.credits<30) return 'Needs 30 credits'
+    if(!buy && e.metal<10) return 'Needs 10 metal'
+    e.credits+=buy?-30:15
+    e.metal+=buy?10:-10
+    return null
+  }
   if(type==='research') {
     if(!Object.hasOwn(techs,key)) return 'Unknown research'
     const [name,cost,pre]=techs[key]
@@ -256,6 +264,7 @@ function arrive(g,f) {
 }
 
 function advance(g) {
+  const lastOrder=g.log[0]
   const random=rng((g.seed+g.turn*131071)>>>0)
   // The human commits orders first. Rotate rival priority across borders.
   const order=[1,2,3]
@@ -308,6 +317,9 @@ function advance(g) {
     e.transmit=sites>=4 && has(e,'ascension') ? (e.transmit||0)+1 : 0
     if(e.transmit) report(g,e.name+' is broadcasting from four relics. '+e.transmit+' / 3 turns.')
   }
+  // Include rival orders made before the clock advanced in the briefing.
+  const cutoff=g.log.indexOf(lastOrder)
+  g.briefing=g.log.slice(0,cutoff<0?g.log.length:cutoff)
   if(g.stars[g.location].owner!==0){g.location=0; g.sortie=null}
 }
 

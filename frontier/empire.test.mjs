@@ -219,3 +219,26 @@ test('territory, diplomacy, elimination and the turn limit resolve distinct endi
   assert.equal(timeout.outcome.reason,'Centennial score')
   assert.equal(timeout.outcome.winner,standings(timeout).sort((a,b)=>b.score-a.score)[0].id)
 })
+
+test('exchange respects both budgets and charges a spread',()=>{
+  const g=campaign(), e=g.empires[0]
+  order(g,'buy')
+  assert.deepEqual([e.metal,e.credits],[48,10])
+  assert.ok(command(g,{type:'buy'}))
+  for(let n=0;n<4;n++) order(g,'sell')
+  assert.ok(command(g,{type:'sell'}))
+  assert.deepEqual([e.metal,e.credits],[8,70])
+})
+
+test('briefing covers rival orders and completed works without repeating old dispatches',()=>{
+  const g=campaign()
+  order(g,'survey',1) // Watch the approaches to Meridian.
+  order(g,'build',0,'farm')
+  turns(g,1)
+  assert.ok(g.briefing.some(r=>r.text.includes('Meridian Combine settled')))
+  assert.ok(!g.briefing.some(r=>r.text.includes('first three')))
+  turns(g,1)
+  assert.ok(g.briefing.some(r=>r.star===0 && r.text.includes('Hydroponics')))
+  turns(g,1)
+  assert.ok(!g.briefing.some(r=>r.text.includes('Hydroponics')))
+})

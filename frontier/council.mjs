@@ -1,4 +1,4 @@
-import { drawAtlas } from './atlas.mjs'
+import { drawAtlas, portrait } from './atlas.mjs'
 import { campaign, command, income, holdings, yieldAt, works, techs, growthCost, defence,
   strength, standings, surveyCost, duration, bounty, flightTime, flightReward } from './empire.mjs'
 
@@ -30,6 +30,7 @@ const panel=(title,eyebrow='')=>{
   return box
 }
 const detail=t=>el('p','',t)
+const count=(n,noun)=>n+' '+noun+(n===1?'':'s')
 const delta=n=>(n>=0?'+':'')+n
 const summary=s=>'Metal '+s.metal+'  ·  Growth '+s.growth+'  ·  Science '+s.science
 const status=(s,g)=>g.empires[s.owner]?.name ?? 'Free system'
@@ -50,6 +51,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     paint()
   }
   function pick(id) {
+    content.scrollTop=0
     selected=id
     page='Galaxy'
     message=confirm=''
@@ -59,7 +61,12 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     const reason=command(g,cmd)
     message=reason || ok
     if(!reason){
-      if(cmd.type==='end') message=g.log.find(entry=>entry.turn===g.turn)?.text || 'Turn '+g.turn+' · Production collected'
+      if(cmd.type==='end'){
+        const threat=g.fleets.find(f=>f.owner && g.stars[f.to].owner===0 && g.relations[0][f.owner].status==='war')
+        message=threat ? threat.ships+' hostile ships approaching '+g.stars[threat.to].name+' · '+threat.eta+'T'
+          : g.briefing.find(r=>/War declared| fell to | held by |broadcasting/.test(r.text))?.text
+            || g.briefing[0]?.text || 'Turn '+g.turn+' · Production collected'
+      }
       if(cmd.type==='send' || cmd.type==='end') source=null
       if(g.outcome) page='Legacy'
       if(!save()) message='Storage unavailable. Keep this tab open.'
@@ -88,7 +95,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     const e=captain()
     if(s.queue){
       const k=s.queue.key
-      box.append(group(line(works[k][0]+' · '+s.queue.left+' turns','xgold'),
+      box.append(group(line(works[k][0]+' · '+count(s.queue.left,'turn'),'xgold'),
         order('Cancel +'+Math.floor(works[k][1]*0.75)+' M',{type:'cancel',id:s.id},'Construction cancelled')))
     } else {
       const grid=line('','xbuild')
@@ -112,7 +119,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
   function movement(box,s) {
     const from=g.stars[source], e=captain()
     if(!from || from.owner!==0) {source=null;return}
-    box.append(group(line('From '+from.name+' · '+from.ships+' ships','xgold'),button('Cancel',()=>{source=null;pick(selected)})))
+    box.append(group(line('From '+from.name+' · '+count(from.ships,'ship')+'','xgold'),button('Cancel',()=>{source=null;pick(selected)})))
     if(!from.links.includes(s.id)) {
       box.append(detail('Choose a connected colony. One ship must stay on guard.'))
       box.append(group(...from.links.map(id=>button(g.stars[id].name,()=>pick(id)))))
@@ -131,7 +138,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     slider.oninput=()=>{
       const power=slider.value*strength(e)
       forecast.textContent='ETA '+flightTime(from,s,e)+'T · '+power+' power'+(s.owner?' vs '+defence(s,g.empires[s.owner])+' defence now':'')
-      go.textContent=(s.owner?'Attack':'Transfer')+' · '+slider.value+' ships'
+      go.textContent=(s.owner?'Attack':'Transfer')+' · '+count(Number(slider.value),'ship')+''
     }
     slider.oninput()
     box.append(slider,forecast,go)
@@ -139,6 +146,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
   function inspector(s){
     const e=captain(), adjacent=s.links.some(id=>g.stars[id].owner===0)
     const box=panel(s.name,status(s,g)+'   /   '+(s.known===2?s.type:'Signal detected'))
+    if(s.known===2) box.prepend(portrait(s))
     if(source!=null) movement(box,s)
     if(s.known===1){
       const cost=surveyCost(g,0,s)
@@ -160,7 +168,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
         order(!adjacent?'Needs an adjacent colony':e.ready>g.turn?'Charter ready on turn '+e.ready:'Colonize · 18 M  12 CR',
           {type:'colonize',id:s.id},'Founded '+s.name,!adjacent||e.ready>g.turn||e.metal<18||e.credits<12,'xprimary'))
     } else {
-      box.append(line(s.pop+' pop   ·   '+s.ships+' ships   ·   '+defence(s,g.empires[s.owner])+' defence','xmeta'))
+      box.append(line(s.pop+' pop   ·   '+count(s.ships,'ship')+'   ·   '+defence(s,g.empires[s.owner])+' defence','xmeta'))
       if(s.owner===0) {
         const y=yieldAt(s,e)
         box.append(detail(summary(y)+' · '+delta(y.credits)+' CR'))
@@ -173,14 +181,14 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
         box.append(detail('Relations · '+g.relations[0][s.owner].status),button('Open Council',()=>change('Council')))
       }
     }
-    box.append(line('Connected systems','xcap'),group(...s.links.map(id=>button(g.stars[id].name,()=>pick(id)))))
+    if(source==null && !(s.id===0 && e.surveyed===0)) box.append(line('Connected systems','xcap'),group(...s.links.map(id=>button(g.stars[id].name,()=>pick(id)))))
     return box
   }
   function galaxyView(){
     const layout=line('','xlayout'), left=line('','xleft'), side=line('','xside')
     const e=captain()
     const tip=source!=null?'Pick the next system for your fleet.':e.surveyed===0?
-      'Select a pulsing star next to Prospect. Survey it to reveal its resources.':
+      'Survey a star linked to Prospect for 5 credits to reveal its resources.':
       holdings(g,0).length===1?'Choose a surveyed neighbour to found your second colony.':
       '◆ Relic    ▲ Ships    ▷ Tug    ·    Select a system to give orders.'
     left.append(line(tip,'xtip'),map)
@@ -189,7 +197,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     }))
     left.append(key)
     side.append(inspector(g.stars[selected]))
-    if(g.turn===1 && selected===0 && source==null) {
+    if(e.surveyed===0 && selected===0 && source==null) {
       const box=panel('First contact','Survey a neighbour')
       box.append(group(...g.stars[0].links.map(id=>button(g.stars[id].name,()=>pick(id),'xsub'))))
       side.prepend(box)
@@ -200,10 +208,13 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
   }
   function colonies(deck){
     const e=captain()
+    deck.append(group(line('Exchange','xcap'),
+      order('Buy 10 metal · 30 CR',{type:'buy'},'Bought 10 metal',e.credits<30,'xsub'),
+      order('Sell 10 metal · 15 CR',{type:'sell'},'Sold 10 metal',e.metal<10)))
     deck.append(detail('Focus adds 2 metal or science at a cost of 2 growth. Develop builds infrastructure. Defend builds a bastion, shipyard, then ships. Governors spend at turn end, leaving 18 metal in reserve.'))
     const list=line('','xgrid')
     for(const s of holdings(g,0)){
-      const box=panel(s.name,s.type+' · '+s.ships+' ships')
+      const box=panel(s.name,s.type+' · '+count(s.ships,'ship')+'')
       const y=yieldAt(s,e)
       box.append(detail(summary(y)+' · '+delta(y.credits)+' CR'),
         line(s.pop+' population · '+(s.pop===10?'Full':s.growth+' / '+growthCost(s)+' growth'),'xmeta'))
@@ -219,10 +230,10 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     const active=g.fleets.filter(f=>!f.owner || g.stars[f.to].owner===0 || (g.stars[f.from].known===2 && g.stars[f.to].known===2))
     deck.append(detail('Orders cross one lane at a time. Reinforcements land first. Attack power must exceed defence to capture a colony. Ties favour the defender. One ship stays behind.'))
     if(!active.length) deck.append(line('No visible fleets in transit','xgold'))
-    for(const f of active) deck.append(button(g.empires[f.owner].name+' · '+f.ships+' ships · '+(g.stars[f.from].known?g.stars[f.from].name:'Unknown')+' → '+g.stars[f.to].name+' · '+f.eta+'T',()=>pick(f.to),f.owner?'xdanger':'xsub'))
+    for(const f of active) deck.append(button(g.empires[f.owner].name+' · '+count(f.ships,'ship')+' · '+(g.stars[f.from].known?g.stars[f.from].name:'Unknown')+' → '+g.stars[f.to].name+' · '+f.eta+'T',()=>pick(f.to),f.owner?'xdanger':'xsub'))
     deck.append(line('Garrisons   /   '+strength(captain())+' power per ship','xcap'))
     for(const s of holdings(g,0)) deck.append(group(button(s.name,()=>pick(s.id)),
-      line(s.ships+' ships · '+defence(s,captain())+' defence','xmeta'),
+      line(count(s.ships,'ship')+' · '+defence(s,captain())+' defence','xmeta'),
       button('Move fleet',()=>{source=s.id;pick(s.id)},'xsub',s.ships<2||!!g.outcome)))
   }
   function research(deck){
@@ -249,7 +260,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
       const id=e.id, r=g.relations[0][id], rank=ranks[id]
       const box=panel(e.name,rank.worlds?r.status+'   /   '+r.trust+' trust':'Eliminated')
       box.style.borderTopColor=e.color
-      box.append(detail(e.style),line(rank.worlds+' worlds · '+rank.ships+' ships · '+rank.relics+' relics','xmeta'))
+      box.append(detail(e.style),line(rank.worlds+' worlds · '+count(rank.ships,'ship')+' · '+rank.relics+' relics','xmeta'))
       if(rank.worlds){
         if(r.status!=='war'){
           box.append(order('Grant 20 CR · +12 trust',{type:'gift',id},'Grant delivered',r.gift===g.turn||captain().credits<20||r.trust>=100))
@@ -282,7 +293,7 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     for (const row of ranks.sort((a,b)=>b.score-a.score)) {
       const e=g.empires[row.id],name=line(e.name+'   '+row.score,'xcap')
       name.style.color=e.color
-      scores.append(name,detail(row.worlds+' systems · '+row.ships+' ships · '+row.relics+' relics'))
+      scores.append(name,detail(row.worlds+' systems · '+count(row.ships,'ship')+' · '+row.relics+' relics'))
     }
     const log=panel('Dispatches','Sector history')
     for(const item of g.log) log.append(detail('T'+item.turn+'   '+item.text))
@@ -307,14 +318,29 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
   }
   function paint(){
     const e=captain(), rates=income(g,0)
-    const cells=Object.keys(rates).map(k=>{
+    const cells=['metal','credits','science'].map(k=>{
       const cell=line(k,'xstat')
       cell.append(el('b','',e[k]),el('span','',delta(rates[k])))
       return cell
     })
-    top.replaceChildren(line('SIGNAL','xbrand'),...cells,button('Flight ↗',()=>dialog.close(),'xsub'))
+    const flight=button('Flight ↗',()=>dialog.close(),'xsub')
+    top.replaceChildren(line('SIGNAL','xbrand'),...cells,flight)
+    if(g.location) top.append(button('Prospect ↗',()=>fly(0)))
     tabs.replaceChildren(...pages.map(label=>button(label,()=>change(label),label===page?'xactive':'')))
-    if(page==='Galaxy') galaxyView()
+    if(page==='Report'){
+      const deck=line('','xdeck')
+      deck.append(el('h2','','Turn '+g.turn+' briefing'))
+      const incoming=g.fleets.filter(f=>f.owner && g.stars[f.to].owner===0 && g.relations[0][f.owner].status==='war')
+      for(const f of incoming) deck.append(button(g.empires[f.owner].name+' · '+count(f.ships,'ship')+' approaching '+g.stars[f.to].name+' · ETA '+f.eta+'T',()=>pick(f.to),'xdanger'))
+      const events=g.briefing??g.log.filter(r=>r.turn===g.turn)
+      for(const item of events) deck.append(item.star==null?detail(item.text):button(item.text,()=>pick(item.star)))
+      if(!events.length) deck.append(detail(g.turn===1?g.log.at(-1).text:'Production collected. No new dispatches.'))
+      deck.append(line('Colony charters','xcap'),detail(e.ready>g.turn?'Next charter on turn '+e.ready:'Available now · 18 metal, 12 credits'),
+        line('Construction','xcap'))
+      for(const s of holdings(g,0)) deck.append(button(s.name+' · '+(s.queue?works[s.queue.key][0]+' · '+s.queue.left+'T':'Idle'),()=>pick(s.id)))
+      content.replaceChildren(deck)
+    }
+    else if(page==='Galaxy') galaxyView()
     else {
       const deck=line('','xdeck')
       deck.append(el('h2','',page))
@@ -324,7 +350,9 @@ export function openCouncil(dialog,start,{save,fly,restart}) {
     feedback.textContent=g.outcome?g.outcome.reason:message||g.log[0].text
     const next=button(g.outcome?'Results':'End turn  →',()=>g.outcome?change('Legacy'):act({type:'end'}),'xprimary')
     next.id='endTurn'
-    footer.replaceChildren(line('TURN '+String(g.turn).padStart(2,'0'),'xturn'),feedback,next)
+    const turn=button('TURN '+String(g.turn).padStart(2,'0')+' ▤',()=>change(page==='Report'?'Galaxy':'Report'),'xturn')
+    turn.title='Turn briefing'
+    footer.replaceChildren(turn,feedback,next)
   }
   paint()
 }

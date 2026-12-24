@@ -176,7 +176,9 @@ button:disabled{opacity:.55;cursor:default}
 .xleft>.xrow{padding:8px 16px;gap:8px 15px;justify-content:center}
 .xkey{font-size:11px}
 .xside{border-left:1px solid var(--edge);background:#0c1929}
-.xside .xcard{border:0;border-radius:0;background:none;border-bottom:1px solid var(--edge)}
+.xportrait{position:absolute;right:10px;top:2px;width:75px;pointer-events:none}
+.xportrait~h3,.xportrait+.xcap{padding-right:62px}
+.xside .xcard{position:relative;border:0;border-radius:0;background:none;border-bottom:1px solid var(--edge)}
 .xcard,.xdeck{display:flex;flex-direction:column;gap:12px}
 .xdeck{padding:clamp(15px,2vw,30px);max-width:1300px;margin:auto}
 .xgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;align-items:start}
@@ -212,7 +214,10 @@ button:disabled{opacity:.55;cursor:default}
   .xstat b{display:block;margin:3px 4px 0 0;font-size:14px}
   .xstat span{float:right;margin-top:-15px;margin-left:34px;font-size:10px}
   .xtabs{padding:0}
-  #empire .xtabs button{padding:10px 11px;font-size:11px}
+  #empire .xtabs button{flex:auto;padding:10px 2px;letter-spacing:0;font-size:clamp(9px,2.8vw,12px)}
+  #empire .xtop button,#empire .xturn{padding-inline:6px;font-size:11px}
+  .xportrait{width:66px}
+  .xmap{overscroll-behavior-y:auto}
   .xtip{font-size:12px;padding:8px 12px}
   .xnotice{font-size:10.5px;max-height:60px;overflow:auto}
   #empire button.xprimary{padding-inline:12px}
@@ -222,3 +227,11 @@ button:disabled{opacity:.55;cursor:default}
 .expedition #crew,.expedition #chart,.expedition #fitting{display:none}
 .expedition #route{width:auto;min-height:34px;padding:8px 12px}
 .expedition #route div{gap:16px}
+
+@media(max-width:419px){
+  .xstat span{margin:0;float:none;font-size:10px}
+  .xstat b{display:inline-block;margin-right:2px}
+  .xstat{width:15vw}
+  .xstat{display:grid;grid-template-columns:auto 1fr;align-items:baseline}.xstat b{grid-column:1}
+  #empire .xtop button{padding:5px;font-size:10px}
+}

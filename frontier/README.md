@@ -59,3 +59,17 @@ Simulation advances at 60 Hz. The server accepts controls, coalesces movement, p
 Run `node --test frontier/*.test.mjs` for simulation and server coverage. The browser lane runs `tests/frontier.spec.ts` against a disposable server, exercising the controls, survey records, route switching, offline edition and transitions between solo and shared flight.
 
 The expedition spans three relays and two fixed outposts. Trade continues after construction. This sector does not import the original campaign, station currency zones, construction catalogue, signed cargo history or production network.
+
+## Empire
+
+Open [Empire](http://127.0.0.1:8787/#empire) or press **X** in solo flight. Time in the cockpit stops while you issue orders. Only **End turn** advances the map. Click the turn number to review incoming ships, dispatches, charter availability and production. **Legacy** shows scores, victory conditions, recent history and a new campaign option. Replace the strategy save with a new seed to change the map. Your Prospect flight survives.
+
+- **Explore.** The first chart has 32 systems. Survey Tarn for 5 credits. A deep scan costs 10 more. Each survey reveals new contacts. Settle a transmitter world to recover metal, science or ships.
+- **Expand.** A charter costs 18 metal plus 12 credits. You need an adjacent colony. Another charter becomes available three turns later. Develop grows infrastructure automatically. Defend prioritizes bastions, shipyards and squadrons.
+- **Exploit.** Specialize worlds, trade metal on the exchange, invest in nine discoveries. Trade agreements earn credits. Alliances add science. A grant improves trust. Truces delay declarations of war.
+- **Fight.** Choose Move fleet at a colony. Select a connected, surveyed destination. Set the ship count. Reinforcements land before attacks. Waves from the same empire combine. Combat resolves automatically. Exceed the defending power to capture the world.
+- **Fly.** Launch from a colony to mine its belt. Hold Space on the starting rock. Use S from rest to reverse through the dock. The first delivery per turn funds the empire. Press X to resume command. Flight resumes the current tug. Prospect returns to the original campaign, leaving the colony belt behind.
+
+Win by holding 16 systems, eliminating all rivals, uniting eight colonies with alliances across all surviving powers (at least two rivals), broadcasting from four relics for three turns after Ascension, or leading the score at turn 100. Losing the final colony ends your campaign.
+
+Empire saves locally in the current browser. Crew flight and the short mail route use separate worlds. Both remain independent of strategic orders.
