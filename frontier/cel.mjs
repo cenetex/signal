@@ -34,7 +34,7 @@ export function model(build) {
   build({set,box});
   const faces = [];
   for (const {x,y,z,material} of cells.values()) {
-    const ramp = swatches[material];
+    const ramp = Array.isArray(material) ? material : swatches[material];
     if (!ramp) throw Error('Unknown voxel material '+material);
     for (let f=0;f<6;f++) {
       const [dx,dy,dz] = directions[f];

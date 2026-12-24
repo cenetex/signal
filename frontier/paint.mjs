@@ -2,6 +2,7 @@
 // sim coordinates never enter a cache key. No simulation state is modified.
 import { model, project } from './cel.mjs';
 import { tug as hull, cargo as load } from './hulls.mjs';
+import { globe, rings } from './orbit.mjs';
 import { ring, outpost } from './harbours.mjs';
 import { voxel } from './voxel.mjs';
 import { cutting, fracture } from './ejecta.mjs';
@@ -90,10 +91,12 @@ function clouds(c, size) {
       const band = Math.sin((u+v-0.5 + f*0.28) * Math.PI);
       const dust = Math.pow(1-band*band, 3) * (0.65+f) + 0.11;
       const cold = noise(u*4, v*4, 4);
-      const grainY = grain()*3;
-      pixels.data[p] = 4 + dust*(20-cold*17) + grainY;
-      pixels.data[p+1] = 9 + dust*(11+cold*26) + grainY;
-      pixels.data[p+2] = 20 + dust*(43+cold*5) + grainY;
+      // Band the nebula into low-contrast, stepped banks.
+      const grainY = grain()*1.8;
+      const bank = Math.round(dust*10)/10;
+      pixels.data[p] = 4 + bank*(20-cold*17) + grainY;
+      pixels.data[p+1] = 9 + bank*(11+cold*26) + grainY;
+      pixels.data[p+2] = 20 + bank*(43+cold*5) + grainY;
       pixels.data[p+3] = 255;
     }
   }
@@ -118,28 +121,14 @@ function stars(c, size, far) {
   c.globalAlpha = 1;
 }
 
-function moon(c, size) {
-  const pixels = c.createImageData(size, size);
-  for (let y = 0, p = 0; y < size; y++) {
-    for (let x = 0; x < size; x++, p+=4) {
-      const u = (x-size/2)/(size*0.44), v = (y-size/2)/(size*0.44);
-      const d = Math.hypot(u,v);
-      if (d > 1.12) continue;
-      const z = Math.sqrt(Math.max(0, 1-d*d));
-      const light = (-u*0.55-v*0.68);
-      let highlight = Math.max(0, light-z);
-      let cloud = 0;
-      for (let n = 8; n <= 128; n *= 2)
-        cloud += noise((u+v*0.25+z*0.15)*n, (v-u*0.25+z*0.2)*n, 256) * 8/n;
-      highlight *= 0.32 + (cloud ** 3)*0.4;
-      const rim = Math.exp(-Math.abs(1-d)*70) * Math.max(0,light);
-      pixels.data[p] = 5+highlight*35+rim*83;
-      pixels.data[p+1] = 12+highlight*67+rim*147;
-      pixels.data[p+2] = 24+highlight*91+rim*185;
-      pixels.data[p+3] = d <= 1 ? 255 : rim*245;
-    }
-  }
-  c.putImageData(pixels, 0, 0);
+function planet(c, size, moon) {
+  c.translate(size/2,size/2);
+  const radius=size/(moon ? 2.5 : 3.6);
+  c.scale(radius,radius);
+  aura(c,-0.37,-0.58,1.04,moon ? '#bd5947' : '#4a9bff',0.48);
+  if (!moon) rings(c,false);
+  project(c,model(v=>globe(v,moon)),0.22,moon ? 1/9.5 : 1/19.5);
+  if (!moon) rings(c,true);
 }
 
 function sky(c, {width:w, height:h, x, y, zoom}) {
@@ -153,8 +142,15 @@ function sky(c, {width:w, height:h, x, y, zoom}) {
   layer(tile('cloud', 512, clouds), 1540, 0.02);
   layer(tile('far', 1024, (g,n) => stars(g,n,true)), 800, 0.075);
   layer(tile('stars', 1024, (g,n) => stars(g,n,false)), 960, 0.16);
-  const size = Math.min(w*0.7, h*0.62, 670);
-  c.drawImage(tile('moon', 512, moon), w*0.88-size*0.5-x*0.066, h*0.92-size*0.5-y*0.066, size, size);
+  const size = Math.min(w*1.06,h*0.95,1050);
+  const small = Math.min(146,w*0.19,h*0.17);
+  c.save();
+  c.globalAlpha=0.76;
+  c.drawImage(tile('moon',192,(g,n)=>planet(g,n,true)),
+    w*0.19-small/2-x*0.023,h*0.21-small/2-y*0.023,small,small);
+  c.drawImage(tile('giant',880,(g,n)=>planet(g,n,false)),
+    w*0.91-size/2-x*0.066,h*0.845-size/2-y*0.066,size,size);
+  c.restore();
   layer(tile('outerBelt',960,(g,n)=>belt(g,n,false)),940,0.24);
   layer(tile('innerBelt',1024,(g,n)=>belt(g,n,true)),1150,0.46);
   // Near dust helps a pilot judge drift, even in a sparsely populated lane.
