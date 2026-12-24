@@ -1,0 +1,142 @@
+// A sailing belongs to an edge and a clock slot. Opening the chart or
+// cancelling a berth never rerolls the manifest or the reception.
+import { rng } from './galaxy.mjs'
+
+export const WATCH=2400, RADIUS=245
+const PERIOD=18*60, BUBBLE=300
+const names=['Dormouse','Albatross','Cathedral','Horizon','Peregrine','Citadel']
+export function sailing(g,to,p) {
+  const home=g.stars[g.location], next=g.stars[to]
+  const lane=home.links.indexOf(to)
+  if(lane<0 || !next) return {reason:'No direct line'}
+  const clock=g.clock||0
+  const offset=(7+lane*4+home.id%4)*60
+  const depart=clock+PERIOD-((clock+PERIOD-offset)%PERIOD)
+  const seed=(g.seed+home.id*1009+to*571+depart*17)>>>0
+  const random=rng(seed)
+  const size=(home.id+lane+1)%3
+  const capacity=48<<size
+  const seats=Math.round(capacity*(0.42+random()*0.38))
+  const loaded=Math.min(capacity,seats+Math.round((home.stock+next.stock)/2))
+  const flag=home.owner||next.owner
+  const reason=g.voyage?'Already booked':p.respawn?'Await recovery':p.tow?'Deliver or release the tow first':''
+  return {name:names[size+3*(to%2)],capacity,loaded,seed,depart,flag,
+    color:g.empires[flag].color,reason,seconds:Math.ceil((depart-clock)/60)}
+}
+
+export function reserve(g,to,p) {
+  if(to===null && g.voyage?.phase==='waiting') {
+    g.voyage=null
+    return true
+  }
+  const ticket=sailing(g,to,p)
+  if(ticket.reason) return false
+  g.voyage={...ticket,from:g.location,to,x:0,y:0,r:75,progress:0,phase:'waiting',
+    raiders:[],patrol:g.stars[g.location].patrol,side:1,repelled:0,lost:0,shot:null}
+  return true
+}
+
+export function dockable(p) {
+  return !p.tow && !p.respawn && Math.hypot(p.x,p.y)<=RADIUS
+}
+
+function drop(g,v) {
+  const port=g.stars[v.to]
+  v.patrol=port.patrol
+  v.phase='arrival'
+  v.elapsed=0
+  v.progress=0
+  const roll=rng(v.seed^0xa7cd0341)
+  // Patrols reduce the published risk. Use exactly that risk on emergence.
+  if(roll()*100>=port.danger) return
+  const count=2+Math.floor(port.danger/30)
+  for(let i=0;i<count;i++){
+    const side=i%2 ? -1:1
+    const y=(roll()<0.5?-1:1)*(300+roll()*140)
+    const x=side*(940+roll()*60)
+    v.raiders.push({x,y,side,ox:x,oy:y,hit:0,hp:48,deadline:260+i*61})
+  }
+}
+
+// A and D select a broadside. Holding the cutter intercepts the nearest
+// boarder on that side. Each flight has its own visible closing time.
+function intercept(v,input) {
+  if(input.turn) v.side=Math.sign(input.turn)
+  if(v.shot && --v.shot.life<=0) v.shot=null
+  const target=v.raiders.find(r=>r.side===v.side)
+  if(input.action && target) {
+    target.hit=1
+    target.hp--
+    if(!v.shot || v.shot.life<3) v.shot={x:target.x,y:target.y,life:6,side:v.side}
+  }
+  for(const r of v.raiders){
+    const f=Math.min(1,v.elapsed/r.deadline)
+    r.x=r.ox*(1-f)+r.side*400*f
+    r.y=r.oy*(1-f)+Math.sign(r.oy)*115*f
+    r.hit=Math.max(0,r.hit-0.09)
+    if(r.hp<=0) v.repelled++
+    else if(f===1) {
+      const lost=Math.min(v.loaded-1,Math.max(2,Math.ceil(v.capacity/25)))
+      v.loaded-=lost
+      v.lost+=lost
+    }
+  }
+  v.raiders=v.raiders.filter(r=>r.hp>0 && v.elapsed<r.deadline)
+}
+
+// Called once per 60 Hz step. The host swaps belts only on the drop event.
+// A player can miss a ship, but is never stranded for lack of money.
+export function passage(g,p,input) {
+  g.clock=(g.clock||0)+1
+  const v=g.voyage
+  if(!v) return
+  if(v.phase==='waiting'){
+    if(input.action && dockable(p)) {
+      v.phase='aboard'
+      v.boarded=g.clock
+    } else if(g.clock>=v.depart){
+      Object.assign(v,sailing(g,v.to,p),{reason:''})
+      return 'missed'
+    } else return
+  }
+  if(v.phase==='aboard'){
+    v.progress=(g.clock-v.boarded)/Math.max(1,v.depart-v.boarded)
+    if(g.clock<v.depart) return
+    v.phase='warp'
+    v.progress=0
+    return 'depart'
+  }
+  if(v.phase==='warp'){
+    v.progress=(g.clock-v.depart)/BUBBLE
+    if(g.clock<v.depart+BUBBLE) return
+    drop(g,v)
+    return 'drop'
+  }
+  v.elapsed++
+  v.progress=Math.min(1,v.elapsed/180)
+  if(v.raiders.length) {
+    intercept(v,input)
+    if(!v.raiders.length) v.clearAt=v.elapsed+75
+  }
+  if(v.elapsed>=(v.clearAt||195) && !v.raiders.length) return 'release'
+}
+
+export function forecast(g,p,touch) {
+  const v=g.voyage, dest=g.stars[v.to], seconds=Math.max(0,Math.ceil((v.depart-g.clock)/60))
+  const out=(title,hint,verb,goal=null)=>({title,hint,verb,goal,radio:{
+    name:v.name.toUpperCase(),frequency:v.loaded+' / '+v.capacity+' BERTHS',
+    quote:dest.name+' · '+(dest.patrol?dest.patrol+' patrol ships':'No patrol')+' · '+dest.danger+'% ambush risk'
+  }})
+  const key=touch?'Board':'Space'
+  if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
+    dockable(p)?'Press '+key+' to dock. The carrier leaves on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
+  if(v.phase==='aboard') return out('Cast off in '+seconds+'s','Your tug is secured. Take the carrier’s guns on arrival.','Docked')
+  if(v.phase==='warp') return out('Alcubierre transit · '+dest.name,'On emergence, '+(touch?'tap left or right, hold Fire.':'select a side with A or D. Hold Space to fire.'),'Stand by')
+  if(v.raiders.length) {
+    const left=v.raiders.filter(r=>r.side===-1).length
+    return out('Ambush · '+left+' left · '+(v.raiders.length-left)+' right',
+      (v.side<0?'Left':'Right')+' battery ready. '+(touch?'Tap arrows to aim. Hold Fire.':'A or D to aim. Hold Space to fire.'),'Fire')
+  }
+  return out(dest.name+' · '+(v.lost?v.lost+' ships taken':'All clear'),
+    v.repelled?v.repelled+' attackers turned back. Releasing clamps.':'Releasing your tug into the belt.','Docked')
+}
