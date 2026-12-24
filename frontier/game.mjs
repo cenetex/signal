@@ -451,7 +451,7 @@ function guidance() {
   if (cargo)
     return choice(world.stations[0],'Tow the ore home',
       !world.delivered && dist(pilot,world.stations[0])>100 ?
-        (touch.matches?'Hold Brake from rest to reverse.':'Hold S from rest to reverse into Prospect.') : 'Fly through Prospect’s ring.','Throw');
+        (touch.matches?'Hold Reverse from rest. Release to stop.':'Hold S from rest. Release inside Prospect to stop.') : 'Fly through Prospect’s ring.','Throw');
   if (!contact && !coil && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
       [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE))
     return choice(null,'Refit available','Open your credit balance to fit a winch or shield.',contact?.kind==='rock'?'Mine':'Tow');
@@ -489,10 +489,10 @@ function hud(now,guide) {
   text('hint',express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
   const speed=Math.hypot(pilot.vx,pilot.vy);
   const engine=pilot.reverse?'REV':pilot.braking?(speed>0?'BRAKE':'HOLD'):pilot.boost?'BOOST':
-    pilot.thrust?'THRUST':speed>2?'DRIFT':pilot.turn?'TURN':'IDLE';
+    pilot.thrust?'THRUST':speed>0?'DRIFT':pilot.turn?'TURN':'IDLE';
   text('speed',Math.round(speed)+' m/s');
   text('drive',engine);
-  text('stop',pilot.reverse || (!pilot.braking && speed<=2) ? 'Reverse' : 'Brake');
+  text('stop',pilot.reverse || (!pilot.braking && speed===0) ? 'Reverse' : 'Brake');
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');

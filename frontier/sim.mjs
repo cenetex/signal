@@ -260,6 +260,8 @@ export function express(w, p) {
 // Y grows down on the canvas, so positive rotation is clockwise.
 export const TURN_RATE = 2.75
 export const BRAKE = 180
+// A short burst from the main engines arrests a backing manoeuvre.
+const REVERSE_STOP = 300 * 1.6
 function helm(p, input, speed) {
   p.turn = input.park ? 0 : limit((input.turn || 0) + 1, 2) - 1
   p.angle += p.turn * TURN_RATE * DT
@@ -270,21 +272,33 @@ function helm(p, input, speed) {
   const back = !!input.brake && !input.park
   // Only a fresh press from rest may start reverse. Keep the latch in
   // the snapshot so prediction and replay agree even across a full stop.
-  p.reverse = back && !throttle && (p.backHeld ? !!p.reverse : speed <= 2)
+  // Turning the hull around during a coast must preserve momentum.
+  p.stopping = !throttle && speed > 0 && !!(p.stopping || (p.reverse && !back))
+  p.reverse = back && !throttle && (p.backHeld ? !!p.reverse : speed === 0)
   p.backHeld = back
-  p.braking = !!input.park || (back && !throttle && !p.reverse)
+  p.braking = p.stopping || !!input.park || (back && !throttle && !p.reverse)
   p.thrust = throttle > 0
   p.boost = p.thrust && !!input.boost
   p.boostTime = p.boost ? Math.min(5, (p.boostTime || 0) + DT) : 0
   if (p.braking) {
-    const factor = speed > 0 ? Math.max(0, 1 - BRAKE * DT / speed) : 0
-    p.vx *= factor
-    p.vy *= factor
+    const impulse = (p.stopping ? REVERSE_STOP : BRAKE) * DT
+    if (speed <= impulse) {
+      p.vx = p.vy = 0
+      p.stopping = false
+      p.braking = !!input.park || back
+    } else {
+      const factor = 1 - impulse / speed
+      p.vx *= factor
+      p.vy *= factor
+    }
   } else if (throttle || p.reverse) {
     const boost = p.boost ? 1.6 + 0.4 * Math.exp(-3 * p.boostTime) : 1
     const accel = p.reverse ? -BRAKE : throttle * 300 * boost * (0.55 + 0.45 * p.signal)
     p.vx += Math.cos(p.angle) * accel * DT
     p.vy += Math.sin(p.angle) * accel * DT
+  } else if (speed < 0.5) {
+    // Match the instrument's zero reading at the tail of passive drag.
+    p.vx = p.vy = 0
   }
 }
 
@@ -626,7 +640,7 @@ function contact(w, p, a) {
   if (!p.hull) {
     p.respawn = 2
     p.beam = p.tow = null
-    p.thrust = p.boost = p.reverse = p.braking = false
+    p.thrust = p.boost = p.reverse = p.braking = p.stopping = false
     p.boostTime = p.turn = 0
     p.vx = p.vy = 0
     event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown ferrite', p, angle, 1, source)

@@ -65,6 +65,8 @@ for (const phone of [false,true]) {
     await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
     if (phone) await page.mouse.up();
     else await page.keyboard.up('s');
+    await expect(page.locator('#drive')).toHaveText('IDLE');
+    await expect(page.locator('#speed')).toHaveText('0 m/s');
     await page.locator('#menu').click();
     await expect(page.locator('#log')).toContainText('1 load refined');
     await page.locator('#join').click();

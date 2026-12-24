@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Press S again from rest to reverse. Hold Space to mine."></canvas>
+<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine."></canvas>
 <header>
   <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small>BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
@@ -75,7 +75,7 @@
   <h2 id="briefing">Bring the corridor back.</h2>
   <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
-  <p>The winged circle shows your drift. Hold <b>S</b> to brake along that path. Release at a stop, then press again to reverse. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
+  <p>The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
   <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>

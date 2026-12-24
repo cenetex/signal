@@ -84,3 +84,53 @@ test('the camera stays put on short burns, follows a run, then resets on respawn
     assert.equal(camera.x,0)
   }
 })
+
+test('releasing reverse stops the first delivery within reach of the coil',()=>{
+  const w=createWorld(), p=addPlayer(w,'test','Pilot')
+  const run=(n,input)=>{ for(let i=0;i<n;i++) step(w,{test:input}) }
+  run(80,{action:true})
+  run(96,{brake:true})
+  assert.equal(p.credits,12)
+  assert.ok(p.reverse && p.vx < -180)
+  const release=p.x
+  run(1,{})
+  assert.ok(!p.reverse && p.braking)
+  const copy=JSON.parse(JSON.stringify(w))
+  run(24,{})
+  for(let i=0;i<24;i++) step(copy)
+  assert.deepEqual(w,copy)
+  assert.ok(!p.vx && !p.vy && !p.braking)
+  assert.ok(release-p.x>0 && release-p.x<36)
+  const stopped=p.x
+  run(60,{})
+  assert.equal(p.x,stopped)
+  run(1,{action:true})
+  assert.equal(p.tow,w.rocks.find(a=>a.kind==='coil').id)
+})
+
+test('a reverse tap settles, while a new thrust command takes over immediately',()=>{
+  const {p,run}=trial()
+  run(6,{brake:true})
+  const x=p.x
+  run(3,{})
+  assert.equal(p.vx,0)
+  assert.ok(x-p.x<0.5)
+  run(18,{brake:true,turn:1})
+  run(1,{})
+  assert.ok(p.braking)
+  run(1,{thrust:1})
+  assert.ok(p.thrust && !p.braking && !p.stopping)
+  run(1,{})
+  assert.ok(!p.braking && p.vx<0)
+})
+
+test('a low-speed brake press stops without engaging reverse',()=>{
+  const {p,run}=trial()
+  p.vx=1
+  run(10,{brake:true})
+  assert.ok(!p.reverse && p.braking)
+  assert.equal(p.x,192)
+  run(1,{})
+  run(1,{brake:true})
+  assert.ok(p.reverse && p.vx<0)
+})
