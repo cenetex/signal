@@ -1,11 +1,12 @@
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
+import { flightInput, follow } from './flight.mjs';
 import { radio } from './audio.mjs';
 
 const $ = id => document.getElementById(id);
 const ctx = $('space').getContext('2d', { alpha:false });
-const panel = $('panel'), sound = radio(), keys = new Set();
+const panel = $('panel'), sound = radio(), keys = new Set(), buttons = new Map();
 const camera = {x:192,y:0,width:0,height:0,zoom:1};
 const touch = matchMedia('(pointer:coarse),(max-width:660px)');
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
@@ -17,7 +18,7 @@ let shortFlight = location.hash==='#post';
 const routeKey = () => 'signal.route.' + (crew ? 'crew' : shortFlight ? 'post' : 'solo');
 const saveKey = () => shortFlight ? 'signal.frontier.post.1' : 'signal.frontier.1';
 let world, id, pilot, socket, crew = false, ready = false, retry, seq, queue = [];
-let cursor = 0, until = 0, notice = '', impulse = null, held = false, tap = false, brake = false, stick = null;
+let cursor = 0, until = 0, notice = '', impulse = null, tap = false, stick = null;
 let frameTime = performance.now(), accumulator = 0, redrawAt = 0, saveAt = 0, resetAt = 0;
 function read(key, session=false) {
   try { return (session ? sessionStorage : localStorage).getItem(key); } catch { return null; }
@@ -52,8 +53,7 @@ function sync(next,pid) {
   id = pid;
   pilot = world.players.find(p => p.id === id);
   cursor = world.serial;
-  camera.x = pilot.x;
-  camera.y = pilot.y;
+  camera.reset = true;
   impulse = null;
   notice = '';
   ready = true;
@@ -151,10 +151,10 @@ function connect(attempt=0) {
   };
 }
 function release() {
-  held = tap = brake = false;
+  tap = false;
+  buttons.clear();
   keys.clear();
   stick = null;
-  $('pad').firstElementChild.style.transform = '';
 }
 function equipment() {
   const online = [...world.stations,...world.sites].find(s => s.online && dist(s,pilot)<=INTAKE);
@@ -365,38 +365,30 @@ document.addEventListener('visibilitychange',() => {
 });
 addEventListener('pointerdown',() => sound.unlock(),{passive:true});
 addEventListener('resize',size);
-for (const el of [$('pad'),$('space')]) {
-  el.onpointerdown = e => {
-    if (stick || e.button !== 0) return;
-    el.setPointerCapture(e.pointerId);
-    const rect = el.getBoundingClientRect();
-    stick = { id:e.pointerId, x:0,y:0, x0:el === $('pad') ? rect.left+rect.width/2 : e.clientX,
-      y0:el === $('pad') ? rect.top+rect.height/2 : e.clientY };
-    el.onpointermove(e);
-  };
-  el.onpointermove = e => {
-    if (stick?.id !== e.pointerId) return;
-    const x = e.clientX-stick.x0, y = e.clientY-stick.y0;
-    const d = Math.max(38,Math.hypot(x,y));
-    stick.x=x/d; stick.y=y/d;
-    $('pad').firstElementChild.style.transform = 'translate('+stick.x*30+'px,'+stick.y*30+'px)';
-  };
-  el.onlostpointercapture = e => {
-    if (stick?.id === e.pointerId) {
-      stick=null;
-      $('pad').firstElementChild.style.transform='';
-    }
-  };
-}
-for (const button of [$('tool'),$('stop')]) {
+// Independent pointers let one thumb steer while the other runs the engines.
+const surface = $('space');
+surface.onpointerdown = e => {
+  if (stick || e.button!==0) return;
+  surface.setPointerCapture(e.pointerId);
+  stick={id:e.pointerId,x:e.clientX,y:e.clientY};
+};
+surface.onpointermove = e => {
+  if (stick?.id!==e.pointerId) return;
+  const x=e.clientX-stick.x, y=e.clientY-stick.y;
+  stick.turn=Math.sign(x)*clamp((Math.abs(x)-9)/58,0,1);
+  stick.thrust=clamp((-y-9)/52,0,1);
+  stick.brake=y>22;
+};
+surface.onlostpointercapture = e => { if (stick?.id===e.pointerId) stick=null; };
+for (const button of $('touch').querySelectorAll('button')) {
   button.onpointerdown = e => {
+    if (e.button!==0 || buttons.has(button.id)) return;
     button.setPointerCapture(e.pointerId);
-    if (button === $('tool')) held = tap = true;
-    else brake = true;
+    buttons.set(button.id,e.pointerId);
+    if (button.id==='tool') tap=true;
   };
-  button.onlostpointercapture = () => {
-    if (button === $('tool')) held = false;
-    else brake = false;
+  button.onlostpointercapture = e => {
+    if (buttons.get(button.id)===e.pointerId) buttons.delete(button.id);
   };
 }
 function predict(input) {
@@ -408,12 +400,8 @@ function predict(input) {
 }
 function tick() {
   if (!ready || (!crew && panel.open)) return;
-  const down = (a,b) => Number(keys.has(a) || keys.has(b));
-  const x = stick?.x ?? down('KeyD','ArrowRight') - down('KeyA','ArrowLeft');
-  const y = stick?.y ?? down('KeyS','ArrowDown') - down('KeyW','ArrowUp');
-  const length = Math.max(1,Math.hypot(x,y));
-  const input = { x:x/length,y:y/length,action:tap || held || keys.has('Space'),
-    brake:brake || keys.has('ShiftLeft') || keys.has('ShiftRight') || panel.open };
+  const input = { ...flightInput(keys,buttons,stick), park:panel.open,
+    action:tap || buttons.has('tool') || keys.has('Space') };
   tap = false;
   if (pendingFit) { input.fit = pendingFit; pendingFit = undefined; }
   if (crew) {
@@ -435,7 +423,7 @@ function guidance() {
   const contact = target(world,pilot);
   const next = world.stations[world.stage+1];
   const key = touch.matches ? 'Mine' : 'Space';
-  const move = touch.matches ? 'Drag to fly' : 'Fly with WASD';
+  const move = touch.matches ? 'Turn, then thrust' : 'Turn with A/D, thrust with W';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
   if (pilot.respawn) return choice(null,'Hull lost','Back at Prospect in '+Math.ceil(pilot.respawn)+' s','Wait');
   const mail=postalRoute(world,pilot,route);
@@ -451,7 +439,9 @@ function guidance() {
   if (cargo?.kind === 'coil')
     return choice(next,'Light '+next.name,'Follow the arrow. Tow the coil through the ring.','Release');
   if (cargo)
-    return choice(world.stations[0],'Tow the ore home',move+' through Prospect’s ring.','Throw');
+    return choice(world.stations[0],'Tow the ore home',
+      !world.delivered && dist(pilot,world.stations[0])>100 ?
+        (touch.matches?'Hold Brake from rest to reverse.':'Hold S from rest to reverse into Prospect.') : 'Fly through Prospect’s ring.','Throw');
   if (!contact && !coil && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
       [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE))
     return choice(null,'Refit available','Open your credit balance to fit a winch or shield.',contact?.kind==='rock'?'Mine':'Tow');
@@ -487,6 +477,12 @@ function hud(now,guide) {
   text('sender',radio.name); text('frequency',radio.frequency); text('quote',radio.quote);
   text('objective',guide.title);
   text('hint',express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
+  const speed=Math.hypot(pilot.vx,pilot.vy);
+  const engine=pilot.reverse?'REV':pilot.braking?(speed>0?'BRAKE':'HOLD'):pilot.boost?'BOOST':
+    pilot.thrust?'THRUST':speed>2?'DRIFT':pilot.turn?'TURN':'IDLE';
+  text('speed',Math.round(speed)+' m/s');
+  text('drive',engine);
+  text('stop',pilot.reverse || (!pilot.braking && speed<=2) ? 'Reverse' : 'Brake');
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');
@@ -570,19 +566,23 @@ function chart(canvas,big) {
   if (big) text('log',world.stage+(world.stage===1 ? ' relay' : ' relays')+' online · '+world.delivered+
     (world.delivered===1 ? ' load' : ' loads')+' refined · '+pilot.credits+' CR');
 }
-function cues(goal) {
-  const {width:w,height:h,zoom:z} = camera;
-  const x = a=>w/2+(a.x-camera.x)*z, y = a=>h/2+(a.y-camera.y)*z;
+function cues(goal,view) {
+  const {width:w,height:h,zoom:z} = view;
+  const x = a=>w/2+(a.x-view.x)*z, y = a=>h/2+(a.y-view.y)*z;
   ctx.save();
   ctx.shadowBlur=5;ctx.shadowColor='#01050a';
   ctx.font = 'bold 11px ui-monospace, monospace';
   ctx.textAlign='center';
   if (goal) {
-    const dx = x(goal)-w/2, dy = y(goal)-h/2;
+    // Clip the ray from the ship, not the centre of the moving viewport.
+    const px=x(pilot), py=y(pilot), dx=x(goal)-px, dy=y(goal)-py;
     const angle = Math.atan2(dy,dx);
-    const margin = goal.r*z+18;
-    const bounds = Math.max(1, Math.abs(dx)/Math.max(55,w*.5-margin), Math.abs(dy)/Math.max(45,h*.5-116));
-    const xx = w/2+dx/bounds, yy = h/2+dy/bounds;
+    const margin = Math.min(w*0.21,goal.r*z+20);
+    const top = Math.min(h*0.24,116);
+    const bottom = touch.matches ? Math.min(h*0.3,180) : top;
+    const bounds = Math.max(1,Math.abs(dx)/Math.max(30,(dx>0?w-px:px)-margin),
+      Math.abs(dy)/Math.max(30,dy>0?h-py-bottom:py-top));
+    const xx = px+dx/bounds, yy = py+dy/bounds;
     const r = goal.r*z+10, color = goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;
     ctx.lineWidth=1.6;
@@ -607,6 +607,20 @@ function cues(goal) {
     }
     ctx.restore();
   }
+  // The small winged circle follows velocity even while the nose turns.
+  const speed=Math.hypot(pilot.vx,pilot.vy);
+  if (speed>12 && !pilot.respawn) {
+    const offset=pilot.r*z+17+Math.min(speed*0.19,66);
+    ctx.save();
+    ctx.translate(x(pilot)+pilot.vx/speed*offset,y(pilot)+pilot.vy/speed*offset);
+    ctx.globalAlpha=Math.min(0.92,(speed-12)/45);
+    ctx.strokeStyle=pilot.braking ? gold : mint;
+    ctx.lineWidth=1.6;
+    ctx.beginPath(); ctx.arc(0,0,4,0,Math.PI*2);
+    ctx.moveTo(-10,0); ctx.lineTo(-4,0); ctx.moveTo(4,0); ctx.lineTo(10,0);
+    ctx.moveTo(0,-4); ctx.lineTo(0,-8); ctx.stroke();
+    ctx.restore();
+  }
   const warning = hazard(world,pilot);
   if (warning) {
     ctx.lineWidth=3;ctx.strokeStyle=warning.lethal?red:gold;
@@ -626,15 +640,8 @@ function frame(now) {
   const {width:w,height:h} = camera;
   const scale = Math.min(2.25, w/700, h/445);
   const zoom = Math.max(.6,w<660 ? Math.min(w/453,h/500) : scale);
-  const k = 1-Math.exp(-elapsed*6);
   camera.zoom = zoom;
-  // Compose the opening approach so the entire refinery fits on a phone.
-  const reveal = Math.max(0,1-dist(pilot,{x:192,y:0})/190);
-  camera.x += (pilot.x+pilot.vx*.18-camera.x-(w<660 ? 40*reveal : 0))*k;
-  camera.y += (pilot.y+pilot.vy*.18+(touch.matches?h*.068/zoom:0)-camera.y)*k;
-  if (Math.hypot(camera.x-pilot.x,camera.y-pilot.y)>460) {
-    camera.x = pilot.x; camera.y = pilot.y;
-  }
+  follow(camera,pilot,elapsed,touch.matches);
   const view = {...camera};
   if (impulse) {
     const t = (now-impulse.at)/310;
@@ -646,7 +653,7 @@ function frame(now) {
   }
   paint(ctx,world,pilot,view,now/1000);
   const guide = guidance();
-  cues(guide.goal);
+  cues(guide.goal,view);
   if (now >= redrawAt) {
     hud(now,guide);
     sound.engine(ready && !panel.open && !document.hidden ? pilot : null);

@@ -54,12 +54,18 @@ for (const phone of [false,true]) {
     else await page.keyboard.up('Space');
     await page.reload();
     await expect(page.locator('#objective')).toHaveText('Tow the ore home');
-    await page.keyboard.down('a');
+    // The tug starts pointed away from home. A fresh brake from rest reverses.
+    if (phone) {
+      const stop = page.locator('#stop');
+      await expect(stop).toHaveText('Reverse');
+      await stop.hover();
+      await page.mouse.down();
+    } else await page.keyboard.down('s');
+    await expect(page.locator('#drive')).toHaveText('REV');
     await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
-    await page.keyboard.up('a');
-    await page.keyboard.down('Shift');
+    if (phone) await page.mouse.up();
+    else await page.keyboard.up('s');
     await page.locator('#menu').click();
-    await page.keyboard.up('Shift');
     await expect(page.locator('#log')).toContainText('1 load refined');
     await page.locator('#join').click();
     await expect(page.locator('#mode')).toHaveText(/^CREW [1-8]/);
@@ -133,4 +139,29 @@ test('Corridor Post resumes after the chart and keeps a separate solo save', asy
   await page.reload();
   await expect(page.locator('#objective')).toHaveText('Deliver to Farwatch');
   expect(errors).toEqual([]);
+});
+
+test('the helm turns in place, boosts, coasts, brakes and backs up', async ({page}) => {
+  await page.goto(url+'#post');
+  const drive=page.locator('#drive');
+  await expect(page.locator('#objective')).toHaveText('Take the letter');
+  await page.keyboard.down('ArrowLeft');
+  await expect(drive).toHaveText('TURN');
+  await page.keyboard.up('ArrowLeft');
+  await expect(page.locator('#speed')).toHaveText('0 m/s');
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('ArrowUp');
+  await expect(drive).toHaveText('BOOST');
+  await expect(page.locator('#speed')).not.toHaveText('0 m/s');
+  await page.keyboard.up('ArrowUp');
+  await page.keyboard.up('Shift');
+  await expect(drive).toHaveText('DRIFT');
+  await page.keyboard.down('ArrowDown');
+  await expect(drive).toHaveText('HOLD');
+  await expect(page.locator('#speed')).toHaveText('0 m/s');
+  await page.keyboard.up('ArrowDown');
+  await expect(drive).toHaveText('IDLE');
+  await page.keyboard.down('ArrowDown');
+  await expect(drive).toHaveText('REV');
+  await page.keyboard.up('ArrowDown');
 });

@@ -9,12 +9,13 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<canvas id="space" aria-label="Flight view. Use WASD or drag to fly. Hold Space to mine. Shift brakes."></canvas>
+<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Press S again from rest to reverse. Hold Space to mine."></canvas>
 <header>
   <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small>BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
     <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
     <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
+    <div id="motion"><span id="drive">IDLE</span><b id="speed">0 m/s</b></div>
     <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
   </div>
   <nav>
@@ -31,8 +32,17 @@
   <div id="hint"></div>
 </section>
 <button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
-<div id="controls"><kbd>WASD</kbd> Fly <kbd>SHIFT</kbd> Brake <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
-<div id="touch"><div id="pad" aria-label="Drag to fly"><i></i></div><button id="stop">Brake</button><button id="tool">Mine</button></div>
+<div id="controls"><kbd>A D</kbd> Turn <kbd>W</kbd> Thrust <kbd>SHIFT</kbd> Boost <kbd>S</kbd> Brake / Rev <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
+<div id="touch">
+  <div class="steering">
+    <button id="left" aria-label="Turn left">↶</button>
+    <button id="right" aria-label="Turn right">↷</button>
+  </div>
+  <div class="engines">
+    <button id="boost">Boost</button><button id="ahead">Thrust</button>
+    <button id="stop">Brake</button><button id="tool">Mine</button>
+  </div>
+</div>
 <dialog id="panel">
   <div class="row"><strong>SIGNAL &nbsp; / &nbsp; BROKEN CORRIDOR</strong><button id="close" aria-label="Resume flight">×</button></div>
   <div class="channels">
@@ -64,7 +74,8 @@
   <button id="chapter" class="contract"><b></b><span></span></button>
   <h2 id="briefing">Bring the corridor back.</h2>
   <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
-  <p><b>WASD</b>, arrows or drag to thrust. <b>Shift</b> to brake. Press the tool again to throw ore along your heading, or gently release a coil. Double red arcs warn of a lethal approach. Prospect repairs your hull.</p>
+  <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
+  <p>The winged circle shows your drift. Hold <b>S</b> to brake along that path. Release at a stop, then press again to reverse. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
   <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>

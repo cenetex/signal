@@ -16,8 +16,9 @@ This is a clean implementation of a playable sector, isolated from production sa
 
 Use Node 22 or newer with the repository dependencies installed. From the repository root run `node frontier/server.mjs`. Open http://127.0.0.1:8787/ in a browser. No compilation is required. The server uses the existing ws dependency. The solo client needs no packages.
 
-- Steer with WASD, arrow keys or a drag. Shift brakes. On touch, use the left pad with the right tool button.
-- Hold Space until the rock splits. Let go. The line stays attached. Tow the fragment through Prospect. Press again near the new coil. Carry it east to Cinder. Follow the edge marker to find the ring.
+- A/D turn the hull. W accelerates along the nose. Add Shift to boost. The arrow keys work too. Release thrust to coast. The winged circle follows your actual velocity. The camera lets you drift across the screen before it catches up.
+- Hold S to brake along your direction of travel. It holds at zero until you let go. Press S from rest to back up. On touch, turn with the left buttons. The Boost button includes thrust. A drag turns horizontally, adds thrust upward and brakes downward.
+- Hold Space until the rock splits. Let go. The line stays attached. From rest, hold S to reverse the fragment through Prospect. Press again near the new coil. Carry it east to Cinder. Follow the edge marker to find the ring.
 - A second press while towing throws ore in the direction of the nose. The cutting beam cannot hurt a ship. A coil casts off gently. A single amber arc warns of damage. Two red arcs mean the current trajectory could be lethal.
 - Check the route with M. After the first rescue, open your credit balance inside any active ring. The winch extends your reach from 175 to 265 metres. The shield halves impact damage, rounded up. Each installation costs 40 credits and replaces your current equipment.
 - Solo progress is saved in this browser. The flight deck pauses solo play. Use **Join crew** to enter a separate shared sector. Open a second browser context on the same server to fly together. The shared clock keeps running while anyone is connected.
