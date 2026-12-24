@@ -25,13 +25,31 @@ export function sailing(g,to,p) {
     color:g.empires[flag].color,reason,seconds:Math.ceil((depart-clock)/60)}
 }
 
-export function reserve(g,to,p,level=1) {
+// The pilot can take a public berth, or take the helm of a commissioned
+// hull. A private countdown starts when the tug reaches the clamps.
+export function cargoLimit(g,ship) {
+  const stock=g.stars[g.location].stock
+  return Math.min(Math.floor(stock/2),ship.level===2?8:ship.capacity/24)
+}
+
+export function charter(g,to,p,level,command,chart=scale(g,level)) {
+  const ticket=sailing(chart,to,p)
+  if(ticket.reason || !command) return ticket
+  const ship=g.ships?.find(s=>s.id===command.id && s.level===level)
+  if(!ship) return {reason:'No ship at this scale'}
+  const freight=command.freight?cargoLimit(g,ship):0
+  const loaded=Math.max(1,Math.round(ship.capacity*ticket.loaded/ticket.capacity))
+  return {...ticket,name:ship.name,owned:ship.id,flag:ship.owner,color:ship.color,
+    capacity:ship.capacity,loaded,freight,depart:null,seconds:3}
+}
+
+export function reserve(g,to,p,level=1,command=null) {
   if(to===null && g.voyage?.phase==='waiting') {
     g.voyage=null
     return true
   }
   const chart=scale(g,level)
-  const ticket=sailing(chart,to,p)
+  const ticket=charter(g,to,p,level,command,chart)
   if(ticket.reason) return false
   const target=chart.stars[to]
   g.voyage={...ticket,from:chart.location,port:{name:target.name,patrol:target.patrol,danger:target.danger,address:target.address},to,x:0,y:0,r:75,progress:0,phase:'waiting',
@@ -69,7 +87,7 @@ function intercept(v,input) {
   const target=v.raiders.find(r=>r.side===v.side)
   if(input.action && target) {
     target.hit=1
-    target.hp--
+    target.hp-=v.owned && v.level===2?2:1
     if(!v.shot || v.shot.life<3) v.shot={x:target.x,y:target.y,life:6,side:v.side}
   }
   for(const r of v.raiders){
@@ -82,6 +100,7 @@ function intercept(v,input) {
       const lost=Math.min(v.loaded-1,Math.max(2,Math.ceil(v.capacity/25)))
       v.loaded-=lost
       v.lost+=lost
+      if(v.freight && lost) v.freight--
     }
   }
   v.raiders=v.raiders.filter(r=>r.hp>0 && v.elapsed<r.deadline)
@@ -97,7 +116,13 @@ export function passage(g,p,input) {
     if(input.action && dockable(p)) {
       v.phase='aboard'
       v.boarded=g.clock
-    } else if(g.clock>=v.depart){
+      if(v.owned){
+        v.depart=g.clock+v.seconds*60
+        const port=g.stars[g.location]
+        v.freight=Math.min(v.freight,Math.floor(port.stock/2))
+        port.stock-=2*v.freight
+      }
+    } else if(!v.owned && g.clock>=v.depart){
       Object.assign(v,sailing(scale(g,v.level),v.to,p),{reason:''})
       return 'missed'
     } else return
@@ -133,9 +158,12 @@ export function forecast(g,p,touch) {
       (dest.patrol?dest.patrol+(dest.patrol===1?' patrol ship':' patrol ships'):'No patrol')+' · '+dest.danger+'% ambush risk')
   }})
   const key=touch?'Board':'Space'
+  if(v.owned && v.phase==='waiting') return out('Command '+v.name+' · '+dest.name,
+    dockable(p)?'Press '+key+' to launch'+(v.freight?' with up to '+v.freight+' ore.':'.'):
+      'Fly within 245 m of the port to take command.','Board',v)
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
     dockable(p)?'Press '+key+' to dock. The carrier leaves on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
-  if(v.phase==='aboard') return out('Cast off in '+seconds+'s','Your tug is secured. Take the guns on arrival.','Docked')
+  if(v.phase==='aboard') return out('Cast off in '+seconds+'s',v.owned?v.name+' · '+v.freight+' ore aboard. Cover the drop.':'Your tug is secured. Take the guns on arrival.','Docked')
   if(v.phase==='warp') return out('Alcubierre transit · '+dest.name,'On emergence, '+(touch?'tap left or right, hold Fire.':'select a side with A or D. Hold Space to fire.'),'Stand by')
   if(v.raiders.length) {
     const left=v.raiders.filter(r=>r.side===-1).length

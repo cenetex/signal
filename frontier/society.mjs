@@ -119,6 +119,9 @@ export function deed(g,kind,id=g.location,amount=1){
     if(kind==='build') s.development=clamp(s.development+1,3)
     if(kind==='rescue') s.ships=clamp(s.ships+1,10)
     text=service(g,s,kind==='ore'?2:4)
+  } else if(kind==='screen'){
+    s.escort=Math.max(s.escort,3)
+    text=s.name+' · Fleet patrol for 3 watches'
   } else if(kind==='defend'){
     const base=best([s,...near(g,s)].filter(t=>t.owner===den),t=>t.ships)
     if(base) base.ships=Math.max(1,base.ships-n)
