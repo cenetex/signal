@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { approach } from './testflight.mjs'
 import { addPlayer, createWorld, ensureFrontier, INTAKE, orePrice, removePlayer, step, target } from './sim.mjs'
 
 // Exercise the same input stream used on the wire. No teleports, mission
@@ -16,16 +17,7 @@ function expedition() {
       for (const e of w.events) if (e.tick === w.tick) seen.push(e)
     }
   }
-  function flyTo(goal) {
-    for (let i = 0; i < 800; i++) {
-      const x = goal.x - p.x, y = goal.y - p.y
-      const d = Math.hypot(x, y)
-      if (d < 20) break
-      run(1, { x: x / d, y: y / d })
-    }
-    run(30, { brake: true })
-    assert.ok(Math.hypot(goal.x - p.x, goal.y - p.y) < 35, 'missed ' + JSON.stringify(goal))
-  }
+  const flyTo = goal => approach(p, goal, run)
   function load(kind, ticks = 1) {
     assert.equal(target(w, p)?.kind, kind)
     run(ticks, { action: true })
@@ -67,7 +59,7 @@ test('tow frames from Cinder, then watch GULL-7 finish and supply Haven', () => 
   flyTo(site)
   assert.equal(site.built, 2)
   assert.equal(site.online, false)
-  run(2300, { brake: true })
+  run(2300, { park: true })
   assert.equal(site.built, 3)
   assert.ok(site.online)
   assert.equal(w.stage, 1)
@@ -82,7 +74,7 @@ test('tow frames from Cinder, then watch GULL-7 finish and supply Haven', () => 
   assert.equal(p.bonds[site.owner].trust, 5)
   assert.equal(orePrice(site, p), 40)
   assert.equal(orePrice(site), 30)
-  run(1800, { brake: true })
+  run(1800, { park: true })
   assert.equal(site.stock, 0)
   assert.equal(orePrice(site), 36)
 })
@@ -90,7 +82,7 @@ test('tow frames from Cinder, then watch GULL-7 finish and supply Haven', () => 
 test('a dropped frame returns to the press even if the founder is incapacitated', () => {
   const { w, p, home, site, run } = expedition()
   const frame = w.rocks.find(r => r.id === p.tow)
-  run(170, { x: 0.38, y: -0.92 })
+  approach(p, { x: 1020, y: -620 }, run)
   const fromPress = () => Math.hypot(frame.x - home.x, frame.y - home.y)
   assert.ok(fromPress() > 400)
   removePlayer(w, p.id)

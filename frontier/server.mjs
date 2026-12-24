@@ -14,7 +14,7 @@ const MAX_DORMANT = 128;
 const FRAME_MS = DT * 1000;
 const assets = new Map([
   ['index.html', 'text/html'], ['styles.css', 'text/css'],
-  ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage'].map(name => [name + '.mjs', 'text/javascript']),
+  ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage', 'flight'].map(name => [name + '.mjs', 'text/javascript']),
 ]);
 const digest = token => createHash('sha256').update(token).digest('hex');
 
@@ -78,7 +78,9 @@ function load(saveFile, graceMs) {
 
 function validInput(m, previous) {
   return m?.type === 'input' && Number.isSafeInteger(m.seq) && m.seq > previous &&
-    Number.isFinite(m.x) && Number.isFinite(m.y) && Math.abs(m.x) <= 1 && Math.abs(m.y) <= 1 &&
+    Number.isFinite(m.turn) && Math.abs(m.turn) <= 1 &&
+    Number.isFinite(m.thrust) && m.thrust >= 0 && m.thrust <= 1 &&
+    typeof m.boost === 'boolean' && typeof m.park === 'boolean' &&
     typeof m.action === 'boolean' && typeof m.brake === 'boolean' &&
     (m.fit === undefined || m.fit === 'winch' || m.fit === 'shield');
 }
@@ -217,11 +219,13 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
         return snapshot([session]);
       }
       if (!validInput(m, session.seq)) return reject('Invalid controls');
-      const scale = Math.max(1, Math.hypot(m.x, m.y));
-      const cmd = { x: m.x / scale, y: m.y / scale, action: m.action, brake: m.brake, seq: m.seq, fit:m.fit };
+      const { turn, thrust, brake, boost, park, action, seq, fit } = m;
+      const cmd = { turn, thrust, brake, boost, park, action, seq, fit };
       // Preserve quick down/up taps across a tick, coalesce redundant movement.
       const queue = session.pending;
-      if (!queue.at(-1)?.fit && queue.at(-1)?.action === cmd.action) queue.pop();
+      const pending = queue.at(-1);
+      if (pending && !pending.fit && pending.action === action && pending.brake === brake &&
+          pending.park === park && pending.boost === boost && pending.turn === turn && pending.thrust === thrust) queue.pop();
       if (queue.length >= 8) return reject('Too many action changes');
       queue.push(cmd);
       session.lastInput = now;
@@ -243,9 +247,9 @@ export function createServer({ saveFile = null, graceMs = 45000 } = {}) {
       if (!s.input) continue;
       inputs[s.id] = s.input;
       // The latest analogue state is safe to predict. Never repeat a purchase.
-      const { x, y, action, brake } = s.input;
+      const { turn, thrust, boost, park, action, brake } = s.input;
       const pilot = world.players.find(p => p.id === s.id);
-      pilot.controls = { x, y, action, brake };
+      pilot.controls = { turn, thrust, boost, park, action, brake };
       if (s.input.fit) s.input = { ...s.input, fit:undefined };
       s.ack = s.input.seq;
     }

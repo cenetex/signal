@@ -68,7 +68,7 @@ test('two pilots see the same ship movement, no private tokens, no persistent st
   assert.equal(start.world.players.length, 2);
   assert.ok(!JSON.stringify(start).includes(token));
   const pilot = m => m.world.players.find(p => p.id === id);
-  const cmd = { type: 'input', x: 1, y: 0, seq: 1, action: false, brake: false };
+  const cmd = { type: 'input', turn: -1, thrust: 1, boost: true, park: false, seq: 1, action: false, brake: false };
   a.send(cmd);
   const moving = await a.next('state', m => m.ack === 1);
   const observed = await b.next('state', m => m.world.tick === moving.world.tick);
@@ -76,10 +76,13 @@ test('two pilots see the same ship movement, no private tokens, no persistent st
   assert.deepEqual(moving.world, observed.world);
   assert.ok(pilot(observed).x > pilot(start).x);
   assert.ok(pilot(observed).thrust);
+  assert.ok(pilot(observed).angle < 0 && pilot(observed).vy < 0);
+  assert.ok(pilot(observed).boost);
+  assert.equal(pilot(observed).controls.turn,-1);
   await a.next('state', m => !pilot(m).thrust);
   a.send(cmd); // late duplicate
   assert.equal((await a.next('error')).message, 'Invalid controls');
-  b.send({ ...cmd, x: 10 });
+  b.send({ ...cmd, turn: 10 });
   assert.equal((await b.next('error')).message, 'Invalid controls');
 });
 
@@ -137,7 +140,7 @@ test('atomic checkpoint retains the sector and resume identity across restarts',
   const one = await host(t, { saveFile });
   const pilot = await connect(one, 'ION');
   const { id, token } = await pilot.next('welcome');
-  pilot.send({ type: 'input', seq: 1, x: 0, y: 1, brake: false, action: false });
+  pilot.send({ type: 'input', seq: 1, turn: 1, thrust: 1, boost: false, park: false, brake: false, action: false });
   await pilot.next('state', m => m.ack === 1);
   await one.server.shutdown();
   const raw = await readFile(saveFile, 'utf8');

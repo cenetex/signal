@@ -240,6 +240,38 @@ export function express(w, p) {
     Math.abs(p.vx * dx + p.vy * dy) > 0.85 * length * Math.hypot(p.vx, p.vy)
 }
 
+// Match the original Tug in server/game_sim.c and server/sim_ship.c.
+// Y grows down on the canvas, so positive rotation is clockwise.
+export const TURN_RATE = 2.75
+export const BRAKE = 180
+function helm(p, input, speed) {
+  p.turn = input.park ? 0 : limit((input.turn || 0) + 1, 2) - 1
+  p.angle += p.turn * TURN_RATE * DT
+  if (p.angle > Math.PI) p.angle -= TAU
+  if (p.angle < -Math.PI) p.angle += TAU
+
+  const throttle = input.park ? 0 : limit(input.thrust || 0, 1)
+  const back = !!input.brake && !input.park
+  // Only a fresh press from rest may start reverse. Keep the latch in
+  // the snapshot so prediction and replay agree even across a full stop.
+  p.reverse = back && !throttle && (p.backHeld ? !!p.reverse : speed <= 2)
+  p.backHeld = back
+  p.braking = !!input.park || (back && !throttle && !p.reverse)
+  p.thrust = throttle > 0
+  p.boost = p.thrust && !!input.boost
+  p.boostTime = p.boost ? Math.min(5, (p.boostTime || 0) + DT) : 0
+  if (p.braking) {
+    const factor = speed > 0 ? Math.max(0, 1 - BRAKE * DT / speed) : 0
+    p.vx *= factor
+    p.vy *= factor
+  } else if (throttle || p.reverse) {
+    const boost = p.boost ? 1.6 + 0.4 * Math.exp(-3 * p.boostTime) : 1
+    const accel = p.reverse ? -BRAKE : throttle * 300 * boost * (0.55 + 0.45 * p.signal)
+    p.vx += Math.cos(p.angle) * accel * DT
+    p.vy += Math.sin(p.angle) * accel * DT
+  }
+}
+
 function fly(w, p, input) {
   let home = w.stations[0], d = distance(p, home)
   for (const s of w.stations) {
@@ -256,15 +288,20 @@ function fly(w, p, input) {
   }
   p.signal = limit((home.range - d) / 410, 1)
   if (d <= INTAKE && (home.online || home.built >= 2)) p.hull = Math.min(100, p.hull + 18 * DT)
-  const x = Number.isFinite(input.x) ? limit(input.x + 1, 2) - 1 : 0
-  const y = Number.isFinite(input.y) ? limit(input.y + 1, 2) - 1 : 0
-  const magnitude = Math.hypot(x, y)
-  p.thrust = magnitude > 0.04 && !input.brake
-  if (p.thrust) {
-    p.angle = Math.atan2(y, x)
-    const thrust = DT * 415 * (0.55 + p.signal * 0.45) / Math.max(1, magnitude)
-    p.vx += x * thrust
-    p.vy += y * thrust
+  const npc = p.distress === false
+  const speed = Math.hypot(p.vx, p.vy)
+  if (npc) {
+    // The salvage autopilot commands a world-space vector. Pilots never do.
+    const { x, y } = input
+    p.thrust = Math.hypot(x, y) > 0.04
+    if (p.thrust) {
+      p.angle = Math.atan2(y, x)
+      const impulse = DT * 415 * (0.55 + p.signal * 0.45)
+      p.vx += x * impulse
+      p.vy += y * impulse
+    }
+  } else {
+    helm(p, input, speed)
   }
   // A soft horizon keeps a disabled pilot and their cargo recoverable.
   if (d > home.range) {
@@ -272,9 +309,11 @@ function fly(w, p, input) {
     p.vx += (home.x - p.x) * pull
     p.vy += (home.y - p.y) * pull
   }
-  const max = express(w, p) ? 300 : p.tow ? 214 : 255
-  const drag = Math.min(input.brake ? 0.82 : p.thrust ? 0.98 : 0.965,
-    max / Math.max(1, Math.hypot(p.vx, p.vy)))
+  // Come off boost by coasting rather than clipping momentum in a tick.
+  const cruise = express(w, p) ? 300 : p.tow ? 214 : 255
+  const max = npc ? cruise : Math.max(speed, cruise * (p.boost ? 1.35 : 1))
+  const damping = npc ? (p.thrust ? 0.98 : 0.965) : 1 / (1 + (p.tow ? 0.6 : 0.45) * DT)
+  const drag = Math.min(damping, max / Math.max(1, Math.hypot(p.vx, p.vy)))
   p.vx *= drag
   p.vy *= drag
   p.x += p.vx * DT
@@ -559,7 +598,8 @@ function contact(w, p, a) {
   if (!p.hull) {
     p.respawn = 2
     p.beam = p.tow = null
-    p.thrust = false
+    p.thrust = p.boost = p.reverse = p.braking = false
+    p.boostTime = p.turn = 0
     p.vx = p.vy = 0
     event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown ferrite', p, angle, 1, source)
   }

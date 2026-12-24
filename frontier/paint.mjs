@@ -594,11 +594,30 @@ function signal(c, world, now) {
   }
 }
 
+// A pair of cold-gas ports on each flank handles yaw and sideways braking.
+function sideJet(c, x, y, power) {
+  const length = 10*power;
+  fill(c,'#86dcffb8',x-1.8,y,x,y+length,x+1.8,y);
+  line(c,'#edfcff',1.3,x,y,x,y+length*0.6);
+}
+
 function tug(c, ship, local, now) {
   const paint = local ? '#ff8835' : '#5cb5c3';
   const color = ship.distress ? '#ff613c' : local ? amber : mint;
   const pulse = Math.sin(now*43);
-  const jet = ship.thrust ? 23 + 2.6*pulse : (ship.distress ? 0 : 5+pulse);
+  // Resolve drift in the hull's frame. The brake fires into the drift even
+  // if the pilot turned the nose away after cutting the engines.
+  let fore = 0, across = 0;
+  if (ship.braking) {
+    const x = Math.cos(ship.angle), y = Math.sin(ship.angle);
+    const speed = Math.max(35, Math.hypot(ship.vx,ship.vy));
+    fore = (x*ship.vx + y*ship.vy)/speed;
+    across = (x*ship.vy - y*ship.vx)/speed;
+  }
+  const turn = ship.turn || 0;
+  const main = ship.boost ? 36 + 3*pulse : ship.thrust ? 20 + 2*pulse : -fore*14;
+  const retro = (ship.reverse ? 1 : fore)*(14 + 1.6*pulse);
+  const plume = ship.boost ? '#60ccff' : color;
   c.save();
   c.translate(ship.x, ship.y);
   c.rotate(ship.angle);
@@ -610,10 +629,21 @@ function tug(c, ship, local, now) {
   for (let sign of [-1,1]) {
     c.save();
     c.scale(1,sign);
-    if (jet) {
-      aura(c,-11-jet*0.3,6,jet*0.86,color,0.48);
-      fill(c,color+'bb',-10,3.5,-13-jet,6,-10,8.5);
-      fill(c,'#fffbea',-10,4.6,-13-jet*0.66,6,-10,7.4);
+    if (!ship.distress) {
+      if (main > 1) {
+        aura(c,-11-main*0.3,6,main*0.8,plume,0.48);
+        fill(c,plume+'bb',-10,3.5,-12-main,6,-10,8.5);
+        fill(c,'#fffbea',-10,4.6,-12-main*0.66,6,-10,7.4);
+      }
+      if (retro > 1) {
+        aura(c,12,6,retro*0.9,'#8bdcff',0.55);
+        fill(c,'#86dcffcc',9,4,11+retro,6,9,8);
+        fill(c,'#edfcff',9,5,11+retro*0.62,6,9,7);
+      }
+      // Opposing jets turn the tug. Matched jets cancel lateral velocity.
+      const nose = sign*(across-turn), tail = sign*(across+turn);
+      if (nose > 0.05) sideJet(c,8,6,Math.min(1,nose)*(1+pulse*0.12));
+      if (tail > 0.05) sideJet(c,-8,11,Math.min(1,tail)*(1+pulse*0.12));
     }
     fill(c, '#1d2c43', -12,3,3,3,7,7,-9,12,-12,9);
     fill(c,paint, -11,4,2,4,6,7,-8,11,-10,9);
