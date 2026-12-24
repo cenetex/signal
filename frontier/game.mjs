@@ -8,6 +8,15 @@ const $ = id => document.getElementById(id);
 const ctx = $('space').getContext('2d', { alpha:false });
 const panel = $('panel'), sound = radio(), keys = new Set(), buttons = new Map();
 const camera = {x:192,y:0,width:0,height:0,zoom:1};
+const orders = document.querySelector('.orders');
+let radioEdge, chartEdge;
+function measureHud() {
+  radioEdge = orders.getBoundingClientRect();
+  chartEdge = $('route').getBoundingClientRect();
+}
+const observer = new ResizeObserver(measureHud);
+observer.observe(orders);
+observer.observe($('route'));
 const touch = matchMedia('(pointer:coarse),(max-width:660px)');
 const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
 const clamp = (v,lo,hi) => Math.min(hi,Math.max(lo,v));
@@ -38,6 +47,7 @@ function size() {
   $('space').width = Math.round(innerWidth*dpr);
   $('space').height = Math.round(innerHeight*dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);
+  measureHud();
 }
 function announce(message,ms=2400) {
   notice = message;
@@ -580,8 +590,17 @@ function cues(goal,view) {
     const margin = Math.min(w*0.21,goal.r*z+20);
     const top = Math.min(h*0.24,116);
     const bottom = touch.matches ? Math.min(h*0.3,180) : top;
-    const bounds = Math.max(1,Math.abs(dx)/Math.max(30,(dx>0?w-px:px)-margin),
+    let bounds = Math.max(1,Math.abs(dx)/Math.max(30,(dx>0?w-px:px)-margin),
       Math.abs(dy)/Math.max(30,dy>0?h-py-bottom:py-top));
+    // Keep the pointer on the ship-to-goal line, clear of both HUD corners.
+    for (const box of [radioEdge,chartEdge]) {
+      if (!box.width || box.top<h/2) continue;
+      const gx=px+dx/bounds, gy=py+dy/bounds;
+      if (gx<box.left-32 || gx>box.right+32 || gy<box.top-35) continue;
+      if (dy>0 && py<box.top-60) bounds=Math.max(bounds,dy/(box.top-40-py));
+      else if (dx>0 && px<box.left-50) bounds=Math.max(bounds,dx/(box.left-34-px));
+      else if (dx<0 && px>box.right+50) bounds=Math.max(bounds,-dx/(px-box.right-34));
+    }
     const xx = px+dx/bounds, yy = py+dy/bounds;
     const r = goal.r*z+10, color = goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;

@@ -80,8 +80,8 @@ button:disabled{opacity:.55;cursor:default}
   #chart,#route div span{display:none}
   #route div{justify-content:center}
   #instruments{flex-basis:auto;gap:10px}
-  .gauge{width:clamp(46px,15vw,78px)}
-  #motion{width:48px;font-size:10px}
+  .gauge{width:clamp(54px,18vw,78px);font-size:10px;letter-spacing:.4px}
+  #motion{width:48px;font-size:10px;letter-spacing:0}
   .credit{font-size:11px}
   #transmission{top:21%;width:82%}
   h1{font-size:23px}
