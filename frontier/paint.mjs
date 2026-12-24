@@ -1,5 +1,8 @@
 // World art is generated once in a bounded set of atlas tiles. Camera and
 // sim coordinates never enter a cache key. No simulation state is modified.
+import { model, project } from './cel.mjs';
+import { tug as hull, cargo as load } from './hulls.mjs';
+import { ring, outpost } from './harbours.mjs';
 import { voxel } from './voxel.mjs';
 import { cutting, fracture } from './ejecta.mjs';
 import { LANE_RADIUS } from './sim.mjs';
@@ -43,14 +46,6 @@ function arc(c, color, width, r, from = 0, to = TAU) {
   c.beginPath();
   c.arc(0, 0, r, from, to);
   c.stroke();
-}
-
-function fill(c, color, ...points) {
-  c.beginPath();
-  for (let i = 0; i < points.length; i += 2) c.lineTo(points[i], points[i+1]);
-  c.closePath();
-  c.fillStyle = color;
-  c.fill();
 }
 
 function aura(c, x, y, r, color, strength = 1) {
@@ -207,43 +202,24 @@ function belt(c, size, near) {
 
 const lilac = '#cabaff', rose = '#ff90ac';
 
-// The same ribs are visible in a towed frame and the deployed beacon.
-function lattice(c, edge) {
-  c.fillStyle = ink;
-  c.fillRect(-16,-9,32,18);
-  for (let j = -12; j < 12; j += 6) {
-    line(c, '#596982', 2, j,-6,j+6,6);
-    line(c, edge, 1.1, j+6,-6,j,6);
-  }
-  for (const sign of [-1,1]) {
-    line(c, edge, 2.6, -15,sign*7,15,sign*7);
-    line(c, '#fff2ca', 1.1, -15,sign*6,15,sign*6);
-    line(c, '#6a728e', 4, sign*14,-7,sign*14,7);
-    line(c, edge, 1.6, sign*14,-5,sign*14,5);
-  }
+// Atlas keys consist solely of model variants and a finite set of yaw
+// frames. Apply the sub-frame turn on canvas for precise nose alignment.
+const meshes = new Map();
+function miniature(c, key, build, span, unit, yaw = 0, frames = 1) {
+  if (!meshes.has(key)) meshes.set(key,model(build));
+  const turn = Math.round(yaw*frames/TAU);
+  const phase = (turn%frames+frames)%frames;
+  const image = tile(key+':'+phase,span*3,(g,n)=>{
+    g.translate(n/2,n/2);
+    project(g,meshes.get(key),TAU*phase/frames,3*unit);
+  });
+  c.save();
+  c.rotate(yaw-turn*TAU/frames);
+  c.drawImage(image,-span/2,-span/2,span,span);
+  c.restore();
 }
 
-// Keep the flap upright at flight scale. The capsule rocks in its gimbal.
-function dispatchCase(c, size) {
-  c.translate(size/2,size/2);
-  c.scale(size/36,size/36);
-  fill(c,ink,-17,-6,-12,-12,12,-12,17,-6,17,6,12,12,-12,12,-17,6);
-  fill(c,'#7b405e',-16,-5,-11,-11,11,-11,16,-5,16,5,11,11,-11,11,-16,5);
-  line(c,rose,1.5,-11,-10,11,-10);
-  line(c,'#e88ca6',1,-10,10,10,10);
-  c.fillStyle = ink;
-  c.fillRect(-13,-9,26,18);
-  c.fillStyle = '#ffe0ca';
-  c.fillRect(-11,-7,22,14);
-  for (const sign of [-1,1]) {
-    line(c,'#ba7d80',1.2,sign*11,7,sign*3,0);
-    line(c,ink,2,sign*11,-6,0,3);
-  }
-  fill(c,'#fffbe4',-11,-7,11,-7,0,1.5);
-  arc(c,'#9c233e',3,1.5);
-  arc(c,'#ff5462',1.5,1.5);
-  line(c,'#fff8da',1,-1,0,0,-1);
-}
+const freight = Object.fromEntries(['mail','frame','coil','buoy'].map(k=>[k,v=>load(v,k)]));
 
 function cargo(c, a, now) {
   const r = a.r;
@@ -254,27 +230,21 @@ function cargo(c, a, now) {
     c.scale(r/15,r/15);
     c.rotate(0.14*Math.sin(a.angle));
     aura(c,0,0,49,rose,0.72);
-    c.drawImage(tile('mail',144,dispatchCase),-18,-18,36,36);
+    miniature(c,'mail',freight.mail,36,2);
     for (const sign of [-1,1]) lamp(c,sign*15,0,1.5,rose);
     c.globalAlpha *= (1-beat)**2;
     for (const angle of [0,Math.PI]) arc(c,rose,1.7,19+beat*20,angle-0.43,angle+0.43);
   } else if (a.kind === 'frame') {
-    c.rotate(a.angle);
     c.scale(r/15,r/15);
     aura(c,0,0,43,lilac,0.67);
-    lattice(c,lilac);
+    miniature(c,'frame',freight.frame,40,2,a.angle,24);
+    c.rotate(a.angle);
     lamp(c,-14,-7,1.75,lilac);
     lamp(c,14,7,1.75,lilac);
   } else if (a.kind === 'coil') {
     aura(c,0,0,3.8*r,mint,0.55);
-    c.rotate(now*0.38);
-    arc(c, ink, r*0.76, r*0.65);
-    for (let i = 0; i < 8; i++) {
-      c.rotate(TAU/8);
-      arc(c, '#459d9f', 0.55*r, r*0.67,-0.29,0.29);
-      arc(c, mint, 0.18*r, r*0.83,-0.29,0.29);
-      arc(c, '#ffffff', 0.10*r, r*0.46,-0.29,0.29);
-    }
+    c.scale(r/15,r/15);
+    miniature(c,'coil',freight.coil,36,2,now*0.38,24);
   } else {
     const ore=a.kind==='ore'
     if (a.origin) {
@@ -288,55 +258,6 @@ function cargo(c, a, now) {
   c.restore();
 }
 
-// The centre is open for fly-through smelting. Ribbed housings sit on two
-// concentric rails. Alternating copper collectors and radiator cassettes.
-function foundry(c, size, online, home) {
-  c.translate(size/2, size/2);
-  c.scale(size/150,size/150);
-  const steel = online ? '#8ea4bb' : '#59617a';
-  const glass = online ? mint : '#b26347';
-  const count = home ? 12 : 8;
-  const span = Math.PI/count;
-  arc(c, ink, 21, 48);
-  arc(c, '#516376', 1.2, 38);
-  arc(c, '#2b4050', 3.4, 41);
-  arc(c, glass, 0.6, 41);
-  arc(c, steel, 1.1, 55);
-  for (let i = 0; i < count; i++) {
-    c.rotate(span*2);
-    const k = (i%3 === 0);
-    const copper = home && k;
-    const shell = copper ? '#e68743' : steel;
-    arc(c, '#15283a', 13, 51, -span*0.92, span*0.92);
-    arc(c, shell, 6.3, 53, -span*0.81, span*0.81);
-    arc(c, '#35485b', 2, 49, -span*0.81, span*0.81);
-    arc(c, '#deebff', 0.7, 56, -span*0.68, span*0.68);
-    for (let j = -2; j <= 2; j++) {
-      const angle = j*span*0.29;
-      arc(c, ink, 2.4, 46, angle-0.028,angle+0.028);
-      arc(c, glass, 0.7, 46, angle-0.017,angle+0.017);
-    }
-    c.fillStyle = ink;
-    c.fillRect(47,-6,14,12);
-    c.fillStyle = shell;
-    c.fillRect(48,-5,11,10);
-    c.fillStyle = '#455769';
-    c.fillRect(49,-4,9,8);
-    for (let j = 0; j < 4; j++) line(c, ink, 1,50,-3+j*2,57,-3+j*2);
-    if (k || (!home && i%2 === 0)) {
-      line(c, ink, 4,60,0,68,0);
-      line(c, steel, 1,60,0,68,0);
-      lamp(c,67,0,1.25,glass);
-    }
-    if (i%2 === 0) {
-      fill(c,ink,45,-7,45,7,31,5,31,-5);
-      fill(c,shell,44,-5,44,5,33,3,33,-3);
-      line(c,'#172639',2,35,0,43,0);
-      lamp(c,33,0,1.4,glass);
-    }
-  }
-}
-
 function station(c, s, home, now) {
   c.save();
   c.translate(s.x,s.y);
@@ -347,138 +268,24 @@ function station(c, s, home, now) {
   arc(c,color+'77',0.75,intake);
   c.setLineDash([]);
   c.scale(s.r/60,s.r/60);
-  c.rotate(s.online ? now*0.055 : 0);
-  const image = tile('ring'+home+s.online, 480, (g,n) => foundry(g,n,s.online,home));
-  c.drawImage(image,-75,-75,150,150);
+  miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
   if (s.online) {
-    c.rotate(-now*0.4);
-    arc(c, '#082330', 4, 29);
+    c.rotate(-now*0.35);
+    arc(c, '#082330', 3, 24);
     for (let i = 0; i < 3; i++) {
       c.rotate(TAU/3);
-      arc(c,color,1.2,29,0,1.36);
-      arc(c,color+'67',0.7,26,0,1.18);
-      lamp(c,29,0,1.8,color);
+      arc(c,color,1.2,24,0,1.36);
+      arc(c,color+'67',0.7,21,0,1.18);
+      lamp(c,24,0,1.8,color);
     }
     const phase = (now*0.68)%1;
-    arc(c, color+'55',0.8,7+(1-phase)*17);
+    arc(c, color+'55',0.8,6+(1-phase)*14);
   } else {
     c.rotate(Math.PI/4);
     line(c,amber,2,-7,0,7,0);
     line(c,amber,2,0,-7,0,7);
   }
   c.restore();
-}
-
-// A stranded transmission gantry, with its old machinery still visible
-// between every subsequent addition. Only the eight structural states bake
-// into sprites. The pings, lamps and market inventory change in flight.
-function gantry(c, size, level, haven) {
-  c.translate(size/2,size/2);
-  c.scale(size/136,size/136);
-  const plate = haven ? '#dc7851' : '#7699ed';
-  const steel = level ? '#a5b6d1' : '#747988';
-  const dark = '#2a364d';
-  if (!level) {
-    const rand = random(haven ? 528 : 833);
-    for (let i = 0; i < 34; i++) {
-      const x = rand()*110-55, y = rand()*92-46, d = 0.6+rand()*4;
-      fill(c, i%3 ? '#73819c98' : '#ad6a48b8',x,y,x-d,y-d*0.43,x+d,y-d);
-    }
-    c.rotate(haven ? -0.32 : 0.48);
-    // The snapped coupler leaves a recognizable edge when surveyed.
-    line(c,ink,9,11,-5,19,-11);
-    line(c,steel,4,11,-5,19,-11);
-    line(c,'#b4764f',1.5,18,-11,24,-9);
-    line(c,steel,1,17,-11,22,-17);
-  }
-  // Broken booms become paired arrays; each founder retains a different
-  // radiator profile even once both harbours are complete.
-  for (const sign of [-1,1]) {
-    c.save();
-    c.scale(sign,1);
-    if (!level && sign === 1) {
-      c.translate(12,18);
-      c.rotate(0.5);
-    }
-    line(c,ink,9,0,6,32,-20);
-    line(c,steel,4,0,6,32,-20);
-    line(c,dark,2,0,6,32,-20);
-    c.translate(22,-11);
-    c.rotate(-0.68);
-    c.scale(0.77,0.67);
-    lattice(c,level ? lilac : steel);
-    c.restore();
-    c.save();
-    c.scale(sign,1);
-    if (level || sign < 0) {
-      c.translate(31,-21);
-      c.rotate(haven ? -0.16 : 0.45);
-      const length = haven ? 15 : 20;
-      c.fillStyle = ink;
-      c.fillRect(-8,-length,16,length*2);
-      for (let j = 2-length; j < length-1; j+=5) {
-        line(c, level ? plate : '#734434', 3.6,-6,j,6,j);
-        line(c, steel, 0.7,-6,j-2,6,j-2);
-      }
-      line(c,ink,2,0,-length,0,length);
-      line(c,steel,0.8,0,-length,0,length);
-    }
-    c.restore();
-    if (level < 2) continue;
-    c.save();
-    c.scale(sign,1);
-    // Physical repair cradle, open along the approach axis.
-    if (level === 3) {
-      // Reinforce the berth before attaching the three cantilevered stalls.
-      line(c,ink,11,9,-1,48,-1);
-      line(c,steel,6,9,-1,48,-1);
-      line(c,dark,3,10,-1,48,-1);
-      line(c,amber,1,10,-1,48,-1);
-      line(c,ink,6,32,17,46,2);
-      line(c,steel,2,32,17,46,2);
-      for (let j = 18; j <= 38; j+=4) line(c,dark,1.5,j,-4,j,2);
-    }
-    line(c,ink,10,5,5,23,9);
-    line(c,steel,6,5,5,23,9);
-    line(c,dark,2.5,5,5,23,9);
-    fill(c,ink,8,3,25,3,38,23,31,42,14,42,23,24);
-    fill(c,steel,13,5,24,5,35,23,29,40,18,40,26,23);
-    line(c,dark,4,18,7,28,21);
-    line(c,plate,5,31,27,26,38);
-    line(c,mint,1.35,25,27,19,38);
-    c.fillStyle = ink;
-    c.fillRect(24,15,12,12);
-    line(c,mint,2.4,26,21,34,21);
-    line(c,mint,2.4,30,17,30,25);
-    lamp(c,17,39,1.4,mint);
-    if (level === 3) {
-      line(c,ink,8,46,-12,46,12);
-      for (let j = -1; j <= 1; j++) {
-        const x = 45-Math.abs(j)*3, y = j*11;
-        fill(c,ink,x,y-6,x+13,y-6,x+16,y,x+13,y+6,x,y+6);
-        fill(c,plate,x+1,y-5,x+12,y-5,x+14,y,x+12,y+4,x+1,y+4);
-        line(c,'#ffebca',1,x+1,y-4,x+11,y-4);
-        line(c,dark,5,x+3,y,x+11,y);
-        for (let k = 4; k < 12; k+=3) line(c,amber,1.6,x+k,y-1,x+k,y+1);
-      }
-      lamp(c,60,0,1.5,amber);
-    }
-    c.restore();
-  }
-  if (level) {
-    line(c,ink,5,0,0,0,-44);
-    line(c,steel,2,0,0,0,-44);
-    line(c,mint,1,0,0,0,-44);
-    arc(c,steel,2.9,24,-2.09,-1.05);
-    arc(c,'#d4faff',1,21,-2.09,-1.05);
-  }
-  arc(c,ink,16,8);
-  arc(c,steel,2,14);
-  arc(c,dark,5,10);
-  for (let j = 0; j < 6; j++) {
-    c.rotate(TAU/6);
-    arc(c,level ? plate : '#844b43',2.4,10,-0.36,0.36);
-  }
 }
 
 function salvage(c, site, now) {
@@ -493,8 +300,7 @@ function salvage(c, site, now) {
     arc(c,color+'77',0.75,92);
     c.setLineDash([]);
   }
-  const sprite = tile('gantry'+level+haven, 384, (g,n) => gantry(g,n,level,haven));
-  c.drawImage(sprite,-68,-68,136,136);
+  miniature(c,'gantry'+level+haven,v=>outpost(v,level,haven),144,4);
   const phase = (now*0.8)%1;
   if (!level) {
     lamp(c,0,0,1.5+Math.max(0,Math.cos(now*3))*2,site.discovered ? lilac : '#f25935');
@@ -564,8 +370,10 @@ function express(c, world, now, visible) {
   for (let i = 1; i <= 4*legs && i < 16; i++) {
     const x = length*i/16;
     if (!visible({x:from.x+dx*i/16,y:from.y+dy*i/16},12)) continue;
-    fill(c,ink,x-6,0,x,-5,x+6,0,x,5);
-    fill(c,rose,x-4,0,x,-3,x+4,0,x,3);
+    c.save();
+    c.translate(x,0);
+    miniature(c,'buoy',freight.buoy,16,2.25);
+    c.restore();
     if (i%4 === 0) lamp(c,x,0,2,rose);
   }
   c.restore();
@@ -583,15 +391,33 @@ function signal(c, world, now) {
   }
 }
 
-// A pair of cold-gas ports on each flank handles yaw and sideways braking.
-function sideJet(c, x, y, power) {
-  const length = 10*power;
-  fill(c,'#86dcffb8',x-1.8,y,x,y+length,x+1.8,y);
-  line(c,'#edfcff',1.3,x,y,x,y+length*0.6);
+// Pulsed, stepped exhaust. The last blocks shed from the nozzle as
+// discrete sparks, leaving the very end of the jet transparent.
+function jet(c,x,y,angle,length,color,now) {
+  if (length<0.5) return;
+  c.save();
+  c.translate(x,y);
+  c.rotate(angle);
+  const width = Math.min(5,length*0.25+1.2);
+  aura(c,length*0.3,0,length*0.79,color,0.5);
+  for(let i=0;i<5;i++){
+    const edge=width*(1-i*0.15);
+    const start=i*length/5;
+    c.fillStyle=color+(i===4?'66':'dc');
+    c.fillRect(start,-edge/2,length/5+0.1,edge);
+    if (i<3) {
+      c.fillStyle='#fffdea';
+      c.fillRect(start,-edge*0.26,length/5+0.1,edge*0.52);
+    }
+  }
+  const t=now*6%1;
+  c.fillStyle=color+'99';
+  c.fillRect(length*(1+0.3*t),-width*0.15,width*0.3,width*0.3);
+  c.restore();
 }
 
 function tug(c, ship, local, now) {
-  const paint = local ? '#ff8835' : '#5cb5c3';
+  const kind = local ? 'pilot' : ship.id==='npc1' ? 'gull' : ship.id==='npc2' ? 'finch' : 'crew';
   const color = ship.distress ? '#ff613c' : local ? amber : mint;
   const pulse = Math.sin(now*43);
   // Resolve drift in the hull's frame. The brake fires into the drift even
@@ -613,42 +439,17 @@ function tug(c, ship, local, now) {
   if (ship.distress) aura(c,0,0,42,color,0.4+Math.sin(now*5)*0.27);
   if (ship.grace > 0) arc(c, mint+'99',1,17);
   c.scale(ship.r/13,ship.r/13);
-  // Keel and independent nacelles. The outer fins carry the running lights.
-  fill(c, ink,-12,-8,1,-9,15,-4,15,4,1,9,-12,8);
-  for (let sign of [-1,1]) {
-    c.save();
-    c.scale(1,sign);
-    if (!ship.distress) {
-      if (main > 1) {
-        aura(c,-11-main*0.3,6,main*0.8,plume,0.48);
-        fill(c,plume+'bb',-10,3.5,-12-main,6,-10,8.5);
-        fill(c,'#fffbea',-10,4.6,-12-main*0.66,6,-10,7.4);
-      }
-      if (retro > 1) {
-        aura(c,12,6,retro*0.9,'#8bdcff',0.55);
-        fill(c,'#86dcffcc',9,4,11+retro,6,9,8);
-        fill(c,'#edfcff',9,5,11+retro*0.62,6,9,7);
-      }
-      // Opposing jets turn the tug. Matched jets cancel lateral velocity.
-      const nose = sign*(across-turn), tail = sign*(across+turn);
-      if (nose > 0.05) sideJet(c,8,6,Math.min(1,nose)*(1+pulse*0.12));
-      if (tail > 0.05) sideJet(c,-8,11,Math.min(1,tail)*(1+pulse*0.12));
-    }
-    fill(c, '#1d2c43', -12,3,3,3,7,7,-9,12,-12,9);
-    fill(c,paint, -11,4,2,4,6,7,-8,11,-10,9);
-    fill(c, '#ffeed3', -7,4,-4,4,-4,10,-7,10);
-    fill(c, '#4e5b65', -10,5.5,-8,5.5,-8,9,-10,9);
-    fill(c, '#aab8c2', 0,4,11,4,10,7,2,8);
-    line(c, ink,0.8,1,7,8,6);
-    line(c, '#f7faff',0.75,-10,10,-2,10);
-    lamp(c,-8,10,0.86,color);
-    c.restore();
+  if (!ship.distress) for (const sign of [-1,1]) {
+    jet(c,-12,6*sign,Math.PI,main,plume,now);
+    jet(c,10,6*sign,0,retro,'#86dcff',now);
+    // Opposing jets turn the tug. Matched jets cancel lateral velocity.
+    const power = 10*(1+pulse*0.12);
+    jet(c,8,6*sign,sign*Math.PI/2,power*Math.min(1,sign*(across-turn)),'#86dcff',now);
+    jet(c,-8,9*sign,sign*Math.PI/2,power*Math.min(1,sign*(across+turn)),'#86dcff',now);
   }
-  fill(c,'#596677', -11,-3,7,-5,15,-3,15,3,7,5,-11,3);
-  fill(c, '#f6f1de', -9,-3,6,-4,14,-2,14,2,6,4,-9,2.5);
-  fill(c, paint, -7,-3,-2,-3,-2,3,-7,3);
-  fill(c, ink, 1,-3,8,-2,10,0,8,2,1,3);
-  fill(c,'#8cecea',2,-2,8,-1.6,8,0,2,0);
+  c.rotate(-ship.angle);
+  miniature(c,kind,v=>hull(v,kind),40,2,ship.angle,48);
+  c.rotate(ship.angle);
   if (!ship.distress) lamp(c,14,0,1.2,mint);
   c.restore();
 }
@@ -745,7 +546,13 @@ function burst(c, e, age, sites) {
       c.save();
       c.rotate((rand()-0.5)*(impact ? 3.6 : TAU));
       const distance = (0.5+rand()*0.7)*r;
-      line(c,i%3 ? color : '#fffdf1',rand()+0.45,distance,0,distance+6*(1-t),0);
+      if (i%3===0 && (impact || e.type==='death')) {
+        const side=(1-t)*(2+rand()*3);
+        c.fillStyle=color;
+        c.fillRect(distance,0,side,side);
+        c.fillStyle='#fffdea';
+        c.fillRect(distance,0,side,side*0.3);
+      } else line(c,i%3 ? color : '#fffdf1',rand()+0.45,distance,0,distance+6*(1-t),0);
       c.restore();
     }
   } else {

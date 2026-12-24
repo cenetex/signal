@@ -14,7 +14,7 @@ const MAX_DORMANT = 128;
 const FRAME_MS = DT * 1000;
 const assets = new Map([
   ['index.html', 'text/html'], ['styles.css', 'text/css'],
-  ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage', 'flight', 'voxel', 'ejecta'].map(name => [name + '.mjs', 'text/javascript']),
+  ...['game', 'sim', 'paint', 'audio', 'memory', 'pilotage', 'flight', 'voxel', 'ejecta', 'cel', 'hulls', 'harbours', 'orbit'].map(name => [name + '.mjs', 'text/javascript']),
 ]);
 const digest = token => createHash('sha256').update(token).digest('hex');
 
