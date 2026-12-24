@@ -179,8 +179,13 @@ test('the cockpit map books a nested warship and restores a reservation on mobil
   await page.setViewportSize({width:390,height:844});
   await page.goto(url + '#map');
   const chart=page.locator('#starmap');
-  await expect(chart.locator('[data-berth="4"]')).toContainText('Clear');
-  await expect(chart.locator('[data-berth="6"]')).toContainText('100%');
+  await expect(chart.locator('[data-star]')).toHaveCount(4);
+  await expect(chart.locator('[data-rumour]')).toHaveCount(3);
+  await expect(chart.locator('[data-berth="4"]')).toContainText('Escort reported');
+  await expect(chart.locator('[data-berth="6"]')).toContainText('Raiders reported');
+  await chart.locator('[data-star="6"]').click();
+  await expect(chart.locator('[data-buy="6"]')).toBeVisible();
+  await expect(chart).not.toContainText('100% ambush');
   await chart.locator('[data-up]').click();
   await expect(chart.locator('[data-level="2"]')).toContainText('Warships');
   await chart.locator('[data-berth="4"]').click();

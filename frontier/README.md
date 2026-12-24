@@ -72,11 +72,17 @@ Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliv
 
 Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
 
+### Sell the news
+
+You start with Prospect plus three captains' tips. A pale flare marks a rumour. Select one to see the source. Take the free flight on hearsay, or spend 5 CR for a survey from a direct neighbour. It records the flag, patrols, ships, supplies, relics, risk at the time of reporting and leads to the next ports. Dots mark unconfirmed lanes. A clock marks reports four watches old. Conditions change while you fly.
+
+Fly to get your own survey. Another flag pays 12 CR for a fresh copy, less 2 per watch. Raids, relics and a change of flag carry premiums. Buyers share news across their ports. They need a new survey after six watches, sooner if the flag changes. You keep your chart. The buyer gains two research until its final technology. Purchased reports cannot be resold. Each wider chart has its own records.
+
 ### Captains and colours
 
 Meridian favours ore, Orison seeks relics, Vigil values defended crossings. Free Captains run independent ports. Blackwake hunts vulnerable shipping. A pilot can command any of the five groups. Deliver ore to earn two trust with the local faction plus a favour from the port. At eight trust with two local favours, fly their colours and ask for command. Local orders appear only at your current star. Sponsor patrols, settle or recruit a port, dispatch expeditions. Captains may break away from an overextended flag. Research unlocks deep mining, modular yards, patrol relays.
 
-Void goblins consume scrap. Each nest owes the dragon a core every eight watches. Brigands steal cores from exposed ports to sell to the nests. A missed tribute costs the nest half its population. Fewer goblins weaken the raiding fleet. Protect a rich route, divert a core to buy a truce, or fly for the brigands. Raid arrows on the chart give one watch of notice. Fly within cutter range of the approaching raiders and hold **Space** to break up a raid.
+Void goblins consume scrap. Each nest owes the dragon a core every eight watches. Brigands steal cores from exposed ports to sell to the nests. A missed tribute costs the nest half its population. Fewer goblins weaken the raiding fleet. Protect a rich route, divert a core to buy a truce, or fly for the brigands. Raid arrows from surveyed origins give one watch of local notice. Fly within cutter range of the approaching raiders and hold **Space** to break up a raid.
 
 ### Design references
 

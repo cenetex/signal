@@ -2,6 +2,7 @@ import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_CO
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
 import { flightInput, follow } from './flight.mjs';
+import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { scale, universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
@@ -74,10 +75,21 @@ function plot(){
   sound.engine(null);
   save();
   openMap(starMap,realm,{
-    scale:level=>scale(realm,level),
+    scale:level=>notebook(realm,level),
+    credits:()=>pilot.credits,
+    offers:level=>market(realm,level),
+    trade:(level,kind,id)=>{
+      const result=exchange(realm,pilot,level,kind,id);
+      save();
+      return result;
+    },
     sailing:(to,level=1)=>sailing(scale(realm,level),to,pilot),
     book:(to,level)=>{
       if(!reserve(realm,to,pilot,level)) return;
+      if(to!==null) {
+        const s=notebook(realm,level).stars[to];
+        realm.voyage.brief=s.stale?'Stale report':s.hint || 'Survey · '+s.danger+'% ambush risk';
+      }
       starMap.close();
       saveRealm();
     },
@@ -131,12 +143,14 @@ function crossing(input){
   }
   if(effect==='missed') announce('Departure missed · Holding your next berth');
   if(v.phase==='waiting') return false;
+  if(effect==='depart') survey(g,v.level);
   if(effect==='drop'){
     const previous=pilot;
     if(!world.tint) store(saveKey(),JSON.stringify(world));
     if(v.level>1) enter(g,v.port.address);
     const target=v.level>1?0:v.to;
     const news=deed(g,'visit',target);
+    survey(g,v.level);
     if(target || g.address) sync(g.belts[target]??=belt(g,g.stars[target]),'local');
     else solo();
     carry(previous,pilot);

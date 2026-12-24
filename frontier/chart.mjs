@@ -12,7 +12,8 @@ export function plot(g,to) {
     if(seen.has(last)) continue;
     seen.add(last);
     for(const next of g.stars[last].links) if(!seen.has(next)) {
-      const chance=g.stars[next].danger/100;
+      const s=g.stars[next];
+      const chance=s.stale || s.danger==null ? 0.5 : s.danger/100;
       open.push({ids:[...ids,next],risk:risk+(1-risk)*chance});
     }
   }
@@ -31,7 +32,7 @@ function button(label,fn,cls='') {
   b.onclick=fn;
   return b;
 }
-function flag(f,label=f.name) {
+function flag(f={name:'Rumour',symbol:'?',color:'#b7deff'},label=f.name) {
   const mark=el('span','pennant',f.symbol+' '+label);
   mark.style.color=f.color;
   return mark;
@@ -39,10 +40,11 @@ function flag(f,label=f.name) {
 const cap=t=>el('div','bearing',t);
 const note=t=>el('div','detail',t);
 const words=t=>el('p','',t);
-const risk=s=>el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
+const risk=s=>s.stale?el('span','caution','Stale report'):
+  s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade}) {
   const voyage=realm.voyage;
   let g,home,level;
   const style=el('style','',rules);
@@ -64,7 +66,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
   watch.title='Flight time pauses on the map.';
   const status=el('div','identity');
   mast.append(el('h2','','Star map'),back,sizes,watch,status,resume);
-  const guide=el('div','caption','Solid lanes have patrols at both ends. Dashed lanes have a gap.');
+  const guide=el('div','caption','Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.');
   left.append(host,key,guide);
   const report=el('div','report');
   report.setAttribute('role','status');
@@ -73,8 +75,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
   function zoom(next) {
     if(next<1 || (voyage && next!==(voyage.level||1))) return;
     level=next;
-    g=scale(level);
-    home=g.stars[g.location];
+    refresh();
     back.textContent='▷ '+home.name;
     back.title='Locate '+home.name;
     wider.disabled=!!voyage;
@@ -86,10 +87,15 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
     host.replaceChildren();
     pick(home.id);
   }
+  function refresh() {
+    g=scale(level);
+    home=g.stars[g.location];
+  }
   function manifest(route) {
     return route.name+' · '+route.loaded+' / '+route.capacity+' '+g.passengerName;
   }
   function pick(selected,feedback='') {
+    if(feedback) refresh();
     const s=g.stars[selected], local=selected===home.id, e=g.empires[s.owner];
     const path=plot(g,selected);
     drawAtlas(host,g,selected,path,pick);
@@ -103,8 +109,15 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
     const detail=el('div','lane-state');
     const protection=s.escort?'Escort · '+s.escort+' watches':s.truce?'Truce · '+s.truce+' watches':
       s.patrol?'Patrol × '+s.patrol:'No patrol';
-    detail.append(note(protection),risk(s));
+    if(s.known===2) detail.append(note(protection));
+    detail.append(risk(s));
     rail.replaceChildren(title,detail);
+    if(!local) {
+      const age=s.age===0?'This watch':s.age===1?'1 watch ago':s.age+' watches ago';
+      rail.append(note(s.source+' · '+age));
+      if(s.known===2) rail.append(note(s.ships+' ships · '+s.stock+' supplies'+(s.relic?' · Relic':'')+
+        (s.stale?' · Last risk '+s.danger+'%':'')));
+    }
     for(const f of g.fleets.filter(f=>f.to===selected)) {
       rail.append(el('div',f.kind==='raid'?'hazard':'caution',
         g.empires[f.owner].name+' '+f.kind+' from '+g.stars[f.from].name+' next watch.'));
@@ -127,16 +140,34 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
       rail.append(berth(next),
         note('Hold Space or Board within 245 m of '+realm.stars[realm.location].name+' to embark.'));
     }
-    if(level>1) {
-      rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Board at your local port. You ride inside the smaller vessel for the crossing.'));
+    report.textContent=feedback;
+    rail.append(report);
+    if(!voyage) {
+      const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
+      rail.append(cap('Survey exchange · '+credits()+' CR'));
+      for(const {kind,id,price} of orders) {
+        const buy=kind==='buy';
+        const label=buy?'Buy '+g.stars[id].name+' survey':'Sell '+g.stars[id].name+' copy';
+        const b=button(label+' · '+(buy?'−':'+')+price+' CR',()=>pick(selected,trade(level,kind,id)));
+        b.dataset[kind]=String(id);
+        b.disabled=buy && credits()<price;
+        rail.append(b);
+      }
+      if(local) rail.append(note('Select a tip to buy a survey. Fly the route yourself to sell a copy to another flag. Prices fall each watch.'));
+      else if(orders.some(o=>o.kind==='buy')) rail.append(note('Includes patrols, ambush risk and onward lanes. You can fly on a tip for free.'));
+      else if(!s.firsthand) rail.append(note(s.known===1?'Buy a survey at a neighbouring port.':'Visit to collect a survey you can sell.'));
+      else if(!orders.length) rail.append(note(s.age>=6?'Too old to sell. Visit again for a new survey.':'No bid from '+g.empires[home.owner].name+'.'));
+    }
+    if(level>1 || !local) {
+      if(level>1) {
+        rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Board at your local port. You ride inside the smaller vessel for the crossing.'));
+      }
       if(!local) rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
       rail.scrollTop=0;
       return;
     }
-    report.textContent=feedback;
-    rail.append(report);
-    if(local) {
-      const options=voyage?[]:actions(realm,s.id);
+    if(!voyage) {
+      const options=actions(realm,s.id);
       if(options.length) {
         rail.append(cap('Local signal · '+s.captain));
         const controls=el('div','orders-here');
@@ -149,7 +180,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale}) {
         }
         rail.append(controls);
       }
-    } else rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
+    }
     rail.append(cap(e.name+' · '+(g.leader && s.owner===g.faction?'Your command':e.leader)),
       note('Trust '+e.trust+' · Local favours '+s.renown+' · Tech '+e.tech),
       note(s.stock+' supplies · '+s.ships+' ships · '+s.pop+' people'));

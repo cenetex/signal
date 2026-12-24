@@ -129,7 +129,8 @@ export function forecast(g,p,touch) {
   const v=g.voyage, dest=v.level>1?v.port:g.stars[v.to], seconds=Math.max(0,Math.ceil((v.depart-g.clock)/60))
   const out=(title,hint,verb,goal=null)=>({title,hint,verb,goal,radio:{
     name:v.name.toUpperCase(),frequency:v.loaded+' / '+v.capacity+' '+passengers(v.level).toUpperCase(),
-    quote:dest.name+' · '+(dest.patrol?dest.patrol+(dest.patrol===1?' patrol ship':' patrol ships'):'No patrol')+' · '+dest.danger+'% ambush risk'
+    quote:dest.name+' · '+(v.phase!=='arrival'?(v.brief||'Unsurveyed'):
+      (dest.patrol?dest.patrol+(dest.patrol===1?' patrol ship':' patrol ships'):'No patrol')+' · '+dest.danger+'% ambush risk')
   }})
   const key=touch?'Board':'Space'
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',

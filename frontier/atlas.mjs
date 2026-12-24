@@ -132,7 +132,7 @@ export function portrait(s) {
   canvas.setAttribute('aria-hidden','true');
   const c=canvas.getContext('2d');
   c.scale(3,3);
-  planet(c,{...s,x:28,y:28});
+  (s.known===1?echo:planet)(c,{...s,x:28,y:28});
   return canvas;
 }
 
@@ -159,18 +159,35 @@ function frame(c,s,tone,r) {
   }
 }
 
+function centre(g) {
+  const seen=g.stars.filter(s=>s.known);
+  const x=seen.map(s=>s.x), y=seen.map(s=>s.y);
+  const a=Math.min(...x), b=Math.max(...x), u=Math.min(...y), v=Math.max(...y);
+  const z=Math.max(1,Math.min(2.65,730/(b-a),425/(v-u)));
+  if(z===1) return {...g,size:1};
+  return {...g,size:Math.min(1.75,z),stars:g.stars.map(s=>!s.known?s:
+    {...s,x:500+(s.x-(a+b)/2)*z,y:314+(s.y-(u+v)/2)*z})};
+}
+
+function echo(c,s) {
+  halo(c,s.x,s.y,44,'#85caff',0.64);
+  for(const [x,y] of [[0,15],[15,0],[6,6],[6,-6]]) line(c,s.x-x,s.y-y,s.x+x,s.y+y,'#e1f9ff',1.6);
+  circle(c,s.x,s.y,4,'white',4);
+}
+
 function lanes(c,g,path) {
   for(const s of g.stars) {
-    halo(c,s.x,s.y,115,g.empires[s.owner].color,s.owner===0?0.095:0.24);
+    if(s.known===2 && !s.stale) halo(c,s.x,s.y,115,g.empires[s.owner].color,s.owner===0?0.095:0.24);
   }
   for(const a of g.stars) for(const id of a.links) {
-    if(id<=a.id) continue;
+    if(!a.known || !g.stars[id].known || id<=a.id) continue;
     const b=g.stars[id];
     const direct=a.id===g.location || b.id===g.location;
-    const local=a.owner===b.owner && a.owner!==0;
+    const local=a.owner===b.owner && a.owner>0;
     const color=direct?ice:local?g.empires[a.owner].color:'#6385a6';
     line(c,a.x,a.y,b.x,b.y,ink,5);
-    if(!a.patrol || !b.patrol) c.setLineDash([6,6]);
+    if(a.known<2 || b.known<2 || a.stale || b.stale) c.setLineDash([2,8]);
+    else if(!a.patrol || !b.patrol) c.setLineDash([6,6]);
     line(c,a.x,a.y,b.x,b.y,color,direct?2.8:1.55);
     c.setLineDash([]);
   }
@@ -178,6 +195,7 @@ function lanes(c,g,path) {
   // port that can still call a patrol this watch.
   for(const f of g.fleets) {
     const a=g.stars[f.from], b=g.stars[f.to];
+    if(a.known<2 || b.known<2 || a.stale || b.stale) continue;
     const angle=Math.atan2(b.y-a.y,b.x-a.x), color=g.empires[f.owner].color;
     const x=(a.x+b.x)/2-12*Math.sin(angle), y=(a.y+b.y)/2+12*Math.cos(angle);
     halo(c,x,y,22,color,0.5);
@@ -185,6 +203,7 @@ function lanes(c,g,path) {
   }
   for(let i=1;i<path.length;i++) {
     const a=g.stars[path[i-1]], b=g.stars[path[i]];
+    if(!a.known || !b.known) continue;
     line(c,a.x,a.y,b.x,b.y,'#ffa53a36',11);
     line(c,a.x,a.y,b.x,b.y,amber,3);
     bearing(c,(a.x+b.x)/2,(a.y+b.y)/2,Math.atan2(b.y-a.y,b.x-a.x),amber);
@@ -192,18 +211,17 @@ function lanes(c,g,path) {
 }
 
 function system(c,g,s,selected) {
-  const color=g.empires[s.owner].color;
+  const color=s.known===1?'#b7deff':g.empires[s.owner].color;
   const nearby=g.stars[g.location].links.includes(s.id);
   c.fillStyle=ink;
   c.beginPath();
   c.arc(s.x,s.y,21,0,tau);
   c.fill();
-  // A carrier can report a world's silhouette before our pilot surveys it.
-  c.save();
-  if(s.known<2) c.globalAlpha=0.48;
-  planet(c,s);
-  c.restore();
+  if(s.known===1) echo(c,s);
+  else planet(c,s);
+  if(s.stale || s.known===1) c.setLineDash([3,4]);
   circle(c,s.x,s.y,21,color,s.owner===0?1.4:2.6);
+  c.setLineDash([]);
   if(nearby) circle(c,s.x,s.y,26,ice,1.6);
   if(s.id===selected) frame(c,s,amber,31);
   if(s.id===g.location) {
@@ -245,6 +263,10 @@ const rules=`
   position:absolute;top:11%;right:3%;width:34%;height:34%;display:grid;place-items:center;
   font:bold clamp(12px,1.8cqw,20px)/1 system-ui;color:var(--flag);border-radius:50%;background:#070e1e;
 }
+@media(prefers-reduced-motion:no-preference){
+  @keyframes whisper{0%,100%{opacity:.4;transform:scale(.65)}50%{opacity:1;transform:scale(1)}}
+  [data-atlas] [data-rumour]::before{content:'';position:absolute;inset:20%;background:radial-gradient(white,#93daff55,transparent 70%);animation:whisper 2.8s infinite}
+}
 [data-atlas] button[data-star]:is(:focus-visible,:hover) {
   z-index:2;outline:1px solid #d4fffaad;outline-offset:-1px;
   box-shadow:inset 0 0 16px #a1fbff36,0 0 14px #9fe7ff31;color:white;
@@ -252,10 +274,12 @@ const rules=`
 `;
 
 export function drawAtlas(host,g,selected,path,onPick) {
+  g=centre(g);
   const previous=host.querySelector('[data-atlas]');
   const focused=previous?.contains(document.activeElement) ? document.activeElement.dataset.star : null;
   const plane=document.createElement('div');
   plane.dataset.atlas='';
+  plane.style.minWidth=Math.ceil(660/g.size)+'px';
   plane.setAttribute('role','group');
   plane.setAttribute('aria-label','Star systems');
   const style=document.createElement('style');
@@ -269,27 +293,37 @@ export function drawAtlas(host,g,selected,path,onPick) {
   plane.append(style,chart);
   const buttons=new Map();
   for(const s of g.stars) {
+    if(!s.known) continue;
+    c.save();
+    c.translate(s.x,s.y);
+    c.scale(g.size,g.size);
+    c.translate(-s.x,-s.y);
     system(c,g,s,selected);
+    c.restore();
     const button=document.createElement('button');
     button.type='button';
     button.dataset.star=String(s.id);
     button.style.left=100*s.x/W+'%';
     button.style.top=100*s.y/H+'%';
     const empire=g.empires[s.owner];
-    const tone=empire.color;
+    button.style.width=6.8*g.size+'%';
+    button.style.height=10.3*g.size+'%';
+    if(s.known===1) button.dataset.rumour='';
+    const tone=s.known===1?'#b7deff':empire.color;
     const pennant=document.createElement('b');
-    pennant.textContent=empire.symbol;
+    pennant.textContent=s.known===1?'?':s.stale?'◷':empire.symbol;
     button.style.setProperty('--flag',tone);
     button.append(pennant);
     button.style.setProperty('--star',s.id===selected?amber:tone);
     const label=document.createElement('span');
     label.textContent=g.level>1?s.name.split(' ')[0]:s.name;
     button.append(label);
-    const detail=[s.name,empire?.name ?? 'Unclaimed',s.known===2?s.type:'Unsurveyed'];
+    const detail=s.known===1?[s.name,'Rumour']:[s.name,empire.name,s.type];
     if(s.known===2 && s.relic) detail.push('Relic');
     if(s.known===2 && s.ships) detail.push(s.ships+' ships');
     if(s.id===g.location) detail.push('Your tug');
-    detail.push(s.patrol?'Patrolled':'Unpatrolled',s.danger+'% ambush risk');
+    if(s.stale) detail.push('Stale report');
+    else if(s.known===2) detail.push(s.patrol?'Patrolled':'Unpatrolled',s.danger+'% ambush risk');
     button.title=detail.join(' · ');
     button.setAttribute('aria-label',detail.join(', '));
     button.setAttribute('aria-pressed',String(selected===s.id));
