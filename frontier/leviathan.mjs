@@ -1,5 +1,6 @@
 // A berth is measured in flight metres, not screen pixels. The same little
 // tug blueprint is used for both the rack and the independent pilots.
+import { drawAssembly } from './assembly.mjs'
 import { model, project } from './cel.mjs'
 import { tug } from './hulls.mjs'
 
@@ -318,27 +319,31 @@ export function carrierImage(yard){
 }
 
 export function convoy(c,v,t){
-  const a=carrier(v)
+  const a=v.layout?.length?{width:1224,radius:370,engines:[]}:carrier(v)
   const jumping=v.phase==='warp'
   c.save()
   c.translate(v.x,v.y)
   wake(c,a,t,jumping)
-  c.drawImage(a.image,-a.width/2,-a.height/2,a.width,a.height)
-  const loaded=Math.min(a.berths.length,v.loaded)
-  for(let i=0;i<loaded;i++){
-    const {x,y}=a.berths[i]
-    miniature(c,x,y,i%7===0?'gull':i%4===0?'finch':'crew',.83)
-  }
-  for(const sign of both){
-    // Pulses chase one another around the visible arc of each coil.
-    for(let i=0;i<6;i++){
-      const p=(t*(jumping ? .9 : .14)+i/6)%1
-      const [x,y]=coilPoint(a.ring*sign,a.radius,Math.PI*p)
-      lamp(c,x,y,jumping?10:5,ice)
+  if(v.layout?.length){
+    drawAssembly(c,v.layout,a.width,v.color,v,t)
+  }else{
+    c.drawImage(a.image,-a.width/2,-a.height/2,a.width,a.height)
+    const loaded=Math.min(a.berths.length,v.loaded)
+    for(let i=0;i<loaded;i++){
+      const {x,y}=a.berths[i]
+      miniature(c,x,y,i%7===0?'gull':i%4===0?'finch':'crew',.83)
     }
-    for(const y of a.engines){
-      const x=a.stern+(Math.abs(y)>48?62:0)
-      lamp(c,x-4,y+sign*9,jumping?9:5,blue)
+    for(const sign of both){
+      // Pulses chase one another around the visible arc of each coil.
+      for(let i=0;i<6;i++){
+        const p=(t*(jumping ? .9 : .14)+i/6)%1
+        const [x,y]=coilPoint(a.ring*sign,a.radius,Math.PI*p)
+        lamp(c,x,y,jumping?10:5,ice)
+      }
+      for(const y of a.engines){
+        const x=a.stern+(Math.abs(y)>48?62:0)
+        lamp(c,x-4,y+sign*9,jumping?9:5,blue)
+      }
     }
   }
   gate(c,t,v.phase==='waiting')

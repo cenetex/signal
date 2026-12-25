@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { assembly, drawAssembly } from './assembly.mjs'
+import { armada } from './armada.mjs'
+import { convoy } from './leviathan.mjs'
 import { capital, dockHull } from './capital.mjs'
 
 test('capital flight paints one adjacent bay and reuses station tiles across a moving view',()=>{
@@ -69,15 +72,38 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       assert.equal(depth,0)
     }
     capital(c,camera,1,field) // Warm the level-three hull after changing bays.
-    for(const kind of ['refinery','mining','battery','cargo','drive+','hangar+']){
-      field.ship.modules=['frame','drive','bridge','hangar',kind]
-      const before=canvases
-      capital(c,camera,1,field)
-      assert.equal(canvases,before+1)
-      capital(c,camera,2,field)
-      assert.equal(canvases,before+1)
+    const layout=['bridge','drive','hangar','frame','refinery','mining','battery','cargo','drive+']
+      .map((kind,i)=>({kind,x:i%3-1,y:Math.floor(i/3)-1}))
+    const ship=field.ship
+    Object.assign(ship,{layout,phase:'warp',raiders:[],patrol:3})
+    const before=structuredClone(ship)
+    const plan=assembly(layout,ship.color)
+    assert.equal(plan.drives.length,2)
+    assert.equal(plan.decks.length,1)
+    for(let n=0;n<2;n++){
+      const warm=canvases
+      drawAssembly(c,layout,124,ship.color)
+      capital(c,camera,n,field)
+      dockHull(c,ship,n)
+      armada(c,ship,n)
+      convoy(c,{...ship,level:1},n)
+      if(n) assert.equal(canvases,warm)
       assert.equal(depth,0)
     }
+    assert.deepEqual(ship,before)
+    assert.equal(assembly(structuredClone(layout),ship.color),plan)
+    const warm=canvases
+    const changed=assembly([...layout,{kind:'frame',x:-2,y:0}],ship.color)
+    assert.ok(changed.w>plan.w)
+    assert.equal(canvases,warm+1) // no new voxel stamps
+    camera.station=['hub','drill','slipway','workshop','frame']
+      .map((kind,i)=>({kind,x:i%3,y:Math.floor(i/3)}))
+    capital(c,camera,1,field)
+    const station=assembly(camera.station,'#85ffe0')
+    assert.deepEqual(station.hub,{kind:'hub',x:-22,y:-11})
+    const docked=canvases
+    capital(c,camera,2,field)
+    assert.equal(canvases,docked)
     const beacons=pulses
     capital(c,camera,1,{...field,ports:[],parent:null,rocks:[],
       traffic:[{kind:'hauler',disabled:true,x:0,y:0,angle:0,r:26}]})

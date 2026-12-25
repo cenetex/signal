@@ -1,5 +1,5 @@
 import { hullProgress, inventory, shortage } from './yards.mjs'
-import { defaultModules } from './modules.mjs'
+import { blueprint } from './parts.mjs'
 import { levelOf } from './materials.mjs'
 import { foundation } from './ports.mjs'
 
@@ -27,8 +27,15 @@ export function registerFleet(g){
     ships.push({id:'legacy-'+n,level:n,name:ship?.name??local.name+' '+rank(n),
       capacity:ship?.capacity??48,color:g.empires[g.faction].color,owner:g.faction})
   }
-  for(const ship of g.ships||[]) ship.modules??=defaultModules(ship.level)
-  for(const field of old) field.ship.modules??=defaultModules(field.level)
+  for(const ship of g.ships||[]){
+    ship.layout??=blueprint(ship)
+    ship.modules=ship.layout.map(t=>t.kind)
+  }
+  for(const {ship} of old){
+    const own=g.ships?.find(h=>h.id===ship.id)
+    if(own) Object.assign(ship,{layout:own.layout,modules:own.modules,capacity:own.capacity})
+  }
+  if(g.voyage?.owned) g.voyage.layout??=g.ships?.find(h=>h.id===g.voyage.owned)?.layout
   for(const s of g.stars) if(s.yard) inventory(g,s)
   // Preserve prior flight service as labour. No old counters create minerals.
   if(oldProject?.level && !oldProject.industrial){
@@ -70,7 +77,7 @@ export function projectView(g){
   const need=info?shortage(g,s):starter?'ferrite':''
   const label=starter?'Carrier · 0/1 ferrite':info?name+' · '+info.fitted+'/'+info.total+' fitted':name+' · Order at yard'
   const hint=starter?'Tow ferrite to Prospect to replace the last frame.':
-    !info?'X · Choose a hull at the orbital yard in '+s.name+'.':
+    !info?'X · Design a ship at the orbital yard in '+s.name+'.':
     need?'Deliver '+need+' to '+s.name+'.':requires||'All materials secured · Assembly in progress'
   return {level,label,name,need,hint,line,requires,progress:info?.progress??(starter?6/7:0)}
 }
@@ -80,13 +87,13 @@ function vessel(g,n) {
   const waiting=local.hangars?.[n]?.ship
   if(waiting && (!own || own.id===waiting.id)){
     const {level,id,owned,name,flag,color,capacity,loaded}=waiting
-    return {level,id,owned,name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules??defaultModules(n)}
+    return {level,id,owned,name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules,layout:own?.layout??waiting.layout}
   }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
   return {level:n,id:own?.id??'duty-'+n,owned:own?.id,
     name:own?.name??local.name+' '+rank(n),flag,color:g.empires[flag].color,
-    capacity,modules:own?.modules??defaultModules(n),loaded:Math.round(capacity*.65)}
+    capacity,modules:own?.modules,layout:own?.layout,loaded:Math.round(capacity*.65)}
 }
 
 export function dock(g) {
@@ -96,6 +103,7 @@ export function dock(g) {
   if(!ship.owned) {
     ship.building=true
     const y=star(g).yard
+    if(y?.job?.level===level) ship.layout=y.job.layout
     ship.progress=y?.job?.level===level?hullProgress(y).progress:level===1&&!g.address&&!g.location?6/7:0
   }
   return {...ship,...point,angle:0,r:field?120:150,kind:'dock'}
@@ -115,6 +123,7 @@ function board(g,ship){
   if(saved){
     delete local.hangars[ship.level]
     if(field.ship.id!==ship.id) Object.assign(field.ship,ship)
+    field.ship.layout=ship.layout
     field.ship.modules=ship.modules
     field.ship.capacity=ship.capacity
     field.ship.loaded=Math.min(field.ship.loaded,ship.capacity)
@@ -174,7 +183,7 @@ export function takeWatch(g,v){
     const n=layer(g)+1
     const ship=vessel(g,n)
     if(n===v.level) Object.assign(ship,{id:v.owned||'duty-'+n,owned:v.owned,
-      modules:v.modules??ship.modules,name:v.name,flag:v.flag,color:v.color,loaded:v.loaded,capacity:v.capacity})
+      layout:v.layout??ship.layout,modules:v.modules??ship.modules,name:v.name,flag:v.flag,color:v.color,loaded:v.loaded,capacity:v.capacity})
     const field=board(g,ship)
     Object.assign(field.ship,ship,{x:0,y:0,angle:0})
   }

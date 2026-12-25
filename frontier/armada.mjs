@@ -1,6 +1,7 @@
 // Every deck is drawn in its own flight frame. For a passenger small
 // enough to dock, the next set of berths is smaller than a pixel. Bake
 // that ship's silhouette once, without walking the rest of the hierarchy.
+import { drawAssembly } from './assembly.mjs'
 import { convoy } from './leviathan.mjs'
 
 const sides=[-1,1], tau=Math.PI*2
@@ -266,21 +267,22 @@ function passenger(v){
 // A zoom can have both parent and child on screen. Keep only two distinct
 // scales in memory. Passenger count is deliberately not part of the key.
 const cache=[]
-function blueprint(v){
-  const key=[v.level,v.capacity,v.color,v.flag,!!v.owned].join(':')
+function blueprint(v,snapped=false){
+  const key=[v.level,v.capacity,v.color,v.flag,!!v.owned,snapped].join(':')
   const hit=cache.find(a=>a.key===key)
   if(hit) return hit
   const a=plan(v)
+  a.key=key
+  if(cache.length===2) cache.shift()
+  cache.push(a)
+  if(snapped) return a
   const c=sheet(1700,760,1.5)
   framing(c,a,v)
-  a.key=key
   a.image=c.canvas
   a.bays=[]
   for(let j=0;j<a.rows;j++) for(let i=0;i<a.cols/2;i++)
     for(const side of sides) for(const sign of sides)
       a.bays.push([side*(60+50*i),sign*(62+30*j)])
-  if(cache.length===2) cache.shift()
-  cache.push(a)
   return a
 }
 function plume(c,x,y,t,a,warp){
@@ -318,8 +320,9 @@ export function warshipImage(yard){
 }
 
 export function armada(c,v,t){
-  const a=blueprint(v), warp=v.phase==='warp'
-  if(!a.ship) a.ship=passenger(v)
+  const snapped=!!v.layout?.length
+  const a=blueprint(v,snapped), warp=v.phase==='warp'
+  if(!a.ship && (!snapped || v.patrol || v.raiders?.length)) a.ship=passenger({...v,layout:null})
   c.save()
   c.translate(v.x,v.y)
   if(warp){
@@ -337,24 +340,28 @@ export function armada(c,v,t){
       c.stroke()
     }
   }
-  for(const k of [-1,0,1]) plume(c,-790,k*62,t,a,warp)
-  for(const sign of sides)
-    plume(c,-700,sign*(Math.max(a.beam-24,136)+(a.body===1?40:0)),t,a,warp)
-  c.drawImage(a.image,-850,-380,1700,760)
-  const occupied=Math.min(a.bays.length,Math.max(0,v.loaded-(v.phase==='waiting'?0:1)))
-  for(let i=0;i<occupied;i++){
-    const [x,y]=a.bays[i]
-    c.drawImage(a.ship,x-23,y-10,46,20)
-  }
-  // The host can animate the actual last frame into these clamps.
-  if(!v.overlay) c.drawImage(a.ship,-32,-14,64,28)
-  for(const side of sides){
-    for(const sign of sides){
-      light(c,side*48,sign*25,13+4*Math.sin(5*t),gold)
-      light(c,side*a.span*.62+side*107,sign*(a.beam+51),14,a.drive)
+  if(snapped){
+    drawAssembly(c,v.layout,1480,v.color,v,t)
+  }else{
+    for(const k of [-1,0,1]) plume(c,-790,k*62,t,a,warp)
+    for(const sign of sides)
+      plume(c,-700,sign*(Math.max(a.beam-24,136)+(a.body===1?40:0)),t,a,warp)
+    c.drawImage(a.image,-850,-380,1700,760)
+    const occupied=Math.min(a.bays.length,Math.max(0,v.loaded-(v.phase==='waiting'?0:1)))
+    for(let i=0;i<occupied;i++){
+      const [x,y]=a.bays[i]
+      c.drawImage(a.ship,x-23,y-10,46,20)
     }
+    // The host can animate the actual last frame into these clamps.
+    if(!v.overlay) c.drawImage(a.ship,-32,-14,64,28)
+    for(const side of sides){
+      for(const sign of sides){
+        light(c,side*48,sign*25,13+4*Math.sin(5*t),gold)
+        light(c,side*a.span*.62+side*107,sign*(a.beam+51),14,a.drive)
+      }
+    }
+    light(c,792,0,25+9*Math.sin(4*t),a.drive)
   }
-  light(c,792,0,25+9*Math.sin(4*t),a.drive)
   const count=Math.min(v.patrol,12)
   for(let i=0;i<count;i++){
     const angle=t*.18+i*tau/count

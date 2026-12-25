@@ -1,3 +1,4 @@
+import { count } from './station.mjs'
 import { deposits } from './geology.mjs'
 
 export const raw=['ferrite','copper','silica','gas','jewel']
@@ -50,7 +51,8 @@ export function extract(g,s){
     g.helms?.at(-1)?.ship.modules?.includes('mining')
   // Primary seams run each watch. Secondary seams share a scanner.
   const add=key=>{ if(key && mine[key]<12) mine[key]++ }
-  add(veins[0])
+  const drills=count(s,'drill')
+  for(let i=0;i<drills;i++) add(veins[0])
   if(veins.includes('jewel') && g.turn%8===0) add('jewel')
   const secondary=veins.slice(1).filter(key=>key!=='jewel')
   if(secondary.length && g.turn%2===0){

@@ -6,7 +6,7 @@ import { model, project } from './cel.mjs'
 import { ring } from './harbours.mjs'
 import { tug } from './hulls.mjs'
 import { voxel } from './voxel.mjs'
-import { sockets, utility } from './modules.mjs'
+import { assembly, drawAssembly, drawStation } from './assembly.mjs'
 
 const tau=Math.PI*2, sides=[-1,1]
 const ink='#060d1d', slate='#263651', steel='#647e98', silver='#b1c4cf', shell='#efeada'
@@ -153,12 +153,15 @@ function stationTile(kind){
     circle(c,50,2,mint)
   })
 }
-function port(c,p,t,level,tick){
+function port(c,p,t,level,tick,layout){
   const color=p.color||mint
   c.save()
   c.translate(p.x,p.y)
   c.scale(p.r/200,p.r/200)
-  c.drawImage(stationTile(p.kind),-200,-200,400,400)
+  if(p.kind==='station' && layout?.length){
+    circle(c,200,2,color+'70')
+    drawStation(c,layout,432,color)
+  }else c.drawImage(stationTile(p.kind),-200,-200,400,400)
   for(let i=0;i<4;i++){
     const a=i*tau/4+t*.27
     circle(c,43,3,color,a,a+.98)
@@ -251,115 +254,45 @@ function jet(c,x,y,len,w,t){
     if(i<4) block(c,x-len*(i+.5)/5,y,Math.abs(len)/5+1,h*.43,ice)
   }
 }
-// Symmetric mounts share one small voxel sprite per fitting. The collars
-// straddle the outer armour belts without hiding the ship's landing bay.
-function kit(v,kind){
-  v.box(-10,-3,-1,9,3,0,'ink')
-  v.box(-9,-3,1,8,3,1,'slate')
-  if(kind==='refinery'){
-    for(const x of [-6,0,6]){
-      v.box(x-2,-4,1,x+2,4,2,'copper')
-      v.box(x-2,-3,3,x+2,3,3,'ink')
-      for(let j=-2;j<=2;j+=2) v.box(x-1,j,4,x+1,j,4,'fire')
-    }
-  }else if(kind==='hangar+'){
-    v.box(-9,-5,1,9,5,1,'steel')
-    v.box(-8,-4,2,8,4,2,'ink')
-    for(let j=-2;j<=2;j++){
-      const x=j*3
-      v.box(x,-2,3,x,2,3,'blue')
-      v.set(x,2,4,'mint')
-    }
-    for(const y of sides) v.box(-8,y*4,3,8,y*4,3,'hull')
-  }else if(kind==='cargo'){
-    for(let i=-2;i<=2;i++){
-      const x=i*4
-      v.box(x-1,-4,1,x+1,4,3,i%2?'hull':'gold')
-      for(const y of sides) v.box(x-1,2*y,4,x+1,2*y,4,'steel')
-    }
-  }else if(kind==='battery'){
-    v.box(-8,-4,1,-1,4,3,'steel')
-    for(const sign of sides){
-      const y=sign*2
-      v.box(-7,y-1,3,4,y+1,4,'slate')
-      v.box(3,y,4,10,y,4,'hull')
-      v.set(10,y,4,'rose')
-      v.box(-7,y,5,-4,y,5,'rose')
-    }
-  }else if(kind==='drive+'){
-    for(let i=-4;i<=4;i++){
-      const length=4-Math.floor(Math.abs(i)/2)
-      v.box(i*2,-length,1,i*2,length,3,i%2?'violet':'steel')
-    }
-    v.box(-10,-1,4,5,1,4,'ice')
-    v.box(-9,0,5,7,0,5,'violet')
-  }else{
-    // Three sockets with pilot lights and two forked grapple arms apiece.
-    for(const x of [-7,0,7]){
-      v.box(x-2,-3,1,x+2,3,2,'teal')
-      v.box(x-1,-2,3,x+1,2,3,'ink')
-      v.set(x,0,4,'mint')
-      for(const d of sides) v.box(x+d,3,2,x+d,5,3,'hull')
-    }
-  }
-}
-function attachments(c,s,width,t){
-  const count=sockets(s)
-  const step=width*(count===2?.30:count===3?.235:.192)
-  const size=step*1.13
-  for(let i=0;i<count;i++){
-    const k=utility(s,i)
-    if(!k) continue
-    const image=tile('kit-'+k,96,g=>project(g,model(v=>kit(v,k)),0,3.7))
-    const x=(i-(count-1)/2)*step
-    for(const side of sides){
-      const y=side*width*(s.level===1?.183:.165)
-      for(const end of sides) plate(c,x+end*size*.28,y*.78,size*.10,width*.115,steel,width*.009)
-      c.save()
-      c.translate(x,y)
-      c.scale(1,side)
-      c.drawImage(image,-size/2,-size/2,size,size)
-      if(k==='refinery') light(c,0,0,size*(.058+.017*Math.sin(8*t)),amber)
-      if(k==='mining') light(c,size*.27,0,size*.034,mint)
-      if(k==='drive+') light(c,-size*.26,0,size*(s.boost?.113:s.thrust?.066:.029),'#a48be5')
-      c.restore()
-    }
-  }
-}
 // Draw the same hull through an approach, latch and change of frame.
 // The passage painters own the large cached images and their palettes.
 function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
   const carrier=s.level===1
-  const image=carrier?carrierImage(s):warshipImage(s)
-  const height=width*image.height/image.width
   c.save()
   c.translate(s.x,s.y)
   c.rotate(s.angle||0)
-  if(docking && s.building){
-    construction(c,image,width,height,Math.max(0,Math.min(1,s.progress||0)),t)
-    c.restore()
-    return
+  if(s.layout?.length && !s.building){
+    drawAssembly(c,s.layout,width,s.color,s,t)
+  }else{
+    const plan=s.layout?.length?assembly(s.layout,s.color):null
+    const image=plan?.image ?? (carrier?carrierImage(s):warshipImage(s))
+    const span=plan?width*Math.min(1,.72*plan.w/plan.h):width
+    const height=span*image.height/image.width
+    if(docking && s.building){
+      construction(c,image,span,height,Math.max(0,Math.min(1,s.progress||0)),t)
+      c.restore()
+      return
+    }
+    const strength=s.boost ? .65 : s.thrust ? .31 : .065
+    for(let i=-1;i<=1;i++)
+      jet(c,-width*.46,i*width*.036,width*strength,width*(s.boost ? .042 : .03),t)
+    if(!docking && (s.braking||s.reverse))
+      for(const side of sides) jet(c,width*.44,side*width*.045,-33,5,t)
+    c.drawImage(image,-width/2,-height/2,width,height)
+    // One dot per occupied berth, in exactly the order used during travel.
+    const cols=s.capacity===192?16:s.capacity===96?12:8
+    const u=width/(carrier?2*(cols*21+444):1700)
+    const occupied=Math.min(s.loaded||0,s.capacity)
+    for(let i=0;i<occupied;i++){
+      const sign=i%2?1:-1
+      const col=Math.floor(i/2)%cols,row=Math.floor(i/(2*cols))
+      const x=carrier?(col-(cols-1)/2)*42:(col%2?1:-1)*(60+Math.floor(col/2)*50)
+      const y=sign*(carrier?75+row*30:62+row*30)
+      block(c,x*u,y*u,25*u,10*u,i%6?silver:amber)
+      block(c,(x-10)*u,y*u,4*u,14*u,ice)
+    }
+    for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
   }
-  const strength=s.boost ? .65 : s.thrust ? .31 : .065
-  for(let i=-1;i<=1;i++)
-    jet(c,-width*.46,i*width*.036,width*strength,width*(s.boost ? .042 : .03),t)
-  if(!docking && (s.braking||s.reverse))
-    for(const side of sides) jet(c,width*.44,side*width*.045,-33,5,t)
-  c.drawImage(image,-width/2,-height/2,width,height)
-  // One dot per occupied berth, in exactly the order used during travel.
-  const cols=s.capacity===192?16:s.capacity===96?12:8
-  const u=width/(carrier?2*(cols*21+444):1700)
-  const occupied=Math.min(s.loaded||0,s.capacity)
-  for(let i=0;i<occupied;i++){
-    const sign=i%2?1:-1
-    const col=Math.floor(i/2)%cols,row=Math.floor(i/(2*cols))
-    const x=carrier?(col-(cols-1)/2)*42:(col%2?1:-1)*(60+Math.floor(col/2)*50)
-    const y=sign*(carrier?75+row*30:62+row*30)
-    block(c,x*u,y*u,25*u,10*u,i%6?silver:amber)
-    block(c,(x-10)*u,y*u,4*u,14*u,ice)
-  }
-  for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
-  attachments(c,s,width,t)
   if(!docking){
     for(let i=0;i<cargo;i++){
       const x=(i-(cargo-1)/2)*7
@@ -425,7 +358,7 @@ export function capital(ctx,camera,now,field){
   const dx=camera.width/(2*camera.zoom),dy=camera.height/(2*camera.zoom)
   const visible=(p,r)=>Math.abs(p.x-camera.x)<=dx+r && Math.abs(p.y-camera.y)<=dy+r
   ctx.save()
-  for(const p of field.ports) if(visible(p,p.r)) port(ctx,p,now,level,field.tick)
+  for(const p of field.ports) if(visible(p,p.r)) port(ctx,p,now,level,field.tick,camera.station)
   if(parent && parent.level===level+1 && visible(parent,510)) dockHull(ctx,parent,now)
   for(let i=0;i<field.rocks.length;i++){
     const a=field.rocks[i]

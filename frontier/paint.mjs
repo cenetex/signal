@@ -1,3 +1,4 @@
+import { assembly, drawStation } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
 import { capital, dockHull } from './capital.mjs';
@@ -279,7 +280,7 @@ function cargo(c, a, now) {
   c.restore();
 }
 
-function station(c, s, home, now) {
+function station(c, s, home, now, layout) {
   c.save();
   c.translate(s.x,s.y);
   const color = s.online ? mint : amber;
@@ -289,7 +290,8 @@ function station(c, s, home, now) {
   arc(c,color+'77',0.75,intake);
   c.setLineDash([]);
   c.scale(s.r/60,s.r/60);
-  miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
+  if(home && layout?.length) drawStation(c,layout,176,color);
+  else miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
   if (s.online) {
     c.rotate(-now*0.35);
     arc(c, '#082330', 3, 24);
@@ -595,7 +597,7 @@ function flotilla(c,v,player,t,clock) {
   const blend=depth%1;
   const below=v.level>4 && current>2?current+v.level-4:current;
   const ship=(level,overlay=false)=>{
-    const manifest=level===v.level?v:{...v,level,patrol:0,raiders:[],capacity:96,loaded:76};
+    const manifest=level===v.level?v:{...v,layout:null,level,patrol:0,raiders:[],capacity:96,loaded:76};
     if(level===1){
       convoy(c,manifest,t);
       if(held) tug(c,{...player,x:0,y:0,angle:0,grace:0,thrust:false,boost:false},true,t);
@@ -671,8 +673,10 @@ function welder(v){
 // the travelling crane and its cut line, never the sprite cache key.
 export function slipway(c,yard,t){
   const ready=yard.stage==='moored', dread=yard.level===2;
-  const image=dread?warshipImage(yard):carrierImage(yard);
-  const w=dread?420:320+(yard.capacity===192?42:yard.capacity===96?22:0);
+  const plan=yard.layout?.length?assembly(yard.layout,yard.color):null;
+  const image=plan?.image ?? (dread?warshipImage(yard):carrierImage(yard));
+  const span=dread?420:320+(yard.capacity===192?42:yard.capacity===96?22:0);
+  const w=plan?span*Math.min(1,.72*plan.w/plan.h):span;
   const h=w*image.height/image.width, r=w/2;
   const p=ready?1:Math.max(0,Math.min(1,yard.progress));
   const front=-r+w*(.1+.9*p);
@@ -844,7 +848,7 @@ export function paint(ctx, world, player, camera, now) {
   if(!v && camera.yard && visible({x:90,y:-153},250)) slipway(ctx,camera.yard,now);
   express(ctx,world,now,visible);
   signal(ctx,world,now);
-  for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now);
+  for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now,camera.station);
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
   for (const ship of ships) {
     const id = ship.tow || ship.beam;

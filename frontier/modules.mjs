@@ -1,97 +1,55 @@
-// The commissioning bill pays for the four main systems. Numbered
-// hardpoints follow them in modules. Empty gaps survive a JSON round trip.
-const core=['frame','drive','bridge','hangar']
-export function defaultModules(){ return [...core] }
-export const sockets=ship=>Math.min(4,(ship.level||1)+1)
+import { blueprint, components, stationComponents, checkLayout, billOf, copyLayout, performanceOf } from './parts.mjs'
+import { stationPlan, count } from './station.mjs'
+import { craft, unload } from './yards.mjs'
 
-const options=[
-  {kind:'mining', name:'Mining drones', benefit:'+1 local lot per watch', cost:{controller:1}, mass:.06},
-  {kind:'cargo', name:'Cargo racks', benefit:'+2 lots per load', cost:{frame:1}, mass:.12},
-  {kind:'refinery', name:'Mobile forge', benefit:'Refine in flight', cost:{motor:1}, mass:.18, mission:'freight'},
-  {kind:'battery', name:'Twin battery', benefit:'Double fire · 440 m', cost:{motor:1,controller:1}, mass:.09},
-  {kind:'hangar+', name:'Hangar extension', benefit:'Double berths', cost:{frame:2,motor:1,controller:1}, mass:.16},
-  {kind:'drive+', name:'Crystal drive', benefit:'Faster thrust and turns', cost:{motor:1,gas:1,jewel:1}, mass:-.24}
-]
-const byKind=new Map(options.map(o=>[o.kind,o]))
-export const utility=(ship,index=0)=>ship.modules?.[core.length+index]
-export function inertia(ship){
-  let mass=1
-  for(let i=0;i<sockets(ship);i++) mass+=byKind.get(utility(ship,i))?.mass??0
-  return mass
-}
-
-function purchase(g,s,cost,pay){
-  const parts=Object.entries(cost)
-  for(const [key,n] of parts) if((s.yard?.[key]??0)<n) return 'Need '+key
-  if(pay) for(const [key,n] of parts) s.yard[key]-=n
-  return ''
-}
+export { blueprint, components, stationComponents }
 
 function helm(g){
   const field=g.helms?.at(-1), ship=field?.ship
   const hull=ship?.id && g.ships?.find(h=>h.id===ship.id)
-  if(!hull || g.voyage) return
-  const star=g.stars[g.location], port=field.ports?.[0]
+  if(!hull) return {reason:'Board your own ship'}
+  const port=field.ports?.[0]
   const away=port && Math.hypot(ship.x-port.x,ship.y-port.y)>port.r+245
-  const reason=!star.pop?'No port':away?'Return to exchange':field.cargo?'Unload first':''
-  return {field,ship,hull,star,reason}
+  return {ship,hull,reason:away?'Return to exchange':field.cargo?'Unload first':''}
 }
 
-const salvage={mining:'wafer',cargo:'plate','hangar+':'plate',refinery:'coil',battery:'coil','drive+':'coil'}
-
-export function fittings(g,craft=purchase,index=0){
-  const h=helm(g)
-  if(!h || !Number.isInteger(index) || index<0 || index>=sockets(h.hull)) return []
-  const current=utility(h.hull,index)
-  const rows=options.filter(o=>!o.mission || h.field.mission===o.mission).map(o=>{
-    const price=Object.entries(o.cost).map(([key,n])=>n+' '+key).join(' + ')
-    const installed=current===o.kind
-    const reason=installed?'Installed':h.reason ||
-      (h.hull.modules?.includes(o.kind)?'Already fitted':
-        o.kind==='hangar+' && h.hull.capacity>=192?'Maximum berths':craft(g,h.star,o.cost,false))
-    const label=o.name+' · '+o.benefit+(installed?'':' · '+price)
-    return {kind:o.kind,label,reason}
-  })
-  const item=byKind.get(current)
-  if(item){
-    const part=salvage[current]
-    const reason=h.reason || ((h.star.yard?.[part]??0)>=24?'Salvage bin full':'')
-    rows.push({kind:'remove',label:'Remove '+item.name+' · Salvage 1 '+part,reason})
-  }
-  return rows
+// Orders can wait for deliveries. Rebuilding at the exchange requires all
+// new pieces now. The yard never credits salvage before the work is paid.
+export function assess(g,layout,order=null){
+  const s=g.stars[g.location], station=order==='station'
+  const {hull,reason}=order?{}:helm(g)
+  const error=checkLayout(layout,station)
+  const stats={cost:{},limit:35,reason:error,capacity:0,thrust:0,turn:0}
+  if(!Array.isArray(layout)||layout.length>35||layout.some(t=>
+    !(station?stationComponents:components).some(c=>c.kind===t?.kind))) return stats
+  if(station){
+    for(const key of ['drill','workshop','slipway']) stats[key+'s']=count({station:layout},key)
+  }else Object.assign(stats,performanceOf(copyLayout(layout)))
+  const previous=station?stationPlan(s):hull?blueprint(hull):[]
+  const bill=billOf(layout,order?.level??hull?.level,previous)
+  const failure=error || (g.voyage?'Finish passage first':!s.pop?'No port':reason) ||
+    (order&&!station?order.reason:craft(g,s,bill.cost,false))
+  return {...stats,...bill,reason:failure||''}
 }
 
-export function refit(g,kind,craft=purchase,index=0){
-  const row=fittings(g,craft,index).find(o=>o.kind===kind)
-  if(!row || row.reason) return row?.reason || 'Fitting unavailable'
-  const {star,hull,ship}=helm(g)
-  const before=utility(hull,index)
-  const item=byKind.get(kind)
-  let message
-  if(kind==='remove'){
-    // Recover one subcomponent. Never refund the full installed kit.
-    const part=salvage[before]
-    const yard=star.yard??={}
-    yard[part]=(yard[part]??0)+1
-    message=byKind.get(before).name+' removed · +1 '+part
-  }else{
-    const failure=craft(g,star,item.cost,true)
-    if(failure) return failure
-    message=item.name+' installed'
+export function commitLayout(g,layout,target=null){
+  if(target!==null && target!=='station') return 'Unknown build site'
+  const s=g.stars[g.location]
+  const {reason,cost,salvage,capacity}=assess(g,layout,target)
+  if(reason) return reason
+  const failure=craft(g,s,cost)
+  if(failure) return failure
+  for(const [key,n] of Object.entries(salvage)) unload(g,s,key,n)
+  if(target==='station'){
+    s.station=copyLayout(layout)
+    return s.name+' · Station rebuilt'
   }
-  const modules=[...(hull.modules??core)]
-  while(modules.length<core.length+index) modules.push(null)
-  modules[core.length+index]=item?.kind??null
-  // Only a change to the extension affects berths. The manifest keeps
-  // its occupancy fraction. Odd half-seats always round down.
-  if(before==='hangar+' || kind==='hangar+'){
-    const factor=kind==='hangar+'?2:.5
-    hull.capacity*=factor
-    ship.capacity=hull.capacity
-    for(const target of new Set([ship,hull])) if(Number.isFinite(target.loaded))
-      target.loaded=Math.min(hull.capacity,Math.floor(target.loaded*factor))
+  const {hull,ship}=helm(g)
+  for(const vessel of [hull,ship]){
+    vessel.layout=copyLayout(layout)
+    vessel.modules=layout.map(p=>p.kind)
+    vessel.capacity=capacity
+    if(Number.isFinite(vessel.loaded)) vessel.loaded=Math.min(capacity,vessel.loaded)
   }
-  hull.modules=modules
-  ship.modules=[...modules]
-  return hull.name+' · '+message
+  return hull.name+' · Rebuilt · '+layout.length+' parts'
 }

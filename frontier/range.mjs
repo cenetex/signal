@@ -1,7 +1,7 @@
 // Each depth has its own local flight frame. Distant hulls in the sky have
 // no mass here. The host owns transfer through the next ship's bay.
 import { rng, placeName } from './galaxy.mjs'
-import { inertia as massFactor } from './modules.mjs'
+import { performanceOf } from './parts.mjs'
 
 const dt=1/60, tau=2*Math.PI
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x))
@@ -87,11 +87,13 @@ const shipOrigin={x:0,y:0}
 // Keep the tug's brake latch: only a new press from zero engages reverse.
 // Heavier ships respond more slowly and retain their transverse velocity.
 function helm(p,input){
-  const inertia=(1+.18*Math.log2(p.level))*massFactor(p)
+  const {thrust,turn:steer}=performanceOf(p.layout)
+  const scale=100*(1+.18*Math.log2(p.level))
+  const inertia=scale/thrust, yaw=scale/steer
   const turn=input.park?0:clamp(input.turn||0,-1,1)
-  p.turn+=(turn-p.turn)*.18/inertia
+  p.turn+=(turn-p.turn)*.18/yaw
   if(Math.abs(p.turn)<.001) p.turn=0
-  p.angle+=p.turn*2*dt/inertia
+  p.angle+=p.turn*2*dt/yaw
   if(p.angle>Math.PI) p.angle-=tau
   if(p.angle< -Math.PI) p.angle+=tau
   const throttle=input.park?0:clamp(input.thrust||0,0,1)
@@ -236,7 +238,7 @@ function freight(f){
     const key=available(f)
     if(!key) return null
     const modules=f.ship.modules
-    const capacity=(f.ship.capacity>=96?4:2)+(modules?.includes('cargo')?2:0)
+    const capacity=Math.floor(f.ship.capacity/24)+2*(modules?.filter(k=>k==='cargo').length||0)
     const deep=port!==f.ports[1] && port!==f.ports[2]
     f.cargo=Math.min(capacity+Number(deep),f.stock[key])
     f.stock[key]-=f.cargo

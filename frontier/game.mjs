@@ -1,5 +1,6 @@
 import { depot, levelOf } from './materials.mjs';
-import { fittings, refit } from './modules.mjs';
+import { commitLayout } from './modules.mjs';
+import { stationPlan } from './station.mjs';
 import { configureGeology, mineralName, mineralColor, lockHint } from './geology.mjs';
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
@@ -15,7 +16,7 @@ import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { hullProgress, yardOrder, yardView, craft, unload, inventory, shortage } from './yards.mjs';
+import { hullProgress, yardOrder, yardView, unload, inventory, shortage } from './yards.mjs';
 import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
@@ -128,9 +129,8 @@ function plot(){
     project:()=>projectView(realm),
     routes:()=>lanes(realm),
     linked:()=>network(realm).length,
-    fittings:index=>fittings(realm,craft,index),
-    install:(kind,index)=>{
-      const news=refit(realm,kind,craft,index);
+    commitLayout:(layout,target)=>{
+      const news=commitLayout(realm,layout,target);
       saveRealm();
       return news;
     },
@@ -153,8 +153,8 @@ function plot(){
       return result;
     },
     yard:()=>yardView(realm),
-    order:kind=>{
-      const news=yardOrder(realm,kind);
+    order:(kind,layout)=>{
+      const news=yardOrder(realm,kind,layout);
       saveRealm();
       return news;
     },
@@ -1044,7 +1044,7 @@ function slipway(g) {
   const job=g.stars[g.location].yard?.job;
   if(job) {
     const {level,capacity,progress}=hullProgress(g.stars[g.location].yard);
-    return {level,capacity,progress,stage:'building',flag:job.owner,color:g.empires[job.owner].color};
+    return {level,capacity,progress,layout:job.layout,stage:'building',flag:job.owner,color:g.empires[job.owner].color};
   }
 
 }
@@ -1111,6 +1111,7 @@ function frame(now) {
   const view = {...camera};
   if(cruising()){
     view.star=realm.stars[realm.location];
+    if(view.star.pop) view.station=stationPlan(view.star);
     view.region=district(realm);
     if(f && !v){
       const s=view.star, y=s.yard, need=y?.job?shortage(realm,s):'';

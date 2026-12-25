@@ -1,3 +1,4 @@
+import { count } from './station.mjs'
 import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
 import { establish } from './ports.mjs'
@@ -64,11 +65,19 @@ function workshop(g,s){
   s.shiftAt=g.turn
   const mine=depot(s), y=inventory(g,s)
   const product=parts.includes(s.output)?s.output:null
-  const demand=product?{frame:['ferrite'],motor:['ferrite','copper'],controller:['copper','silica']}[product]:
-    [shortage(g,s),...raw.slice().sort((a,b)=>y[a]-y[b])]
-  const key=demand.find(k=>k && mine[k]>0 && y[k]<24 && (!product || y[k]<1))
-  if(key && deposit(g,s,key)) mine[key]--
-  s.blocked=product?producePart(g,s,product):''
+  // Every bay takes one shuttle trip. Recheck demand as each lot lands.
+  const bays=count(s,'workshop')
+  for(let i=0;i<bays;i++){
+    if(product && y[product]>=24){
+      s.blocked=producePart(g,s,product)
+      break
+    }
+    const demand=product?{frame:['ferrite'],motor:['ferrite','copper'],controller:['copper','silica']}[product]:
+      [shortage(g,s),...raw.slice().sort((a,b)=>y[a]-y[b])]
+    const key=demand.find(k=>k && mine[k]>0 && y[k]<24 && (!product || y[k]<1))
+    if(key && deposit(g,s,key)) mine[key]--
+    s.blocked=product?producePart(g,s,product):''
+  }
 }
 
 export function industry(g){

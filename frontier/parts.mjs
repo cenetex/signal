@@ -10,7 +10,14 @@ export const components=[
   {kind:'battery',name:'Twin battery',benefit:'Double fire · 440 m',cost:{motor:1,controller:1},mass:.09},
   {kind:'drive+',name:'Crystal drive',benefit:'Boost thrust and turns',cost:{motor:1,gas:1,jewel:1},mass:.1}
 ]
-const byKind=new Map(components.map(o=>[o.kind,o]))
+export const stationComponents=[
+  {kind:'hub',name:'Hub',benefit:'Station command',cost:{}},
+  components.find(c=>c.kind==='frame'),
+  {kind:'slipway',name:'Slipway',benefit:'+1 assembly per shift',cost:{frame:2,motor:1}},
+  {kind:'drill',name:'Drill',benefit:'+1 ore per watch',cost:{frame:1,motor:1}},
+  {kind:'workshop',name:'Workshop',benefit:'+1 shuttle cycle per watch',cost:{motor:1,controller:1}}
+]
+const byKind=new Map([...components,...stationComponents].map(o=>[o.kind,o]))
 const repeat=new Set(['frame','drive','hangar','cargo'])
 export const copyLayout=parts=>parts.map(({kind,x,y})=>({kind,x,y}))
 
@@ -27,28 +34,35 @@ export function blueprint(ship){
   return parts
 }
 
-export function checkLayout(layout){
+export function checkLayout(layout,station=false){
   if(!Array.isArray(layout) || !layout.length || layout.length>35) return 'Use the 7 × 5 grid'
   const grid=new Set(), kinds=new Set()
-  let bays=0
+  const catalogue=station?stationComponents:components
+  const anchor=station?'hub':'bridge'
+  const counts={}
   for(const cell of layout){
     const {kind,x,y}=cell||{}
-    if(!byKind.has(kind)) return 'Unknown component'
+    if(!catalogue.some(c=>c.kind===kind)) return 'Unknown component'
     if(!Number.isInteger(x)||!Number.isInteger(y)||Math.abs(x)>3||Math.abs(y)>2) return 'Outside the grid'
-    if(kind==='bridge' && (x||y)) return 'Centre the bridge'
+    if(kind===anchor && (x||y)) return 'Centre the '+anchor
     if(grid.has(x+10*y)) return 'Overlapping components'
-    if(kinds.has(kind) && !repeat.has(kind)) return 'One '+byKind.get(kind).name+' per ship'
-    if(kind==='hangar' && ++bays>4) return 'Maximum four hangars'
+    if(kinds.has(kind) && !repeat.has(kind) && (!station||kind===anchor)) return 'One '+byKind.get(kind).name+' per ship'
+    counts[kind]=(counts[kind]||0)+1
+    if((kind==='hangar'||station&&kind!=='frame') && counts[kind]>4) return 'Maximum four '+kind+'s'
     kinds.add(kind)
     grid.add(x+10*y)
   }
-  if(!kinds.has('bridge')) return 'Add the bridge'
+  if(!kinds.has(anchor)) return 'Add the '+anchor
   const queue=[0]
   grid.delete(0)
   for(const p of queue) for(const d of [-1,1,-10,10]) if(grid.delete(p+d)) queue.push(p+d)
   if(grid.size) return 'Connect every part edge to edge'
+  if(station){
+    for(const key of ['slipway','workshop','drill']) if(!kinds.has(key)) return 'Add a '+key
+    return ''
+  }
   if(!kinds.has('drive')) return 'Add a drive'
-  if(!bays) return 'Add a hangar'
+  if(!counts.hangar) return 'Add a hangar'
   return ''
 }
 
@@ -61,7 +75,7 @@ export function billOf(layout,level,previous=[]){
   const cost={},salvage={}
   for(const [kind,n] of delta){
     if(n<0){
-      const key=kind==='mining'?'wafer':['frame','cargo','hangar'].includes(kind)?'plate':'coil'
+      const key=kind==='mining'?'wafer':['frame','cargo','hangar','slipway','drill'].includes(kind)?'plate':'coil'
       salvage[key]=(salvage[key]||0)-n
       continue
     }

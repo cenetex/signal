@@ -31,7 +31,7 @@ export function sailing(g,to,p) {
 // hull. A private countdown starts when the tug reaches the clamps.
 export function cargoLimit(g,ship,key='ferrite') {
   const slots=ship.level===2?8:Math.floor(ship.capacity/24)
-  return Math.min(available(g.stars[g.location],key),slots+(ship.modules?.includes('cargo')?2:0))
+  return Math.min(available(g.stars[g.location],key),slots+2*(ship.modules?.filter(k=>k==='cargo').length||0))
 }
 
 export function charter(g,to,p,level,command,chart=scale(g,level)) {
@@ -43,7 +43,7 @@ export function charter(g,to,p,level,command,chart=scale(g,level)) {
   const freight=command.freight?cargoLimit(g,ship,mineral):0
   const loaded=Math.max(1,Math.round(ship.capacity*ticket.loaded/ticket.capacity))
   return {...ticket,name:ship.name,owned:ship.id,flag:ship.owner,color:ship.color,
-    capacity:ship.capacity,loaded,freight,mineral,modules:ship.modules,depart:null,seconds:3}
+    capacity:ship.capacity,loaded,freight,mineral,layout:ship.layout,modules:ship.modules,depart:null,seconds:3}
 }
 
 export function reserve(g,to,p,level=1,command=null) {

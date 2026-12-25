@@ -324,7 +324,7 @@ test('a warship sees the same freight assignment after a reload', async ({page})
   await expect(page.locator('#quote')).toContainText('Prospect → Brindle');
 });
 
-test('a carrier can order an automatic shuttle and fit a second equipment bay', async ({page}) => {
+async function startCarrier(page: import('@playwright/test').Page) {
   const state=execFileSync(process.execPath,['--input-type=module','-e',`
     import { universe } from './frontier/scales.mjs'
     import { deliver } from './frontier/economy.mjs'
@@ -339,15 +339,58 @@ test('a carrier can order an automatic shuttle and fit a second equipment bay', 
     if(!localStorage.getItem('signal.passage.1')) localStorage.setItem('signal.passage.1',data);
   },state);
   await page.goto(url+'#map');
+}
+
+test('a carrier can build a shuttle and snap a forge to the bridge', async ({page}) => {
+  await startCarrier(page);
   const yard=page.locator('[data-yard]');
   await yard.locator('[data-section="works"] summary').click();
   await yard.locator('[data-onsite]').click();
   await expect(yard.getByLabel('Shuttle output')).toHaveValue('yard');
-  await yard.locator('[data-section="kit"] summary').click();
-  await yard.getByLabel('Equipment slot').selectOption('1');
-  await yard.locator('[data-fit="refinery"]').click();
-  await expect(yard).toContainText('1 of 2 fitted');
+  await yard.locator('[data-redesign]').click();
+  await page.locator('[data-fit="refinery"]').click();
+  await page.locator('[data-snap="0,-1"]').click();
+  await page.locator('[data-snap="0,-1"]').click();
+  await page.locator('[data-snap="1,-1"]').click();
+  await page.locator('[data-apply]').click();
   await page.reload();
-  await expect(yard).toContainText('1 of 2 fitted');
   await expect(yard).toContainText('yard line');
+  await yard.locator('[data-redesign]').click();
+  await expect(page.locator('[data-snap="1,-1"]')).toHaveAttribute('data-part','refinery');
+});
+
+test('mobile yard can commission a twin-drive ship starting with the bridge', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await startCarrier(page);
+  await page.getByLabel('Build scale').selectOption('warship');
+  await page.locator('[data-design]').click();
+  await page.getByRole('button',{name:'Bridge only'}).click();
+  await expect(page.locator('[data-apply]')).toBeDisabled();
+  await expect(page.locator('[data-snap="1,1"]')).toBeDisabled();
+  for(const [kind,at] of [['hangar','-1,0'],['drive','-2,0'],['frame','1,0'],['drive','-1,1']]){
+    await page.locator('[data-fit="'+kind+'"]').click();
+    await page.locator('[data-snap="'+at+'"]').click();
+  }
+  await page.getByRole('button',{name:'Undo'}).click();
+  await expect(page.locator('[data-part="drive"]')).toHaveCount(1);
+  await page.locator('[data-snap="-1,-1"]').click();
+  await page.locator('[data-apply]').click();
+  await page.reload();
+  await expect(page.locator('[data-yard]')).toContainText('Warship');
+  const layout=await page.evaluate(()=>JSON.parse(localStorage.getItem('signal.passage.1')!).stars[0].yard.job.layout);
+  expect(layout).toEqual(expect.arrayContaining([
+    expect.objectContaining({kind:'drive',x:-2,y:0}),expect.objectContaining({kind:'drive',x:-1,y:-1})
+  ]));
+});
+
+test('the station designer keeps the hub fixed and saves moved drills', async ({page}) => {
+  await page.goto(url+'#map');
+  await page.locator('[data-yard] [data-station]').click();
+  await expect(page.locator('[data-snap="0,0"]')).toBeDisabled();
+  await page.locator('[data-part="drill"]').click();
+  await page.locator('[data-snap="0,-1"]').click();
+  await page.locator('[data-apply]').click();
+  await page.reload();
+  await page.locator('[data-yard] [data-station]').click();
+  await expect(page.locator('[data-snap="0,-1"]')).toHaveAttribute('data-part','drill');
 });

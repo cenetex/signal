@@ -7,7 +7,7 @@ import { available, extract, withdraw } from './materials.mjs'
 import { automate, collect, deliver, industry, pickup, resolveWork } from './economy.mjs'
 import { assign, stepRoutes } from './convoys.mjs'
 import { active, latch } from './descent.mjs'
-import { refit } from './modules.mjs'
+import { commitLayout } from './modules.mjs'
 import { encodeRealm, decodeRealm } from './storage.mjs'
 
 function prospect(){
@@ -119,13 +119,14 @@ test('mobile refining creates real coils, fitting spends them and cannot repeat'
   assert.equal(s.yard.coil,2)
   assert.equal(s.yard.copper,0)
   deposit(g,s,'ferrite')
-  assert.match(refit(g,'refinery',craft,1),/installed/)
-  assert.match(refit(g,'refinery',craft,0),/Already/)
+  const layout=[...active(g).ship.layout,{kind:'refinery',x:0,y:1}]
+  assert.match(commitLayout(g,layout),/Rebuilt/)
+  assert.match(commitLayout(g,[...layout,{kind:'refinery',x:0,y:-1}]),/One Mobile/)
   assert.equal(s.yard.plate,1)
   assert.equal(s.yard.coil,1)
   const copy=decodeRealm(encodeRealm(g))
-  assert.equal(active(copy).ship.modules[5],'refinery')
-  assert.equal(copy.ships[0].modules[5],'refinery')
+  assert.equal(active(copy).ship.modules.at(-1),'refinery')
+  assert.equal(copy.ships[0].modules.at(-1),'refinery')
 })
 
 test('starter shuttle spends the mine stock only once and delivers the offcuts',()=>{
