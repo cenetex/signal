@@ -68,7 +68,11 @@ Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliv
 
 ### Scale
 
-**Wider** changes the unit of travel. A carrier takes 48, 96 or 192 tugs between stars. A warship takes carriers between sectors. A citadel takes warships between clusters. Each wider scale carries the previous one. A berth always starts at the current local port. The chart opens one 32-node neighbourhood at a time. Travel at scale two or higher arrives at the destination's hub. **Closer** changes the view without moving the pilot.
+**Dock to descend. Undock to surface.** In solo flight press **E** near the mint bay to take the next helm. At a distance, **E** targets the bay for automatic capture on approach. Press again to cancel. From a fresh flight, press **E** for the carrier. Once aboard, press **E** again, then thrust straight ahead with **W** to enter the warship. **Q** launches the carrier from the warship. A second undock launches the tug. Touch pilots use the same buttons on screen.
+
+Each port supplies a duty ship until you build your own. The next bay is reachable. Larger hulls drift behind the flight plane. Carry ore from a mine to the exchange, stopping at a forge for a premium. At warship depth, hold **Space** to defend passing convoys. Each port keeps its parked fields between visits.
+
+**Deeper** and **Shallower** preview charts. Book at your current depth. Tugs can board scheduled carriers at port. Carriers take 48, 96 or 192 tugs between stars. Warships carry carriers between sectors. Citadels carry warships between clusters. The chart opens one 32-node neighbourhood at a time. Travel at depth two or deeper arrives at the destination hub. The captain keeps command on arrival.
 
 Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
 
@@ -86,7 +90,7 @@ One ore lot makes two plates. The fabricator turns a pair into one drive section
 
 The newest ship at the current scale takes the helm by default. Choose another hull or public passage in **Your fleet**. Choose **Load** for freight, then select a destination. Hold **Space** within 245 m of port. Your ship departs three seconds after boarding. Each lot costs the origin two supplies. Successful delivery adds ore to the destination yard, paying 4 CR per accepted lot. Raiders can steal freight. Bins hold 24 lots.
 
-A warship requires a completed carrier or liner. Both remain in service. Use **Wider** for the warship's sector routes. Its batteries do double damage. A crossing without losses leaves a patrol for three watches.
+A warship requires a completed carrier or liner. Both remain in service. Dock into a warship to book a sector route. Its batteries do double damage. A crossing without losses leaves a patrol for three watches.
 
 ### Regional industry
 

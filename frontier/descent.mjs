@@ -10,6 +10,11 @@ const seedAt=(g,n)=>(g.seed^Math.imul(g.location+1,1619)^Math.imul(n,104729))>>>
 
 function vessel(g,n) {
   const local=star(g), own=g.ships?.findLast(h=>h.level===n)
+  const waiting=local.hangars?.[n]?.ship
+  if(waiting && (!own || own.id===waiting.id)){
+    const {level,id,owned,name,flag,color,capacity,loaded}=waiting
+    return {level,id,owned,name,flag,color,capacity,loaded}
+  }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
   return {level:n,id:own?.id??'duty-'+n,owned:own?.id,
@@ -28,7 +33,7 @@ export function inReach(p,b){
 }
 
 function park(ship){
-  Object.assign(ship,{vx:0,vy:0,turn:0,boost:false,thrust:false,braking:false,reverse:false})
+  Object.assign(ship,{vx:0,vy:0,turn:0,boost:false,thrust:false,braking:false,reverse:false,backHeld:false,stopping:false})
 }
 
 function board(g,ship){
@@ -59,10 +64,17 @@ export function undock(g,pilot){
   hangars[field.level]=field
   const p=active(g)?.ship??pilot
   park(p)
+  // A jump can replace every local field. Always emerge at this bay,
+  // even when the arriving captain has never flown at this port.
+  const b=dock(g)
+  if(!inReach(p,b)) {
+    p.x=b.x-(active(g)?106:38)
+    p.y=b.y+(active(g)?0:Math.sign(-b.y)*122)
+    p.angle=0
+  }
   if(!active(g)) {
     p.grace=90
     p.pressed=false
-    p.backHeld=false
   }
   return true
 }

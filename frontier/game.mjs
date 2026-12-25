@@ -84,9 +84,11 @@ function hatch(out=false) {
     announce(seeking?'Bay targeted · Fly to the mint ring to latch.':'Approach cancelled.');
     return;
   }
-  if(out?!undock(realm,pilot):!latch(realm,pilot)) return;
+  const changed=out?undock(realm,pilot):latch(realm,pilot);
+  if(!changed) return;
   const after=field();
   transfer={out,start:performance.now(),outer:out?after:before,bay:out?dock(realm):b};
+  if(out) captureDeck();
   seeking=false;
   release();
   impulse=null;
@@ -968,6 +970,16 @@ function slipway(g) {
 
 }
 
+// Blend the frozen deck view through the last part of the zoom. Take
+// just one frame per transfer, then release it with the transfer state.
+function captureDeck(){
+  const deck=document.createElement('canvas');
+  deck.width=ctx.canvas.width;
+  deck.height=ctx.canvas.height;
+  deck.getContext('2d').drawImage(ctx.canvas,0,0);
+  transfer.deck=deck;
+}
+
 // Track the actual incoming craft into the bay. Both scenes use the same
 // hull silhouette at the handover. Reverse the camera path on undocking.
 function changeFrame(now,view) {
@@ -982,7 +994,19 @@ function changeFrame(now,view) {
   const end=capitalZoom(view)*(b.level===1?200/544:224/850);
   const scene={...view,field:outer?{...outer,ship:child}:null,dock:b,
     x:p.x+(b.x-p.x)*u,y:p.y+(b.y-p.y)*u,zoom:zoom*(1-u)+end*u};
+  const blend=clamp((t-.62)/.38,0,1);
+  if(blend && !transfer.deck){
+    const ship=helm();
+    paint(ctx,world,pilot,{...view,x:ship.x,y:ship.y,zoom:capitalZoom(view)},now/1000);
+    captureDeck();
+  }
   paint(ctx,world,child,scene,now/1000);
+  if(blend){
+    ctx.save();
+    ctx.globalAlpha=blend*blend*(3-2*blend);
+    ctx.drawImage(transfer.deck,0,0,view.width,view.height);
+    ctx.restore();
+  }
   return true;
 }
 const capitalZoom=({width:w,height:h})=>clamp(Math.min(w/1560,h/910),.4,1.4);

@@ -162,8 +162,8 @@ export function forecast(g,p,touch) {
     dockable(p)?'Press '+key+' to launch'+(v.freight?' with up to '+v.freight+' ore.':'.'):
       'Fly within 245 m of the port to take command.','Board',v)
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
-    dockable(p)?'Press '+key+' to dock. The carrier leaves on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
-  if(v.phase==='aboard') return out('Cast off in '+seconds+'s',v.owned?v.name+' · '+v.freight+' ore aboard. Cover the drop.':'Your tug is secured. Take the guns on arrival.','Docked')
+    dockable(p)?'Press '+key+' to dock. Departure is on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
+  if(v.phase==='aboard') return out('Cast off in '+seconds+'s',v.owned?v.name+' · '+v.freight+' ore aboard. Cover the drop.':'Manifest secured. Take the guns on arrival.','Docked')
   if(v.phase==='warp') return out('Alcubierre transit · '+dest.name,'On emergence, '+(touch?'tap left or right, hold Fire.':'select a side with A or D. Hold Space to fire.'),'Stand by')
   if(v.raiders.length) {
     const left=v.raiders.filter(r=>r.side===-1).length
@@ -171,7 +171,7 @@ export function forecast(g,p,touch) {
       (v.side<0?'Left':'Right')+' battery ready. '+(touch?'Tap arrows to aim. Hold Fire.':'A or D to aim. Hold Space to fire.'),'Fire')
   }
   return out(dest.name+' · '+(v.lost?v.lost+' ships taken':'All clear'),
-    v.repelled?v.repelled+' attackers turned back. Releasing clamps.':'Releasing your tug into the belt.','Docked')
+    v.repelled?v.repelled+' attackers turned back. Releasing clamps.':'Securing the arrival lane. Helm control resumes shortly.','Docked')
 }
 
 // A raiding party circles in from the edge of the belt for one watch.
