@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { adjacent, hexPoint } from './hex.mjs'
 import { checkLayout, performanceOf } from './parts.mjs'
 import { rank } from './classes.mjs'
+import { deliver } from './economy.mjs'
 import { universe, scale } from './scales.mjs'
 import { dock, latch, undock, registerFleet } from './descent.mjs'
 
@@ -48,4 +49,13 @@ test('class names determine the adjacent command, independent of module count',(
     assert.equal(dock(g).id,g.ships[i-1].id)
   }
   assert.equal(new Set(Array.from({length:1000},(_,n)=>rank(n))).size,1000)
+})
+
+test('the derelict keeps its shape when repaired and boarded',()=>{
+  const g=universe(),before=dock(g)
+  assert.equal(before.layout.length,4)
+  deliver(g,'ore')
+  assert.deepEqual(dock(g).layout,before.layout)
+  assert.ok(latch(g,before))
+  assert.deepEqual(g.helms[0].ship.layout,before.layout)
 })

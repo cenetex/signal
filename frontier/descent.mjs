@@ -102,6 +102,9 @@ function vessel(g,n) {
     capacity,modules:own?.modules,layout:own?.layout,loaded:Math.round(capacity*.65)}
 }
 
+// Before the first delivery this is the same four modules the tug will
+// restore, not the silhouette of a passing public liner.
+const wreck=blueprint({capacity:48})
 export function dock(g) {
   const field=active(g), level=layer(g)+1
   const point=field?bay(field):{x:230,y:star(g).yard?.job?128:-122}
@@ -110,6 +113,7 @@ export function dock(g) {
     ship.building=true
     const y=star(g).yard
     if(y?.job?.level===level) ship.layout=y.job.layout
+    else if(level===1 && !g.address && !g.location) ship.layout=wreck
     ship.progress=y?.job?.level===level?hullProgress(y).progress:level===1&&!g.address&&!g.location?6/7:0
   }
   return {...ship,...point,angle:0,r:field?120:150,kind:'dock'}

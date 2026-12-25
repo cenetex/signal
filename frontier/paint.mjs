@@ -454,6 +454,18 @@ function jet(c,x,y,angle,length,color,now) {
   c.restore();
 }
 
+// Tug modules are small enough to read as a single dart. The two aft
+// engine pods flank the working head and leave the tow line clear.
+const tugPlans=new Map();
+function tugSprite(fit){
+  const key=fit||'cutter';
+  if(!tugPlans.has(key)){
+    const layout=[{kind:'bridge',x:0,y:0},{kind:'drive',x:-1,y:-1},
+      {kind:'drive',x:-1,y:1},{kind:fit==='shield'?'frame':fit==='winch'?'cargo':'mining',x:1,y:0}];
+    tugPlans.set(key,assembly(layout,amber).image);
+  }
+  return tugPlans.get(key);
+}
 function tug(c, ship, local, now) {
   const kind = local ? 'pilot' : ship.id==='npc1' ? 'gull' : ship.id==='npc2' ? 'finch' : 'crew';
   const color = ship.distress ? '#ff613c' : local ? amber : mint;
@@ -485,9 +497,20 @@ function tug(c, ship, local, now) {
     jet(c,8,6*sign,sign*Math.PI/2,power*Math.min(1,sign*(across-turn)),'#86dcff',now);
     jet(c,-8,9*sign,sign*Math.PI/2,power*Math.min(1,sign*(across+turn)),'#86dcff',now);
   }
-  c.rotate(-ship.angle);
-  miniature(c,kind,v=>hull(v,kind),40,2,ship.angle,48);
-  c.rotate(ship.angle);
+  if(local){
+    const image=tugSprite(ship.fit);
+    const w=26,h=w*image.height/image.width;
+    c.shadowColor='#010818';
+    c.shadowBlur=7;
+    c.drawImage(image,-w/2,-h/2,w,h);
+    c.shadowBlur=0;
+    line(c,amber,1.3,9,0,14,0);
+    for(const side of [-1,1]) lamp(c,-12,side*9,1.1,amber);
+  }else{
+    c.rotate(-ship.angle);
+    miniature(c,kind,v=>hull(v,kind),40,2,ship.angle,48);
+    c.rotate(ship.angle);
+  }
   if (!ship.distress) lamp(c,14,0,1.2,mint);
   c.restore();
 }
@@ -846,12 +869,13 @@ export function paint(ctx, world, player, camera, now) {
     ctx.restore();
     return;
   }
-  if(camera.dock && !v && visible(camera.dock,360)){
+  if(camera.dock && !v && !(camera.dock.building && camera.yard?.level===1) && visible(camera.dock,360)){
     const b=camera.dock;
     ctx.save();
     ctx.translate(b.x,b.y);
-    ctx.scale(.64,.64);
-    ctx.globalAlpha=.85;
+    const extent=b.building?.46:.64;
+    ctx.scale(extent,extent);
+    ctx.globalAlpha=b.building?.56:.85;
     dockHull(ctx,{...b,x:0,y:0},now);
     ctx.restore();
   }

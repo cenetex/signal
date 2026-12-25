@@ -40,7 +40,11 @@ export function notebook(g,level) {
     const links=s.links.filter(i=>reports[i] && (report.known===2 || reports[i].known===2))
     if(s===home) return {...s,known:2,links}
     const elapsed=age(g,report)
-    return {id,name,x,y,links,owner:-1,...report,age:elapsed,stale:elapsed>=4}
+    const item={id,name,x,y,links,owner:-1,...report,age:elapsed,stale:elapsed>=4}
+    // Region classifications are chart labels, independent of survey age.
+    if(level>1 && item.known===2) item.type=s.type
+    if(item.source?.startsWith('Tier ')) item.source=item.source.replace(/^Tier [0-9]+ vessels/,chart.scaleName)
+    return item
   })
   const fleets=chart.fleets.filter(f=>f.to===home.id && stars[f.from].known===2)
   const log=chart.log.filter(item=>item.star===home.id || item.star===null)
