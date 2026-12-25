@@ -1,3 +1,6 @@
+import { active, contribute, dock, latch, projectView } from './descent.mjs'
+import { collect, industry, resolveWork } from './economy.mjs'
+import { setTraffic, flyField } from './range.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { universe } from './scales.mjs'
@@ -27,7 +30,7 @@ test('only a flown lane with local crew can start a freight line',()=>{
   exchange(g,{credits:10},1,'buy',4)
   assert.match(assign(g,4),/survey/)
   assert.match(assign(g,26),/direct/)
-  assert.equal(g.routes,undefined)
+  assert.deepEqual(g.routes,[])
   deed(g,'visit',4)
   const source=g.stars[4]
   const ships=source.ships
@@ -137,4 +140,40 @@ test('a captain runs one lane; threatened trips take priority at shared ports',(
   g.stars[target].visited=true
   g.stars[target].pop=1
   assert.match(assign(g,target),/already runs/)
+})
+
+test('one escort pays once, lands real ore and supplies a Citadel project',()=>{
+  const g=universe(), p={credits:0}
+  deed(g,'visit',5)
+  deed(g,'visit',0)
+  for(const units of [1,4]){
+    contribute(g,units)
+    const {x,y}=dock(g)
+    Object.assign(active(g)?.ship??p,{x,y})
+    assert.ok(latch(g,p))
+  }
+  assert.match(assign(g,5),/ore due/)
+  const f=active(g)
+  let work
+  for(let i=0;i<90 && !work;i++){
+    setTraffic(f,convoy(g),g.stars[0])
+    const {x,y}=f.convoy.pilot
+    Object.assign(f.ship,{x,y,vx:0,vy:0})
+    work=flyField(f,{action:true})
+    g.clock++
+  }
+  assert.equal(work.protectedId,convoy(g).id)
+  assert.match(resolveWork(g,p,work),/18 CR/)
+  assert.equal(resolveWork(g,p,work),'')
+  assert.equal(p.credits,18)
+  assert.equal(projectView(g).units,1)
+  assert.ok(projectView(g).requires)
+  g.clock=WATCH
+  pulse(g)
+  industry(g)
+  assert.equal(g.stars[5].yard.ore,1)
+  assert.equal(projectView(g).requires,'')
+  assert.equal(collect(g,p),'Freight +2 CR')
+  assert.equal(collect(g,p),'')
+  assert.equal(p.credits,20)
 })

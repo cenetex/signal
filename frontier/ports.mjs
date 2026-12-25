@@ -33,7 +33,7 @@ export function foundation(g,level){
   if(level>=4 && partners.filter(p=>p.pop>=2).length<2)
     return 'Supply two linked ports until each has at least 2 residents.'
   if(level>=5 && partners.length<3)
-    return 'Link a third settled port to this network. Each line must deliver cargo.'
+    return 'Link a third settled port. Fly there by carrier and assign its captain a return run.'
   if(level>=5 && !g.leader)
     return 'X · Take command at a friendly port with 8 trust and 2 local favours.'
   return ''

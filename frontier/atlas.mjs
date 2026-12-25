@@ -273,7 +273,7 @@ const rules=`
 }
 `;
 
-export function drawAtlas(host,g,selected,path,onPick) {
+export function drawAtlas(host,g,selected,path,onPick,shipments=[]) {
   g=centre(g);
   const previous=host.querySelector('[data-atlas]');
   const focused=previous?.contains(document.activeElement) ? document.activeElement.dataset.star : null;
@@ -290,6 +290,14 @@ export function drawAtlas(host,g,selected,path,onPick) {
   c.drawImage(sky(),0,0);
   c.scale(2,2);
   lanes(c,g,path);
+  for(const r of shipments){
+    const a=g.stars[r.from], b=g.stars[r.to];
+    if(!a?.known || !b?.known) continue;
+    const angle=Math.atan2(b.y-a.y,b.x-a.x), color=r.threat || r.failed?'#ff7063':'#86ffca';
+    const x=(a.x+b.x)/2+12*Math.sin(angle), y=(a.y+b.y)/2-12*Math.cos(angle);
+    halo(c,x,y,22,color,0.5);
+    bearing(c,x,y,angle,color);
+  }
   plane.append(style,chart);
   const buttons=new Map();
   for(const s of g.stars) {
@@ -324,6 +332,7 @@ export function drawAtlas(host,g,selected,path,onPick) {
     if(s.id===g.location) detail.push('Your tug');
     if(s.stale) detail.push('Stale report');
     else if(s.known===2) detail.push(s.patrol?'Patrolled':'Unpatrolled',s.danger+'% ambush risk');
+    for(const r of shipments) if(r.from===s.id || r.to===s.id) detail.push(r.captain+' · '+r.status);
     button.title=detail.join(' · ');
     button.setAttribute('aria-label',detail.join(', '));
     button.setAttribute('aria-pressed',String(selected===s.id));

@@ -317,6 +317,7 @@ export function setTraffic(f,shipment,region){
       inbound:region?.name===shipment.to,cargo:shipment.cargo,progress:0,contact:0}
     f.shot=null
   }
+  c.seconds=shipment.seconds
   if(shipment.protected) c.protected=true
   if(c.protected || c.missed || !shipment.threat || f.mission!=='patrol') c.attacker=null
   else c.attacker??={kind:'raider',name:'Blackwake',r:23,hp:36,hit:0}
@@ -363,7 +364,7 @@ function escortGuide(f){
   const n=c.pilot, cargo=c.cargo+' ore → '+c.to
   if(c.protected || c.missed)
     return {goal:n,verb:'Patrol',title:n.name+(c.missed?' · Shipment lost':' · Cargo secured'),
-      hint:'Next watch in '+Math.ceil((1-c.progress)*40)+'s'}
+      hint:'Next watch in '+(c.seconds??Math.ceil((1-c.progress)*40))+'s'}
   const shot=c.attacker && distance(f.ship,c.attacker)<=gunReach
   const near=distance(f.ship,n)<=escortReach
   if(shot) return {goal:c.attacker,verb:'Fire',title:'Defend '+n.name,

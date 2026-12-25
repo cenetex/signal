@@ -83,11 +83,19 @@ Deeper levels rotate freight, patrol, then recovery. Starting with the citadel, 
 
 **Deeper** and **Shallower** preview charts. Book at your current depth. Tugs can board scheduled carriers at port. Carriers take 48, 96 or 192 tugs between stars. Warships carry carriers between sectors. Citadels carry warships between clusters. The chart opens one 32-node neighbourhood at a time. Travel at depth two or deeper arrives at the destination hub. Captains keep command on arrival. A public ticket from a tug returns you to the tug.
 
-Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
+Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. On return, the sector replays up to 64 recent watches of production, shipping, raids and tribute. Earlier whole tribute cycles are skipped. Closing the game adds no time. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
+
+### Run a freight line
+
+After commissioning a carrier, fly to another settled star. Press **X** at either end of a personally surveyed lane. Assign the local captain in **Freight**. Each departure takes two stores for one ore. The receiver fills its yard first, then takes provisions. A full port returns the cargo. A successful delivery earns 2 CR, with up to 12 CR waiting per route. Each origin captain can operate one line. Stand down lets the last shipment finish.
+
+The star chart marks the direction of loaded freighters. A red ship means trouble. Take a warship to either endpoint. Hold **Space** alongside the named ship to escort it, or fire on an attacker within range. Blackwake can seize the shipment before arrival. Intercepting a scheduled raid can also save the port’s core from the dragon. A captain still runs the line while you fly elsewhere.
+
+A Citadel needs an active line with a delivery between settled ports. It stations a guard and speeds up the local yard. An Ark needs two linked ports with two residents apiece. It adds a resident and a core at the smallest linked settlement. A Crownship needs three linked settlements plus faction command. It protects the network for six watches. Deeper launches retain those requirements and repeat these three benefits. To extend the network, visit another port by carrier and assign its captain a line back.
 
 ### Build a fleet
 
-Press **X** at a settled star. In **Orbital yard**, commission a hull using local supplies. Resume flight to start the next shift. A level-one port can run one order at a time. Other ports in the same sector keep working while you fly. Leaving the sector suspends its clock.
+Press **X** at a settled star. In **Orbital yard**, commission a hull using local supplies. Resume flight to start the next shift. A level-one port can run one order at a time. Other ports in the same sector keep working while you fly. Returning to a sector settles outstanding shifts within the replay limit.
 
 | Hull | Berths | Deposit | Ore | Max freight |
 | --- | --- | ---: | ---: | ---: |

@@ -69,6 +69,8 @@ function threat(g,r){
 function depart(g,r){
   const a=g.stars[r.from], b=g.stars[r.to]
   r.watch=g.turn
+  r.threat=false
+  r.attack=null
   if(!a.pop || !b.pop || !a.ships){
     r.status='Awaiting crew'
     return
@@ -149,7 +151,7 @@ export function convoy(g){
   const {trip:id,captain,from,to,cargo,threat,start}=chosen
   const progress=Math.max(0,((g.clock||0)%WATCH-start)/(WATCH-start))
   return {id,captain,from:g.stars[from].name,to:g.stars[to].name,cargo,
-    threat,protected:chosen.protected,progress}
+    threat,protected:chosen.protected,progress,seconds:Math.ceil((WATCH-(g.clock||0)%WATCH)/60)}
 }
 
 function manifest(g,id){

@@ -100,11 +100,13 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   function manifest(route) {
     return route.name+' · '+route.loaded+' / '+route.capacity+' '+g.passengerName;
   }
-  function pick(selected,feedback='') {
+  function pick(selected,feedback='',freightOrder=false) {
     if(feedback) refresh();
     const s=g.stars[selected], local=selected===home.id, e=g.empires[s.owner];
     const path=plot(g,selected);
-    drawAtlas(host,g,selected,path,pick);
+    const shipments=level===1?(realm.routes||[]).filter(r=>r.cargo):[];
+    drawAtlas(host,g,selected,path,pick,shipments);
+    guide.textContent=shipments.length?'Freighters show direction. Mint carries ore. Red signals trouble.':'Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.';
     const f=realm.empires[realm.faction];
     status.replaceChildren(flag(f,(realm.leader?'Command · ':'')+f.name),note('Trust '+f.trust));
     const title=el('div','port');
@@ -162,7 +164,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
         note('Hold Space or Board within 245 m of '+realm.stars[realm.location].name+' to embark.'));
     }
     report.textContent=feedback;
-    rail.append(report);
+    if(freightOrder) rail.querySelector('.lines').append(report);
+    else rail.append(report);
     if(!voyage && local && level===1 && depth<=1) rail.append(shipyard());
     if(!voyage && level===routeLevel) {
       const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
@@ -201,21 +204,26 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     const local=realm.stars[realm.location];
     const rows=routes();
     const title=el('div','lane-state');
-    title.append(el('strong','','Freight · '+local.name),el('span','',linked()+' linked'));
+    const count=linked();
+    title.append(el('strong','','Freight · '+local.name),el('span','',count===1?'1 port':count+' linked ports'));
     box.append(title);
     for(const {to,name,reason,route} of rows){
       if(!route && reason) continue;
       const live=route?.active;
       const b=button(live?'Stand down':route?.cargo?'In transit':'Assign '+local.captain,
-        ()=>pick(home.id,dispatch(to)),live?'stop-line':'');
+        ()=>pick(home.id,dispatch(to),true),live?'stop-line':'');
       b.dataset.route=String(to);
       b.disabled=!!reason;
       const lane=el('div','lane-state');
-      lane.append(el('b','',name),b);
+      lane.append(el('b','',(route?.to===local.id?'From ':'To ')+name),b);
       box.append(lane);
       if(route){
         box.append(el('div',route.threat?'hazard':'detail',route.captain+' · '+route.status),
           note(route.delivered+' delivered · '+route.lost+' lost'));
+        if(route.threat && route.attack?.scheduled){
+          const target=realm.stars[route.attack.target], nest=realm.stars[route.attack.base];
+          if(target.cores && !nest.paid) box.append(el('div','hazard',target.name+' core at risk · '+nest.name+' owes the dragon.'));
+        }
       } else box.append(note('2 stores → 1 ore per watch · +2 CR on delivery'));
     }
     const blocked=rows.filter(row=>!row.route && row.reason);
@@ -223,7 +231,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       const tip=blocked.find(row=>row.reason.startsWith('Fly to'))||blocked[0];
       if(blocked.length===rows.length) box.append(note(tip.reason+'.'+(depth>1?' Undock to your carrier for star travel.':'')));
     }
-    if(rows.some(row=>row.route?.active)) box.append(note('Escort at warship depth · '+time(40-realm.clock%2400/60)+' to arrival'));
+    if(rows.some(row=>row.route?.cargo)) box.append(note('Escort by warship · '+time(40-realm.clock%2400/60)+' to arrival · Map paused'));
     return box;
   }
   function contacts(s) {

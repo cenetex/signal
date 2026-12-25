@@ -81,7 +81,8 @@ function hatch(out=false) {
   const before=field(), b=dock(realm);
   if(!out && b.building) {
     const job=projectView(realm);
-    announce(job.label+' · '+job.hint,4400);
+    const needsLine=job.requires && field()?.mission==='patrol' && !convoy(realm);
+    announce(job.label+' · '+(needsLine?job.requires:job.hint),4400);
     return;
   }
   if(!out && (pilot.tow || pilot.beam || pilot.respawn)) {

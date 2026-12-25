@@ -287,3 +287,38 @@ test('reloading the carrier preserves command until the tug undocks', async ({pa
   await expect(page.locator('#undock')).toBeHidden();
   await expect(page.locator('#credits')).toHaveText('12');
 });
+
+test('a warship sees the same freight assignment after a reload', async ({page}) => {
+  const fleet=execFileSync(process.execPath,['--input-type=module','-e',`
+    import { universe } from './frontier/scales.mjs'
+    import { deed } from './frontier/society.mjs'
+    import { active, contribute, dock, latch } from './frontier/descent.mjs'
+    const g=universe()
+    deed(g,'visit',5)
+    deed(g,'visit',0)
+    for(const units of [1,4]){
+      contribute(g,units)
+      const p=active(g)?.ship??{}
+      const {x,y}=dock(g)
+      Object.assign(p,{x,y})
+      if(!latch(g,p)) throw Error('Could not reach the next helm')
+    }
+    console.log(JSON.stringify(g))
+  `],{encoding:'utf8'});
+  await page.addInitScript(data=>{
+    const key='signal.passage.1';
+    if(!localStorage.getItem(key)) localStorage.setItem(key,data);
+  },fleet);
+  await page.goto(url+'#map');
+  const line=page.locator('#starmap [data-route="5"]');
+  await expect(line).toContainText('Assign');
+  const captain=(await line.innerText()).replace('Assign ','');
+  await line.click();
+  await expect(line).toHaveText('Stand down');
+  await page.reload();
+  await expect(line).toHaveText('Stand down');
+  await expect(page.locator('#starmap .lines')).toContainText('1 ore due');
+  await page.locator('[data-resume]').click();
+  await expect(page.locator('#objective')).toContainText(captain);
+  await expect(page.locator('#quote')).toContainText('Prospect → Brindle');
+});
