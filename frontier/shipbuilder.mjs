@@ -1,14 +1,21 @@
 import { stationPlan } from './station.mjs';
 import { blueprint, components, stationComponents, assess } from './modules.mjs';
-import { drawAssembly } from './assembly.mjs';
+import { drawAssembly, stamp } from './assembly.mjs';
 
-const labels={
-  bridge:['Helm','#8cecd0'], frame:['Beam','#aec3db'], hangar:['Dock','#f7c98b'],
-  hub:['Hub','#8cecd0'], drill:['Rig','#ffc680'], slipway:['Yard','#85cfff'], workshop:['Mill','#ff9774'],
-  drive:['Jet','#85cfff'], 'drive+':['Warp','#daafff'],
-  mining:['Mine','#ffc680'], cargo:['Hold','#b9df94'], refinery:['Mill','#ff9774'],
-  battery:['Guns','#ff90a1']
+const tones={
+  bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
+  hub:'#8cecd0',drill:'#ffc680',slipway:'#85cfff',workshop:'#ff9774',
+  drive:'#85cfff','drive+':'#daafff',mining:'#ffc680',cargo:'#b9df94',
+  refinery:'#ff9774',battery:'#ff90a1'
 };
+const short={mining:'Drones',cargo:'Cargo',refinery:'Forge',battery:'Battery','drive+':'Crystal'};
+function icon(kind){
+  const c=el('canvas','part');
+  c.width=c.height=112;
+  c.setAttribute('aria-hidden','true');
+  c.getContext('2d').drawImage(stamp(kind),0,0,c.width,c.height);
+  return c;
+}
 const price=cost=>Object.entries(cost).filter(([,n])=>n).map(([k,n])=>n+' '+k).join(' · ');
 const el=(tag,cls,text='')=>Object.assign(document.createElement(tag),{className:cls,textContent:text});
 const button=(label,onclick)=>Object.assign(el('button','',label),{type:'button',onclick});
@@ -82,7 +89,8 @@ export function openBuilder(map,realm,order,commit){
     if(kind===anchor) continue;
     const choice=button(name,()=>{selected=kind;moving=null;render();});
     choice.dataset.fit=kind;
-    choice.style.setProperty('--tone',labels[kind][1]);
+    choice.style.setProperty('--tone',tones[kind]);
+    choice.prepend(icon(kind));
     choice.title=benefit+' · '+price(cost);
     palette.append(choice);
   }
@@ -92,7 +100,7 @@ export function openBuilder(map,realm,order,commit){
     board.append(cell);
   }
   function render(){
-    const {capacity,thrust,turn,cost,limit,reason,drills,slipways,workshops}=assess(realm,layout,order);
+    const {capacity,thrust,turn,cost,salvage,limit,reason,drills,slipways,workshops}=assess(realm,layout,order);
     const part=byKind.get(moving?.kind??selected);
     for(const b of palette.children) b.setAttribute('aria-pressed',!moving&&selected===b.dataset.fit);
     for(const b of board.children){
@@ -102,9 +110,11 @@ export function openBuilder(map,realm,order,commit){
       b.toggleAttribute('data-open',open);
       b.disabled=tile?tile.kind===anchor:!open;
       if(tile){
-        b.dataset.part=tile.kind;
-        b.style.setProperty('--tone',labels[tile.kind][1]);
-        b.textContent=labels[tile.kind][0];
+        if(b.dataset.part!==tile.kind){
+          b.dataset.part=tile.kind;
+          b.style.setProperty('--tone',tones[tile.kind]);
+          b.replaceChildren(icon(tile.kind),el('span','',short[tile.kind]??byKind.get(tile.kind).name));
+        }
       } else {
         delete b.dataset.part;
         b.textContent=open?'+':'';
@@ -133,7 +143,7 @@ export function openBuilder(map,realm,order,commit){
       return row;
     }));
     quote.replaceChildren(el('b','',price(cost)||'No parts needed'),el('div',reason?'caution':'',reason||
-      (building?'The yard can start with partial stock.':'Removed parts return partial salvage.')));
+      (building?'The yard can start with partial stock.':price(salvage)?'Recover '+price(salvage):'Move existing parts for free.')));
     apply.disabled=!!reason || (!building && layout===start);
   }
   render();
@@ -160,10 +170,18 @@ const rules=`
 #starmap .drawing{grid-area:drawing;display:grid;gap:10px}
 #starmap .tools button{flex:auto}
 #starmap .tools button:last-child:not(:disabled){color:#ffabb4}
-#starmap .blueprint{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+#starmap .blueprint{display:grid;container-type:inline-size;grid-template-columns:repeat(7,1fr);gap:4px}
 #starmap .blueprint button{min-width:0;min-height:0;aspect-ratio:1;font-size:clamp(10px,1.3vw,14px)}
 #starmap .blueprint [data-open]{font-size:20px;color:#8ce8d1;border:1px dashed #81cac0a6}
-#starmap .blueprint [data-part]{background:color-mix(in srgb,var(--tone) 17%,#0c1521);color:var(--tone);border:1px solid var(--tone);opacity:1}
+#starmap .part{width:28px;height:28px;pointer-events:none}
+#starmap .palette button{justify-content:flex-start;gap:6px}
+#starmap .blueprint .part{position:absolute;top:0;left:50%;transform:translateX(-50%);width:80%;height:80%}
+#starmap .blueprint [data-part] span{position:absolute;bottom:5%;font-size:clamp(9px,2cqw,12px);line-height:1}
+@container (max-width:420px){
+  #starmap .blueprint [data-part] span{display:none}
+  #starmap .blueprint .part{width:100%;height:100%}
+}
+#starmap .blueprint [data-part]{position:relative;background:color-mix(in srgb,var(--tone) 17%,#0c1521);color:var(--tone);border:1px solid var(--tone);opacity:1}
 #starmap .blueprint :is([data-part=bridge],[data-part=hub]){border:3px double var(--tone)}
 #starmap .blueprint button:is([aria-pressed=true],:enabled:hover){background:var(--ice);color:var(--ink)}
 #starmap .drawing .detail{min-height:4.5em}
@@ -188,7 +206,8 @@ const rules=`
   #starmap .blueprint{gap:3px}
   #starmap .blueprint button{padding:0}
   #starmap .palette{grid-template-columns:repeat(3,1fr);gap:4px}
-  #starmap .palette button{font-size:11px;padding:2px}
+  #starmap .palette button{font-size:11px;padding:2px;gap:2px;justify-content:center}
+  #starmap .palette .part{width:20px;height:20px}
   #starmap .drawing .detail{min-height:4.5em;font-size:11px}
   #starmap .estimate{padding-top:6px}
 }

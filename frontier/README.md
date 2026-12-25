@@ -141,3 +141,11 @@ Void goblins consume scrap. Each nest owes the dragon a core every eight watches
 - [RimWorld](https://rimworldgame.com/) informs the use of named people whose relationships can change an outcome.
 - [Europa Universalis IV naval missions](https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/436120/manuals/EUIV_Mare_Nostrum_Mini_Manual_ENG.pdf) inform the choice of protecting trade or living off it.
 - Civilization's settlers and trade routes inform the growth of connected ports. Old World's [orders](https://www.designer-notes.com/old-world-designer-notes-1-orders/) and [opinion](https://www.designer-notes.com/old-world-designer-notes-8-opinion/) inform the cost of commitments and internal loyalty.
+
+## Snap construction in the solo campaign
+
+Open the star map with X. At the local orbital yard, **Design ship** opens a 7 × 5 grid for a new commission. Choose **Bridge only** to start from scratch. Select a component, then a marked edge to attach it. Select an installed component to move it. Every piece must connect to the centre through shared edges. Undo, reset and cancel leave inventory untouched.
+
+A ship needs a bridge, a drive and at least one hangar. Each hangar carries 48 vessels, up to 192. Extra drives increase thrust. Keep heavy parts near the bridge to turn faster. A frame makes a light connector. Build orders can wait for material deliveries. To **Rebuild** your current ship, return to the exchange, unload cargo and bring the materials for new parts. Moving parts is free. Removal recovers partial salvage.
+
+Use **Design station** at any settled port. Keep at least one drill, workshop and slipway attached to the hub. Each extra drill adds a primary ore lot per watch. Every workshop runs a shuttle cycle using real mine stock once a shuttle is installed. Extra slipways add one unit of work to each stage per shift. Up to four of each facility can operate at a port.

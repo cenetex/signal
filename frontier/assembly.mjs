@@ -164,7 +164,7 @@ function sheet(w,h){
   return c
 }
 const pitch=22, scale=8
-function stamp(kind){
+export function stamp(kind){
   if(!stamps.has(kind)){
     const c=sheet(24*scale,24*scale)
     project(c,model(v=>unit(v,kind)),0,scale)

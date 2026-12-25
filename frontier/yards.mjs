@@ -19,6 +19,14 @@ const derelict=(g,s)=>!g.address && s.id===0 && !g.ships?.length
 const installed={frame:2,motor:2,controller:2}
 const empty=()=>({frame:0,motor:0,controller:0,gas:0,jewel:0})
 
+// The chart and both flight views sample the same order every frame.
+// A job's design is immutable. Only its fitted counts change on a shift.
+const plans=new WeakMap()
+function project(job){
+  if(!plans.has(job)) plans.set(job,plan(job.kind,job.layout))
+  return plans.get(job)
+}
+
 function plan(kind,layout){
   const level=kind==='carrier'||kind==='liner'?1:kind==='warship'?2:Number(kind.slice(5))
   layout??=blueprint({capacity:kind==='liner'||level>2?96:48})
@@ -121,7 +129,7 @@ export function producePart(g,s,key){
 }
 
 function remaining(y){
-  const bill=plan(y.job.kind,y.job.layout).bill
+  const bill={...project(y.job).bill}
   for(const k of fitting) bill[k]-=y.job.fitted[k]
   return bill
 }
@@ -143,10 +151,10 @@ export function shortage(g,s=home(g)){
 
 export function hullProgress(y){
   y=normalize(y)
-  const {level,capacity,bill}=plan(y.job.kind,y.job.layout)
+  const {level,capacity,bill}=project(y.job)
   const total=fitting.reduce((n,k)=>n+bill[k],0)
   const fitted=fitting.reduce((n,k)=>n+y.job.fitted[k],0)
-  return {level,capacity,bill,fitted,total,progress:fitted/total}
+  return {level,capacity,bill:{...bill},fitted,total,progress:fitted/total}
 }
 
 function begin(g,s,kind,layout){
@@ -186,7 +194,7 @@ export function yardView(g){
     lines.push('Each ore makes two parts. Frame = 2 plates. Motor = plate + coil. Controller = coil + wafer.')
     return {stage:'Ready',progress:0,lines,orders}
   }
-  const p=plan(y.job.kind,y.job.layout), info=hullProgress(y), short=missing(y)
+  const p=project(y.job), info=hullProgress(y), short=missing(y)
   const need=Object.keys(short)[0]||''
   const stage=need?'Needs '+need:info.progress===1?'Ready for launch':'Assembling'
   lines.unshift(info.fitted+' / '+info.total+' fitted · '+(need?'Bring '+describe(short):'All materials secured'))
@@ -272,7 +280,7 @@ export function finishYard(g,s=home(g),canLaunch=()=>true){
   const y=inventory(g,s), job=y.job
   if(hullProgress(y).progress<1 || !canLaunch(s,job.level)) return ''
   y.job=null
-  return commission(g,s,plan(job.kind,job.layout),job.owner)
+  return commission(g,s,project(job),job.owner)
 }
 
 // The first tow completes the derelict immediately. Later hauls add one

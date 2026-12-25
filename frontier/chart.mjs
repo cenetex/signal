@@ -1,4 +1,5 @@
 import { drawAtlas, portrait } from './atlas.mjs';
+import { count } from './station.mjs';
 import { openBuilder } from './shipbuilder.mjs';
 import { goods, raw, parts, available, levelOf, unlock } from './materials.mjs';
 import { deposits, mineralColor } from './geology.mjs';
@@ -421,7 +422,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(s.pop && levelOf(realm)){
       const line=section('works','Mine depot · '+(s.feeder?s.output==='off'?'Paused':s.output+' line':'Automation'));
       const stock=deposits(s).map(k=>(s.mine?.[k]||0)+' '+k).join(' · ');
-      line.append(note(stock),note('Haul to the exchange by carrier. A shuttle moves one lot per watch.'));
+      const cycles=count(s,'workshop');
+      line.append(note(stock),note('Haul to the exchange by carrier. Shuttle capacity · '+cycles+(cycles===1?' lot':' lots')+' per watch.'));
       const priority=choose('Preferred mine load',['auto',...deposits(s).filter(k=>unlock(k)<=levelOf(realm))],
         key=>key==='auto'?'Load for shortages':'Prefer '+key);
       priority.value=s.pickup||'auto';
