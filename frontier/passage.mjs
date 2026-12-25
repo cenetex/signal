@@ -1,6 +1,6 @@
 // A sailing belongs to an edge and a clock slot. Opening the chart or
 // cancelling a berth never rerolls the manifest or the reception.
-import { available, withdraw } from './materials.mjs'
+import { available, withdraw, payable } from './materials.mjs'
 import { rng } from './galaxy.mjs'
 import { scale, passengers, WATCH } from './scales.mjs'
 
@@ -90,7 +90,7 @@ function intercept(v,input) {
   const target=v.raiders.find(r=>r.side===v.side)
   if(input.action && target) {
     target.hit=1
-    target.hp-=v.owned && v.level===2?2:1
+    target.hp-=(v.owned && v.level===2?2:1)*(v.modules?.includes('battery')?2:1)
     if(!v.shot || v.shot.life<3) v.shot={x:target.x,y:target.y,life:6,side:v.side}
   }
   for(const r of v.raiders){
@@ -124,6 +124,7 @@ export function passage(g,p,input) {
         const port=g.stars[g.location]
         v.mineral??='ferrite'
         v.freight=Math.min(v.freight||0,available(port,v.mineral))
+        v.payable=payable(port,v.mineral,v.freight)
         if(v.freight) withdraw(port,v.mineral,v.freight)
       }
     } else if(!v.owned && g.clock>=v.depart){
@@ -167,7 +168,7 @@ export function forecast(g,p,touch) {
       'Fly within 245 m of the port to take command.','Board',v)
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
     dockable(p)?'Press '+key+' to dock. Departure is on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)
-  if(v.phase==='aboard') return out('Cast off in '+seconds+'s',v.owned?v.name+' · '+v.freight+' ore aboard. Cover the drop.':'Manifest secured. Take the guns on arrival.','Docked')
+  if(v.phase==='aboard') return out('Cast off in '+seconds+'s',v.owned?v.name+' · '+v.freight+' '+(v.mineral||'ferrite')+' aboard. Cover the drop.':'Manifest secured. Take the guns on arrival.','Docked')
   if(v.phase==='warp') return out('Alcubierre transit · '+dest.name,'On emergence, '+(touch?'tap left or right, hold Fire.':'select a side with A or D. Hold Space to fire.'),'Stand by')
   if(v.raiders.length) {
     const left=v.raiders.filter(r=>r.side===-1).length

@@ -323,3 +323,31 @@ test('a warship sees the same freight assignment after a reload', async ({page})
   await expect(page.locator('#objective')).toContainText(captain);
   await expect(page.locator('#quote')).toContainText('Prospect → Brindle');
 });
+
+test('a carrier can order an automatic shuttle and fit a second equipment bay', async ({page}) => {
+  const state=execFileSync(process.execPath,['--input-type=module','-e',`
+    import { universe } from './frontier/scales.mjs'
+    import { deliver } from './frontier/economy.mjs'
+    import { latch } from './frontier/descent.mjs'
+    const g=universe()
+    deliver(g,'ore')
+    latch(g,{x:192,y:0})
+    deliver(g,'ore',1,'copper')
+    console.log(JSON.stringify(g))
+  `],{encoding:'utf8'});
+  await page.addInitScript(data=>{
+    if(!localStorage.getItem('signal.passage.1')) localStorage.setItem('signal.passage.1',data);
+  },state);
+  await page.goto(url+'#map');
+  const yard=page.locator('[data-yard]');
+  await yard.locator('[data-section="works"] summary').click();
+  await yard.locator('[data-onsite]').click();
+  await expect(yard.getByLabel('Shuttle output')).toHaveValue('yard');
+  await yard.locator('[data-section="kit"] summary').click();
+  await yard.getByLabel('Equipment slot').selectOption('1');
+  await yard.locator('[data-fit="refinery"]').click();
+  await expect(yard).toContainText('1 of 2 fitted');
+  await page.reload();
+  await expect(yard).toContainText('1 of 2 fitted');
+  await expect(yard).toContainText('yard line');
+});

@@ -4,7 +4,7 @@ import { configureGeology, mineralName, mineralColor, lockHint } from './geology
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { industry, collect, resolveWork, deliver, automate } from './economy.mjs';
+import { industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
@@ -15,7 +15,7 @@ import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { hullProgress, yardOrder, yardView, craft, receiveFreight, inventory, shortage } from './yards.mjs';
+import { hullProgress, yardOrder, yardView, craft, unload, inventory, shortage } from './yards.mjs';
 import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
@@ -128,9 +128,9 @@ function plot(){
     project:()=>projectView(realm),
     routes:()=>lanes(realm),
     linked:()=>network(realm).length,
-    fittings:()=>fittings(realm,craft),
-    install:kind=>{
-      const news=refit(realm,kind,craft);
+    fittings:index=>fittings(realm,craft,index),
+    install:(kind,index)=>{
+      const news=refit(realm,kind,craft,index);
       saveRealm();
       return news;
     },
@@ -192,6 +192,7 @@ function plot(){
 }
 $('starsButton').onclick=plot;
 starMap.onclose=()=>{
+  if(field()) bindDepot(field(),depot(realm.stars[realm.location]),pickup(realm));
   release();
   frameTime=performance.now();
   redrawAt=0;
@@ -263,15 +264,11 @@ function crossing(input){
       if(v.level===2 && !v.lost) log.push(deed(g,'screen'));
       if(v.freight) {
         const key=v.mineral||'ferrite';
-        const accepted=receiveFreight(g,v.freight,key);
-        pilot.credits+=4*accepted;
-        log.push(accepted+' '+key+' unloaded · +'+4*accepted+' CR');
-        if(accepted<v.freight){
-          const s=g.stars[g.location];
-          s.overflow??={};
-          s.overflow[key]=(s.overflow[key]||0)+v.freight-accepted;
-          log.push('Excess cargo queued');
-        }
+        const accepted=unload(g,g.stars[g.location],key,v.freight);
+        const fee=4*Math.min(accepted,v.payable??accepted);
+        pilot.credits+=fee;
+        log.push(accepted+' '+key+' unloaded · +'+fee+' CR');
+        if(accepted<v.freight) log.push('Excess cargo queued');
       }
       if(v.lost) log.push(v.lost+' ships lost');
       if(v.repelled) log.push('Defence +'+6*v.repelled+' CR');
@@ -704,11 +701,14 @@ function tick() {
   }
   if(field()) {
     const local=realm.stars[realm.location];
-    bindDepot(field(),depot(local),local.yard?.job?shortage(realm,local):'');
+    // The depot object is live. Re-evaluate cargo priority only when
+    // stock, crew orders or location can change.
+    if(!field().stock || realm.clock%WATCH===0) bindDepot(field(),depot(local),pickup(realm));
     setTraffic(field(),convoy(realm),district(realm));
     const work=flyField(field(),input);
     if(work) {
       const message=resolveWork(realm,pilot,work);
+      bindDepot(field(),depot(local),pickup(realm));
       if(world.geology?.level!==levelOf(realm)) surveyBelt();
       if(message) announce(message,3800);
       save();
@@ -1116,7 +1116,7 @@ function frame(now) {
       const s=view.star, y=s.yard, need=y?.job?shortage(realm,s):'';
       view.region.industry={active:!!y?.job||!!s.feeder,stage:need?'Needs '+need:s.blocked||'',
         progress:y?.job?hullProgress(y).progress:0};
-      bindDepot(f,depot(s),need);
+      if(!f.stock || starMap.open) bindDepot(f,depot(s),pickup(realm));
       setTraffic(f,convoy(realm),view.region);
     }
     view.house=realm.empires[view.star.owner];

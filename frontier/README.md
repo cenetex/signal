@@ -72,14 +72,14 @@ Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliv
 
 **Build your fleet in flight.** Each completed hull opens one more flight layer. Each launch earned in flight adds development at the launch port (up to three) plus three watches of escort cover. The next bay is reachable. Larger hulls drift behind the flight plane. Each port keeps its parked fields between visits.
 
-| Flying | Job | Launch |
+| Flying | First construction assignment | Launch |
 | --- | --- | --- |
-| Tug | Deliver one load of ferrite | Carrier |
-| Carrier | Deliver four ore to an exchange. A forge adds two units of build credit per refined load. | Warship |
-| Warship | Protect two convoys. Deliver another shipment in a carrier. | Citadel |
-| Citadel | Recover a drive core from a disabled ship. Bring it to the exchange. Protect one convoy in a warship. | Ark |
+| Tug | Tow one ferrite to repair Prospect's last frame. | Carrier |
+| Carrier | Feed the yard seven ferrite, four copper, two silica. | Warship |
+| Warship | Escort a named shipment, make a carrier delivery, supply gas to the yard. | Citadel |
+| Citadel | Recover a drive core, escort in a warship, supply gas and a jewel. | Ark |
 
-Deeper levels rotate freight, patrol, then recovery. Starting with the citadel, every build takes one supporting job in the immediately smaller ship. You can fly either part first. Each job counts toward one project. Projects follow the fleet across ports. The star map shows both requirements.
+Commission a project in **X → Orbital yard**. Flight service brings crews together. The production line still needs every physical part. From the Citadel onward, perform one duty on each of the two immediately smaller decks in either order. Duties rotate through freight, escort and recovery. Service follows the fleet. The hull stays at its commissioning port until launch.
 
 **Deeper** and **Shallower** preview charts. Book at your current depth. Tugs can board scheduled carriers at port. Carriers take 48, 96 or 192 tugs between stars. Warships carry carriers between sectors. Citadels carry warships between clusters. The chart opens one 32-node neighbourhood at a time. Travel at depth two or deeper arrives at the destination hub. Captains keep command on arrival. A public ticket from a tug returns you to the tug.
 
@@ -87,7 +87,7 @@ Addresses grow outward in base 32. The canvas draws at most two adjacent hull sc
 
 ### Run a freight line
 
-After commissioning a carrier, fly to another settled star. Press **X** at either end of a personally surveyed lane. Assign the local captain in **Freight**. Each departure takes two stores for one ore. The receiver fills its yard first, then takes provisions. A full port returns the cargo. A successful delivery earns 2 CR, with up to 12 CR waiting per route. Each origin captain can operate one line. Stand down lets the last shipment finish.
+After commissioning a carrier, fly to another settled star. Press **X** at either end of a personally surveyed lane. Assign the local captain in **Freight**. Choose a specific commodity or let the captain fill shortages. Departure removes one lot from the mine depot or the yard. Local production earns 2 CR on delivery with up to 12 CR waiting per route. Transferring imported stock pays no second fee. Full destinations return freight to the origin. Each origin captain can operate one line. Stand down lets the last shipment finish.
 
 The star chart marks the direction of loaded freighters. A red ship means trouble. Take a warship to either endpoint. Hold **Space** alongside the named ship to escort it, or fire on an attacker within range. Blackwake can seize the shipment before arrival. Intercepting a scheduled raid can also save the port’s core from the dragon. A captain still runs the line while you fly elsewhere.
 
@@ -95,19 +95,28 @@ A Citadel needs an active line with a delivery between settled ports. It station
 
 ### Build a fleet
 
-Press **X** at a settled star. In **Orbital yard**, commission a hull using local supplies. Resume flight to start the next shift. A level-one port can run one order at a time. Other ports in the same sector keep working while you fly. Returning to a sector settles outstanding shifts within the replay limit.
+Prospect contains all three base ores. One lot of ferrite yields two plates. Copper yields two coils. Silica yields two wafers. A frame uses two plates. A motor uses a plate plus a coil. A controller uses a coil plus a wafer. The yard refines, fabricates and fits parts on successive shifts. A tow speeds the work. Bins hold 24 units each. Stop a build to reclaim the parts you supplied.
 
-| Hull | Berths | Deposit | Ore | Max freight |
-| --- | --- | ---: | ---: | ---: |
-| Carrier | 48 tugs | 2 supplies | 2 | 2 |
-| Liner | 96 tugs | 4 supplies | 4 | 4 |
-| Warship | 48 carriers | 6 supplies | 8 | 8 |
+| Hull | Frames | Motors | Controllers | Gas | Jewels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Prospect repair | 1 | 0 | 0 | 0 | 0 |
+| Carrier | 3 | 2 | 2 | 0 | 0 |
+| Liner | 4 | 3 | 3 | 0 | 0 |
+| Warship | 5 | 4 | 4 | 0 | 0 |
+| Citadel | 6 | 5 | 5 | 1 | 0 |
+| Ark | 7 | 6 | 6 | 2 | 1 |
 
-One ore lot makes two plates. The fabricator turns a pair into one drive section. Fitters install the sections on the hull. Prospect starts with one lot. The yard buys one missing lot per watch for one supply at ore-rich ports, two elsewhere. A new Prospect carrier normally launches after three watches. Deliver ferrite to run the furnace immediately. Build relay infrastructure to improve throughput. Rescue crews for extra shifts. Stopping a build keeps the materials but forfeits the deposit.
+Inspect surveyed deposits on the star map. A Warship unlocks gas collection in the violet clouds around Brindle. A Citadel unlocks jewel geodes around Tarn. Fly the tug inside a cloud and hold the cutter to skim it. A recovered drive can also yield a jewel.
 
-The newest ship at the current scale takes the helm by default. Choose another hull or public passage in **Your fleet**. Choose **Load** for freight, then select a destination. Hold **Space** within 245 m of port. Your ship departs three seconds after boarding. Each lot costs the origin two supplies. Successful delivery adds ore to the destination yard, paying 4 CR per accepted lot. Raiders can steal freight. Bins hold 24 lots.
+### Automate a port
 
-A warship requires a completed carrier or liner. Both remain in service. Dock into a warship to book a sector route. Its batteries do double damage. A crossing without losses leaves a patrol for three watches.
+- Once you own a carrier, local crews extract lots at visited, staffed ports. The mine depot and the yard have separate bins. Fly a carrier to a mine, take a load with Space, then deliver it at the exchange. A forge turns the load into double the corresponding intermediate.
+- Under **Mine depot**, choose a preferred load. Build a shuttle with one frame, one motor and one controller. At Prospect you can build directly at the mine using its starting two ferrite, one copper and one silica. It transfers one available lot per watch. Set a workshop output to manufacture frames, motors or controllers for export. Feed shipyard mode prioritizes the local hull.
+- In **Your fleet**, select a commodity, load it, choose a destination, then hold Space at the exchange. Private flights earn 4 CR per lot of local production accepted at the destination. Raiders can steal cargo. A warship crossing without losses leaves a patrol for three watches.
+
+### Refit at the exchange
+
+Open **Refit** on the map while piloting an unloaded capital ship near the exchange. A carrier has two equipment bays, a warship three, larger vessels four. Choose a slot before installing. Fittings spend loose components or their raw ingredients. Mining drones increase local output. The mobile forge refines cargo automatically. Cargo racks, twin batteries, hangar expansions and crystal drives trade handling against capability. Removing a module salvages one intermediate. Replacing it directly scraps the old one.
 
 ### Regional industry
 

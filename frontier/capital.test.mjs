@@ -69,7 +69,7 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       assert.equal(depth,0)
     }
     capital(c,camera,1,field) // Warm the level-three hull after changing bays.
-    for(const kind of ['refinery','mining','battery','cargo','drive+']){
+    for(const kind of ['refinery','mining','battery','cargo','drive+','hangar+']){
       field.ship.modules=['frame','drive','bridge','hangar',kind]
       const before=canvases
       capital(c,camera,1,field)

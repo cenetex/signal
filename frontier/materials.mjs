@@ -23,11 +23,19 @@ export function available(s,key){
   return (s.mine?.[key]||0)+(s.yard?.[key]||0)
 }
 
+// Only local production earns freight pay. A previously imported lot
+// may be moved again, but cannot earn another fee on each round trip.
+export function payable(s,key,count){
+  return Math.min(count,(s.mine?.[key]||0)+Math.min(s.produced?.[key]||0,s.yard?.[key]||0))
+}
 export function withdraw(s,key,count){
   if(!Number.isSafeInteger(count)||count<1||available(s,key)<count) return false
   const mined=Math.min(s.mine?.[key]||0,count)
   if(mined) s.mine[key]-=mined
-  if(count>mined) s.yard[key]-=count-mined
+  if(count>mined){
+    s.yard[key]-=count-mined
+    if(s.produced?.[key]) s.produced[key]=Math.max(0,s.produced[key]-(count-mined))
+  }
   return true
 }
 
@@ -41,12 +49,13 @@ export function extract(g,s){
   const drones=g.stars[g.location]===s && !g.voyage &&
     g.helms?.at(-1)?.ship.modules?.includes('mining')
   // Primary seams run each watch. Secondary seams share a scanner.
-  const add=key=>{ if(key) mine[key]=Math.min(12,mine[key]+1) }
+  const add=key=>{ if(key && mine[key]<12) mine[key]++ }
   add(veins[0])
-  const secondary=veins.slice(1)
+  if(veins.includes('jewel') && g.turn%8===0) add('jewel')
+  const secondary=veins.slice(1).filter(key=>key!=='jewel')
   if(secondary.length && g.turn%2===0){
     const key=secondary[(g.turn/2-1)%secondary.length]
-    if(key!=='jewel' || g.turn%8===0) add(key)
+    add(key)
   }
   if(drones) add(veins.filter(k=>unlock(k)===1).sort((a,b)=>mine[a]-mine[b])[0])
 }

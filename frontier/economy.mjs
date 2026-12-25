@@ -1,4 +1,4 @@
-import { advanceYards, deposit, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
+import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
 import { establish } from './ports.mjs'
 import { depot, extract, raw, parts, refined, levelOf } from './materials.mjs'
@@ -17,12 +17,37 @@ const launch=g=>(s,level)=>{
   return true
 }
 
+export function pickup(g){
+  const s=g.stars[g.location], mine=depot(s)
+  const fits=k=>mine[k] && (s.yard?.[k]||0)<24
+  const preferred=s.pickup||shortage(g,s)
+  return fits(preferred)?preferred:raw.filter(fits)
+    .sort((a,b)=>(s.yard?.[a]||0)-(s.yard?.[b]||0))[0]||''
+}
+
 export function automate(g,mode){
   const s=g.stars[g.location]
   if(!s.pop || !levelOf(g) || g.voyage) return 'Need a carrier and a settled port.'
-  if(mode==='install' && !s.feeder){
-    const error=craft(g,s,{frame:1,motor:1,controller:1})
-    if(error) return error
+  if(mode==='auto' || raw.includes(mode)){
+    s.pickup=mode==='auto'?'':mode
+    return 'Preferred mine load · '+mode
+  }
+  if((mode==='install'||mode==='mine') && !s.feeder){
+    // A remote mine can bootstrap its own first shuttle. Never mix two
+    // locations in a recipe or withdraw anything on a rejected order.
+    const bill={frame:1,motor:1,controller:1}
+    if(mode==='mine'){
+      const mine=depot(s)
+      const bench={yard:{...mine}}
+      const error=craft(g,bench,bill)
+      if(error) return error
+      for(const k of raw) mine[k]=bench.yard[k]
+      // Three plates and one wafer went into the kit. Keep the offcuts.
+      for(const k of ['plate','wafer']) if(bench.yard[k]) unload(g,s,k,bench.yard[k])
+    }else{
+      const error=craft(g,s,bill)
+      if(error) return error
+    }
     s.feeder=true
     s.output='yard'
     return s.name+' · Local shuttle online'
@@ -35,12 +60,12 @@ export function automate(g,mode){
 // A local shuttle moves a real mine lot into the yard. A specialist line
 // builds only to available bin space. The captain can export finished parts.
 function workshop(g,s){
-  if(!s.pop || !s.feeder || s.output==='off' || s.shiftAt===g.turn) return
+  if(!s.pop || !s.ships || !s.feeder || s.output==='off' || s.shiftAt===g.turn) return
   s.shiftAt=g.turn
   const mine=depot(s), y=inventory(g,s)
   const product=parts.includes(s.output)?s.output:null
   const demand=product?{frame:['ferrite'],motor:['ferrite','copper'],controller:['copper','silica']}[product]:
-    [shortage(g,s),...raw]
+    [shortage(g,s),...raw.slice().sort((a,b)=>y[a]-y[b])]
   const key=demand.find(k=>k && mine[k]>0 && y[k]<24 && (!product || y[k]<1))
   if(key && deposit(g,s,key)) mine[key]--
   s.blocked=product?producePart(g,s,product):''
@@ -102,7 +127,7 @@ export function resolveWork(g,p,work){
     deed(g,'ore')
     serve(g)
     const result=deliver(g,'ore',count*n,output||key)
-    return [count+' '+key+' delivered',result].filter(Boolean).join(' · ')
+    return [count+' '+key+' · +'+count*(output?9:5)+' CR',result].filter(Boolean).join(' · ')
   }
   if(work.units){
     // The jewel comes out of the recovered drive. The core itself cannot
@@ -111,7 +136,7 @@ export function resolveWork(g,p,work){
     deed(g,'rescue')
     serve(g)
     deliver(g,'rescue')
-    const jewel=levelOf(g)>=3 && deposit(g,s,'jewel')
+    const jewel=levelOf(g)>=3 && unload(g,s,'jewel')
     return [work.text,jewel?'Recovered 1 jewel':'',collect(g,p)].filter(Boolean).join(' · ')
   }
   return work.text

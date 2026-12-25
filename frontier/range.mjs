@@ -1,7 +1,7 @@
 // Each depth has its own local flight frame. Distant hulls in the sky have
 // no mass here. The host owns transfer through the next ship's bay.
 import { rng, placeName } from './galaxy.mjs'
-import { utility, inertia as massFactor } from './modules.mjs'
+import { inertia as massFactor } from './modules.mjs'
 
 const dt=1/60, tau=2*Math.PI
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x))
@@ -178,7 +178,7 @@ function patrol(f,raider,input){
   if(input.action && distance(f.ship,raider)<=reach){
     f.shot={x:raider.x,y:raider.y,life:5}
     raider.hit=5
-    raider.hp=Math.max(0,raider.hp-(utility(f.ship)==='battery'?2:1))
+    raider.hp=Math.max(0,raider.hp-(f.ship.modules?.includes('battery')?2:1))
   }
   if(raider.hp && d>prey.r+raider.r) return null
   f.traffic.splice(f.traffic.indexOf(raider),1)
@@ -235,13 +235,13 @@ function freight(f){
   if(port.kind==='mine'){
     const key=available(f)
     if(!key) return null
-    const fitting=utility(f.ship)
-    const capacity=(f.ship.capacity>=96?4:2)+(fitting==='cargo'?2:0)
+    const modules=f.ship.modules
+    const capacity=(f.ship.capacity>=96?4:2)+(modules?.includes('cargo')?2:0)
     const deep=port!==f.ports[1] && port!==f.ports[2]
     f.cargo=Math.min(capacity+Number(deep),f.stock[key])
     f.stock[key]-=f.cargo
     f.mineral=key
-    f.refined=fitting==='refinery' && canRefine(key)
+    f.refined=!!modules?.includes('refinery') && canRefine(key)
     port.ready=f.tick+900
     return {text:port.name+' · '+f.cargo+' '+key+(f.refined?' refined aboard':' loaded')}
   }
@@ -304,7 +304,7 @@ function recover(f){
 // Shipments use the sector watch. Avoid advancing the real economy here:
 // the host settles a protection or loss by the unique manifest ID.
 const escortReach=190, gunReach=295, checkTicks=66
-const batteryRange=f=>utility(f.ship)==='battery'?440:gunReach
+const batteryRange=f=>f.ship.modules?.includes('battery')?440:gunReach
 
 function locateCargo(f,c){
   const n=c.pilot
@@ -370,7 +370,7 @@ function intervene(f,c,input){
     if(shot){
       f.shot={x:a.x,y:a.y,life:5}
       a.hit=5
-      a.hp=Math.max(0,a.hp-(utility(f.ship)==='battery'?2:1))
+      a.hp=Math.max(0,a.hp-(f.ship.modules?.includes('battery')?2:1))
     }else{
       pilot.hit=4
       c.contact++

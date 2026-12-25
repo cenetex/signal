@@ -6,7 +6,7 @@ import { model, project } from './cel.mjs'
 import { ring } from './harbours.mjs'
 import { tug } from './hulls.mjs'
 import { voxel } from './voxel.mjs'
-import { utility } from './modules.mjs'
+import { sockets, utility } from './modules.mjs'
 
 const tau=Math.PI*2, sides=[-1,1]
 const ink='#060d1d', slate='#263651', steel='#647e98', silver='#b1c4cf', shell='#efeada'
@@ -262,6 +262,15 @@ function kit(v,kind){
       v.box(x-2,-3,3,x+2,3,3,'ink')
       for(let j=-2;j<=2;j+=2) v.box(x-1,j,4,x+1,j,4,'fire')
     }
+  }else if(kind==='hangar+'){
+    v.box(-9,-5,1,9,5,1,'steel')
+    v.box(-8,-4,2,8,4,2,'ink')
+    for(let j=-2;j<=2;j++){
+      const x=j*3
+      v.box(x,-2,3,x,2,3,'blue')
+      v.set(x,2,4,'mint')
+    }
+    for(const y of sides) v.box(-8,y*4,3,8,y*4,3,'hull')
   }else if(kind==='cargo'){
     for(let i=-2;i<=2;i++){
       const x=i*4
@@ -294,26 +303,29 @@ function kit(v,kind){
     }
   }
 }
-function attachment(c,s,width,t){
-  const k=utility(s)
-  if(!k) return
-  const image=tile('kit-'+k,96,g=>project(g,model(v=>kit(v,k)),0,3.7))
-  const x=(k==='battery'?.19:k==='drive+'?-.29:-.06)*width
-  const size=width*.36
-  for(const side of sides){
-    const y=side*width*(s.level===1?.183:.165)
-    for(const end of sides) plate(c,x+end*width*.095,y*.78,width*.033,width*.115,steel,width*.009)
-    c.save()
-    c.translate(x,y)
-    c.scale(1,side)
-    c.drawImage(image,-size/2,-size/2,size,size)
-    if(k==='refinery') light(c,0,0,width*(.021+.006*Math.sin(8*t)),amber)
-    if(k==='mining') light(c,width*.097,0,width*.012,mint)
-    if(k==='drive+') jet(c,-width*.13,0,width*(s.boost?.47:s.thrust?.23:.045),width*.024,t)
-    c.restore()
+function attachments(c,s,width,t){
+  const count=sockets(s)
+  const step=width*(count===2?.30:count===3?.235:.192)
+  const size=step*1.13
+  for(let i=0;i<count;i++){
+    const k=utility(s,i)
+    if(!k) continue
+    const image=tile('kit-'+k,96,g=>project(g,model(v=>kit(v,k)),0,3.7))
+    const x=(i-(count-1)/2)*step
+    for(const side of sides){
+      const y=side*width*(s.level===1?.183:.165)
+      for(const end of sides) plate(c,x+end*size*.28,y*.78,size*.10,width*.115,steel,width*.009)
+      c.save()
+      c.translate(x,y)
+      c.scale(1,side)
+      c.drawImage(image,-size/2,-size/2,size,size)
+      if(k==='refinery') light(c,0,0,size*(.058+.017*Math.sin(8*t)),amber)
+      if(k==='mining') light(c,size*.27,0,size*.034,mint)
+      if(k==='drive+') light(c,-size*.26,0,size*(s.boost?.113:s.thrust?.066:.029),'#a48be5')
+      c.restore()
+    }
   }
 }
-
 // Draw the same hull through an approach, latch and change of frame.
 // The passage painters own the large cached images and their palettes.
 function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
@@ -347,7 +359,7 @@ function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
     block(c,(x-10)*u,y*u,4*u,14*u,ice)
   }
   for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
-  attachment(c,s,width,t)
+  attachments(c,s,width,t)
   if(!docking){
     for(let i=0;i<cargo;i++){
       const x=(i-(cargo-1)/2)*7

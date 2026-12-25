@@ -52,6 +52,17 @@ export function deposit(g,s,key,count=1){
   return accepted
 }
 
+// An arriving tow or captured manifest cannot vanish into a full bin.
+// Queued lots wait outside the active bins until a watch frees space.
+export function unload(g,s,key,count=1){
+  const accepted=deposit(g,s,key,count)
+  if(accepted<count && goods.includes(key) && Number.isSafeInteger(count)){
+    s.overflow??={}
+    s.overflow[key]=(s.overflow[key]||0)+count-accepted
+  }
+  return accepted
+}
+
 export function receiveFreight(g,count,key='ferrite'){
   return deposit(g,home(g),key,count)
 }
@@ -92,10 +103,12 @@ export function craft(g,s,cost,pay=true){
 export function producePart(g,s,key){
   if(!parts.includes(key)) return 'Unknown component'
   if(!s.pop) return 'No crew'
-  if(inventory(g,s)[key]>=bin) return key+' bins full'
+  if(inventory(g,s)[key]>=bin) return key+' bins full · Load queued'
   const reason=craft(g,s,recipes[key])
   if(reason) return reason
   deposit(g,s,key)
+  s.produced??={}
+  s.produced[key]=Math.min(s.yard[key],(s.produced[key]||0)+1)
   return ''
 }
 
@@ -257,7 +270,7 @@ export function supplyYard(g,kind,amount=1,key='ferrite',canLaunch){
   }
   let news=''
   if(kind==='ore'){
-    const accepted=deposit(g,s,key,amount)
+    const accepted=unload(g,s,key,amount)
     if(!accepted) return key+' bins full'
     news='+'+accepted+' '+key
   }

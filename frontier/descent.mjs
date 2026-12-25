@@ -80,7 +80,7 @@ function vessel(g,n) {
   const waiting=local.hangars?.[n]?.ship
   if(waiting && (!own || own.id===waiting.id)){
     const {level,id,owned,name,flag,color,capacity,loaded}=waiting
-    return {level,id,owned,name,flag,color,capacity,loaded,modules:own?.modules??waiting.modules??defaultModules(n)}
+    return {level,id,owned,name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules??defaultModules(n)}
   }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
@@ -116,6 +116,8 @@ function board(g,ship){
     delete local.hangars[ship.level]
     if(field.ship.id!==ship.id) Object.assign(field.ship,ship)
     field.ship.modules=ship.modules
+    field.ship.capacity=ship.capacity
+    field.ship.loaded=Math.min(field.ship.loaded,ship.capacity)
   }
   park(field.ship)
   ;(g.helms??=[]).push(field)

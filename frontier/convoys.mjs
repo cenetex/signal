@@ -3,8 +3,8 @@
 import { rng } from './galaxy.mjs'
 import { WATCH } from './passage.mjs'
 import { deed } from './society.mjs'
-import { deposit, shortage } from './yards.mjs'
-import { available, depot, goods, withdraw } from './materials.mjs'
+import { deposit, shortage, unload } from './yards.mjs'
+import { available, depot, goods, withdraw, payable } from './materials.mjs'
 import { deposits } from './geology.mjs'
 
 const touches=(r,id)=>r.from===id || r.to===id
@@ -88,6 +88,7 @@ function depart(g,r){
     r.status=options.some(k=>available(a,k))?'Destination full':'Awaiting '+(r.order==='auto'?'cargo':r.order||'cargo')
     return
   }
+  r.fee=payable(a,key,1)*2
   withdraw(a,key,1)
   r.mineral=key
   r.cargo=1
@@ -111,17 +112,17 @@ function settle(g,r){
   if(r.failed || (r.threat && raided)){
     const base=g.stars[atk.base]
     r.lost++
-    if(base.owner===4) deposit(g,base,key,cargo)
+    if(base.owner===4) unload(g,base,key,cargo)
     b.scrap=Math.min(24,b.scrap+cargo)
     return r.captain+' · Blackwake took '+cargo+' '+key+' bound for '+b.name
   }
   const accepted=deposit(g,b,key,cargo)
   if(!accepted){
-    deposit(g,a,key,cargo)
+    unload(g,a,key,cargo)
     return r.captain+' · '+b.name+' full. Cargo returned.'
   }
   r.delivered++
-  r.proceeds=Math.min(12,r.proceeds+2*accepted)
+  r.proceeds=Math.min(12,r.proceeds+(r.fee??2)*accepted)
   return r.captain+' · '+b.name+' received '+accepted+' '+key
 }
 
