@@ -45,7 +45,7 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project}) {
   const voyage=realm.voyage;
   const routeLevel=Math.max(1,depth);
   let g,home,level,ships,helm,freight;
@@ -129,8 +129,13 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       rail.append(el('div',f.kind==='raid'?'hazard':'caution',
         g.empires[f.owner].name+' '+f.kind+' from '+g.stars[f.from].name+' next watch.'));
     }
-    if(!voyage && local && level===routeLevel)
-      rail.append(note('E · Dock into '+next+(depth?'   /   Q · Undock':'   ·   Take the helm in flight')));
+    if(!voyage && local && level===routeLevel){
+      const job=project();
+      rail.append(cap('Build '+job.label),note(job.hint));
+      if(job.line) rail.append(note(job.line+' · One completed job supplies the next hull.'));
+      if(depth+1<job.level) rail.append(note('E · Dock into '+next+' to take command.'));
+      if(depth) rail.append(note('Q · Undock into the smaller ship.'));
+    }
     if(!voyage && level===routeLevel && ships.length) rail.append(bridge(selected));
     if(voyage) {
       const waiting=voyage.phase==='waiting';
@@ -140,7 +145,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       }
     } else if(level!==routeLevel) {
       rail.append(cap('Chart preview'),words(level>routeLevel?
-        'Resume flight. Dock into the next bay with E to take command. Each latch goes one layer deeper.':
+        'Build the next hull in flight. Press E at its bay to take command.':
         'Undock with Q to surface one layer at a time.'));
     } else if(local) {
       rail.append(cap('Departures · '+home.name));
@@ -261,6 +266,10 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(y.level) box.append(note('Resume flight for the next shift · '+time(40-realm.clock%2400/60)));
     const controls=el('div','orders-here');
     for(const {kind,label,reason} of y.orders) {
+      if(kind==='warship' && !depth && !reason) {
+        controls.append(note('Dock into your carrier to commission a warship.'));
+        continue;
+      }
       const b=button(label,()=>pick(home.id,order(kind)));
       b.dataset.build=kind;
       b.disabled=!!reason;

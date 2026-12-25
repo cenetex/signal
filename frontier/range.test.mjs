@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeField, bay, flyField, fieldGuide } from './range.mjs'
+import { makeField, bay, flyField, fieldGuide, missionKind } from './range.mjs'
 
 const launch=(level=1,seed=7,capacity=48)=>makeField(seed,{level,capacity,
   name:'Sparrow',flag:1,color:'#ffaa88',loaded:22})
@@ -58,28 +58,31 @@ test('one uninterrupted flight can load a convoy and reverse to the exchange',()
   const f=launch()
   const load=advance(f,240,{thrust:1,action:true})
   assert.equal(load.length,1)
+  assert.ok(!('units' in load[0]))
   assert.equal(f.cargo,2)
   assert.equal(fieldGuide(f).goal,f.ports[0])
   advance(f,105,{brake:true})
   flyField(f,{})
   const unload=advance(f,650,{brake:true,action:true})
-  assert.deepEqual(unload.map(e=>[e.ore,e.credits]),[[2,10]])
+  assert.deepEqual(unload.map(e=>[e.ore,e.credits,e.units]),[[2,10,2]])
   assert.equal(f.cargo,0)
 })
 
 test('outer liners can refine loads, resume and collect exactly one payment',()=>{
-  const f=launch(1,7,96)
+  const f=launch(4,7,96)
   const meet=(f,i)=>{
     const {x,y}=f.ports[i]
     Object.assign(f.ship,{x,y})
     return flyField(f,{action:true})
   }
-  meet(f,4)
+  assert.ok(!('units' in meet(f,4)))
   assert.equal(f.cargo,5)
-  meet(f,3)
+  assert.ok(!('units' in meet(f,3)))
   assert.ok(f.refined)
   const restored=resume(f)
-  assert.equal(meet(restored,0).credits,45)
+  const delivery=meet(restored,0)
+  assert.equal(delivery.credits,45)
+  assert.equal(delivery.units,7)
   assert.equal(meet(restored,0),null)
   assert.equal(meet(restored,4),null)
 })
@@ -93,10 +96,69 @@ test('a patrol can save a hauler, while a missed interception sends it back empt
   const pay=advance(f,230,{action:true})
   assert.equal(pay.length,1)
   assert.equal(pay[0].credits,18)
+  assert.equal(pay[0].units,1)
   advance(saved,230,{action:true})
   assert.deepEqual(f,saved)
-  assert.equal(advance(missed,450)[0].credits,undefined)
+  const failure=advance(missed,450)[0]
+  assert.ok(!('credits' in failure) && !('units' in failure))
   assert.equal(fieldGuide(f).verb,'Patrol')
   advance(f,420)
   assert.equal(fieldGuide(f).goal.kind,'raider')
+})
+
+test('the three jobs repeat at depth and the first raider crosses gun range',()=>{
+  for(const depth of [0,3,99,9999]){
+    assert.equal(missionKind(depth+1),'freight')
+    assert.equal(missionKind(depth+2),'patrol')
+    assert.equal(missionKind(depth+3),'recovery')
+    const patrol=launch(depth+2,depth+1)
+    assert.equal(advance(patrol,400,{action:true})[0].units,1)
+  }
+})
+
+test('a disabled convoy holds position and only a returned drive core counts',()=>{
+  const f=launch(3)
+  const target=fieldGuide(f).goal
+  assert.equal(target.disabled,true)
+  const start=resume(target)
+  assert.deepEqual(advance(f,120,{action:true}),[])
+  assert.deepEqual(target,start)
+  Object.assign(f.ship,{x:target.x,y:target.y})
+  const salvage=flyField(f,{action:true})
+  assert.ok(!('credits' in salvage) && !('units' in salvage))
+  assert.equal(f.runs,0)
+  assert.equal(f.core,target.name)
+  assert.equal(target.disabled,false)
+  const restored=resume(f)
+  assert.equal(flyField(restored,{action:true}),null)
+  const goal=fieldGuide(restored).goal
+  assert.equal(goal,restored.ports[0])
+  Object.assign(restored.ship,{x:goal.x,y:goal.y})
+  const delivered=flyField(restored,{action:true})
+  assert.equal(delivered.units,1)
+  assert.equal(delivered.credits,24)
+  assert.equal(restored.runs,1)
+  assert.equal(restored.core,null)
+  assert.equal(flyField(restored,{action:true}),null)
+  const next=fieldGuide(restored).goal
+  assert.ok(next.disabled && next.name!==target.name)
+})
+
+test('saved patrol fields adopt their new job without replacing the pilot',()=>{
+  for(const level of [3,4,5]){
+    const f=resume(launch(2))
+    delete f.mission
+    f.level=f.ship.level=level
+    f.runs=4
+    f.ship.x=234
+    const guide=fieldGuide(f)
+    assert.equal(guide.goal.kind,level===3?'hauler':level===4?'mine':'raider')
+    assert.equal(f.traffic.filter(n=>n.disabled).length,level===3?1:0)
+    assert.equal(f.traffic.some(n=>n.kind==='raider'),level===5)
+    const copy=resume(f)
+    fieldGuide(copy)
+    assert.deepEqual(copy,f)
+    assert.equal(f.ship.x,234)
+    assert.equal(f.runs,4)
+  }
 })

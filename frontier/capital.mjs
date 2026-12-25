@@ -175,6 +175,70 @@ function port(c,p,t,level,tick){
   c.restore()
 }
 
+// Two amber construction rails bracket an unpowered hull. The forward
+// edge of the plate follows the same progress value as the mission.
+function truss(v){
+  for(const d of sides){
+    v.box(-9,3*d,0,9,3*d,1,'steel')
+    v.box(-9,3*d,2,9,3*d,2,'slate')
+    v.box(8*d,-3,2,8*d,3,3,'copper')
+    for(let i=0;i<7;i++) v.set(d*(i+1),i-3,1,'steel')
+  }
+  v.box(-2,-3,1,2,-2,2,'gold')
+  v.set(0,3,3,'fire')
+}
+function construction(c,image,width,height,progress,t){
+  const trussTile=tile('rail',72,g=>project(g,model(truss),0,3.4))
+  const half=width/2, beam=height*.48, edge=width*progress-half
+  const count=14, step=width/count
+  c.save()
+  c.globalAlpha*=.21
+  c.drawImage(image,-half,-height/2,width,height)
+  c.restore()
+  // Project the end profile as a sequence of open ribs on the keel.
+  for(let i=0;i<count;i++){
+    const x=-half+(i+.5)*step
+    const span=beam*(.74-.33*Math.pow(x/half,4))
+    block(c,x,0,9,2*span,slate)
+    block(c,x+3,0,2,2*span,steel)
+    for(const side of sides){
+      block(c,x,side*span,step-2,7,steel)
+      block(c,x+side*18,side*span*.65,6,span*.65,slate)
+      block(c,x,side*span*.42,33,5,slate)
+    }
+  }
+  for(const side of sides) plate(c,0,side*12,width,7,steel,3)
+  // The clamp is the cut line. Reuse the finished sprite for every stage.
+  if(progress>0) c.drawImage(image,0,0,image.width*progress,image.height,
+    -half,-height/2,width*progress,height)
+  plate(c,edge,0,10,2*beam,steel,3)
+  block(c,edge+4,0,3,2*beam,amber)
+  for(const side of sides){
+    const y=side*beam
+    block(c,0,y,width,21,ink)
+    for(let i=0;i<count;i++){
+      const x=(i+.5)*step-half
+      c.drawImage(trussTile,x-step*.55,y-step*.55,step*1.1,step*1.1)
+      block(c,x,y+side*16,step-7,3,(i+.5)/count<=progress?amber:slate)
+    }
+    for(const tip of sides) light(c,tip*half,y,6,amber)
+    plate(c,edge,y,70,39,amber)
+    plate(c,edge,y,41,25,ink,2)
+    for(let i=-2;i<=2;i++) block(c,edge+i*7,y,3,17,silver)
+    // Paired welding units sweep in opposite directions along the moving bridge.
+    const weld=y*(.44+.28*Math.sin(t*1.72+side))
+    const x=edge+23
+    plate(c,x,weld,38,21,steel)
+    plate(c,x,weld,24,13,amber,2)
+    block(c,edge+7,weld,15,4,ice)
+    light(c,edge,weld,7+2*Math.sin(t*14),ice)
+    for(let i=0;i<7;i++){
+      const f=(t*1.8+i/7)%1
+      block(c,edge+f*(18+i*4),weld+f*(i-3)*9,4*(1-f),3,amber)
+    }
+  }
+}
+
 function jet(c,x,y,len,w,t){
   len*=1+.08*Math.sin(26*t+y)
   for(let i=0;i<5;i++){
@@ -192,6 +256,11 @@ function vessel(c,s,t,width,docking,cargo=0,refined=false){
   c.save()
   c.translate(s.x,s.y)
   c.rotate(s.angle||0)
+  if(docking && s.building){
+    construction(c,image,width,height,Math.max(0,Math.min(1,s.progress||0)),t)
+    c.restore()
+    return
+  }
   const strength=s.boost ? .65 : s.thrust ? .31 : .065
   for(let i=-1;i<=1;i++)
     jet(c,-width*.46,i*width*.036,width*strength,width*(s.boost ? .042 : .03),t)
@@ -249,14 +318,21 @@ function traffic(c,n,t){
   c.save()
   c.translate(n.x,n.y)
   c.rotate(n.angle)
-  jet(c,-r*.75,0,r,5,t)
+  if(n.disabled){
+    // A silent drive and two expanding beacon pulses mark a disabled hauler.
+    for(const phase of [0,.5]){
+      const f=(t*.8+phase)%1
+      circle(c,r+7+30*f,4*(1-f),amber)
+    }
+    light(c,0,0,r*.7,amber)
+  }else jet(c,-r*.75,0,r,5,t)
   c.drawImage(image,-r,-r,2*r,2*r)
   if(hostile){
     for(const side of sides) plate(c,-3,side*r*.59,r*1.65,5,coral,1)
     circle(c,r+4,2,coral,-.75,.75)
     if(n.hp<36) circle(c,r+9,3,amber,-tau/4,-tau/4+tau*n.hp/36)
   }
-  light(c,-r*.7,0,n.hit>0?10:4,n.hit>0?amber:color)
+  light(c,-r*.7,0,n.hit>0?10:4,n.hit>0 || n.disabled?amber:color)
   c.restore()
 }
 
@@ -296,5 +372,6 @@ export function capital(ctx,camera,now,field){
     light(ctx,shot.x,shot.y,10,amber)
   }
   vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined)
+  if(field.core) light(ctx,ship.x,ship.y,8,amber)
   ctx.restore()
 }

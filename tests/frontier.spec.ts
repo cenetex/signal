@@ -265,13 +265,25 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
 
 test('reloading the carrier preserves command until the tug undocks', async ({page}) => {
   await page.goto(url);
-  await expect(page.locator('#latch')).toBeVisible();
+  await expect(page.locator('#latch')).toContainText('0/1 ferrite');
   await page.keyboard.press('e');
+  await expect(page.locator('#undock')).toBeHidden();
+  await page.keyboard.down('Space');
+  await expect(page.locator('#objective')).toHaveText('Tow the ore home',{timeout:15000});
+  await page.keyboard.up('Space');
+  await page.keyboard.down('s');
+  await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
+  await page.keyboard.up('s');
+  await expect(page.locator('#latch')).toContainText('Carrier');
+  await page.keyboard.press('e');
+  await page.keyboard.down('w');
+  await expect(page.locator('#frequency')).toContainText('CARRIER CAPTAIN',{timeout:7000});
+  await page.keyboard.up('w');
   await expect(page.locator('#undock')).toBeVisible();
   await page.reload();
   await expect(page.locator('#frequency')).toContainText('CARRIER CAPTAIN');
   await page.keyboard.press('q');
   await expect(page.locator('#latch')).toBeVisible();
   await expect(page.locator('#undock')).toBeHidden();
-  await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
+  await expect(page.locator('#credits')).toHaveText('12');
 });

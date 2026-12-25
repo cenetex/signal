@@ -6,6 +6,8 @@ const dt=1/60, tau=2*Math.PI
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x))
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
 const reach=550
+const missions=['recovery','freight','patrol']
+export function missionKind(level){return missions[level%3]}
 export function bay(){ return {x:575,y:0} }
 
 function laneDistance(p,a,b){
@@ -63,7 +65,8 @@ export function makeField(seed,ship){
   const field={seed,level,ports,traffic,rocks,radius,tick:0,shot:null,cargo:0,refined:false,
     runs:0,raid:0,nextRaid:0,ship:{...ship,x:0,y:0,angle:0,vx:0,vy:0,r:65,turn:0,
       thrust:false,boost:false,braking:false,reverse:false,stopping:false,backHeld:false}}
-  if(level>=2) launchRaid(field)
+  prepareMission(field)
+  if(field.mission==='patrol') launchRaid(field)
   return field
 }
 const shipOrigin={x:0,y:0}
@@ -173,7 +176,7 @@ function patrol(f,raider,input){
     return {text:prey.name+' lost its cargo to Blackwake.'}
   }
   f.runs++
-  return {text:prey.name+' protected · +18 CR',credits:18}
+  return {text:prey.name+' protected · +18 CR',credits:18,units:1}
 }
 
 function inReach(p,port){return distance(p,port)<=port.r+p.r+40}
@@ -204,14 +207,58 @@ function freight(f){
     f.refined=true
     return {text:port.name+' · Freight premium secured'}
   }
-  const ore=f.cargo,credits=ore*(f.refined?9:5)
+  const ore=f.cargo,credits=ore*(f.refined?9:5),units=ore+(f.refined?2:0)
   f.runs++
   f.cargo=0
   f.refined=false
-  return {text:ore+' ore delivered · +'+credits+' CR',ore,credits}
+  return {text:ore+' ore delivered · +'+credits+' CR',ore,credits,units}
+}
+
+// Rescue lanes are already clear of rocks. Keep the casualty near the
+// mine, outside the exchange's unloading radius and the parent bay.
+function distress(f){
+  const haulers=f.traffic.filter(n=>n.kind==='hauler')
+  const casualty=haulers[(f.runs+1)%haulers.length]
+  casualty.phase=.08
+  position(casualty,f.ports)
+  casualty.disabled=true
+}
+
+// Older saves ran patrol at all depths beyond the first. Preserve the
+// traffic's positions and any raid still underway on a patrol layer.
+function prepareMission(f){
+  if(f.mission) return
+  f.mission=missionKind(f.level)
+  if(f.mission==='patrol') return
+  f.traffic=f.traffic.filter(n=>n.kind!=='raider')
+  f.shot=null
+  if(f.mission==='recovery'){
+    f.core=null
+    distress(f)
+  }
+}
+
+function recoveryGoal(f){
+  return f.core?f.ports[0]:f.traffic.find(n=>n.disabled)
+}
+
+function recover(f){
+  const goal=recoveryGoal(f)
+  if(!inReach(f.ship,goal)) return null
+  if(!f.core){
+    f.core=goal.name
+    goal.disabled=false
+    return {text:f.core+' · Drive core recovered'}
+  }
+  const text=f.core+' core delivered · +24 CR'
+  f.core=null
+  f.runs++
+  distress(f)
+  return {text,credits:24,units:1}
 }
 
 export function flyField(field,input={}){
+  prepareMission(field)
   field.tick++
   drift(field,input)
   if(field.shot && --field.shot.life<=0) field.shot=null
@@ -219,18 +266,28 @@ export function flyField(field,input={}){
   let raider
   for(const n of field.traffic){
     if(n.hit) n.hit--
+    if(n.disabled) continue
     if(n.kind==='raider'){raider=n;continue}
     n.phase=(n.phase+dt*(n.kind==='hauler'?68:100)/distance(field.ports[n.from],field.ports[0]))%2
     position(n,field.ports)
   }
-  if(field.level===1) return input.action?freight(field):null
+  if(field.mission==='freight') return input.action?freight(field):null
+  if(field.mission==='recovery') return input.action?recover(field):null
   if(raider) return patrol(field,raider,input)
   if(field.tick>=field.nextRaid) launchRaid(field)
   return null
 }
 
 export function fieldGuide(f){
-  if(f.level>=2){
+  prepareMission(f)
+  if(f.mission==='recovery'){
+    const goal=recoveryGoal(f), close=inReach(f.ship,goal)
+    if(f.core) return {goal,verb:'Deliver',title:'Return to '+goal.name,
+      hint:close?'Press Space or Deliver to hand over the core.':'Bring '+f.core+'’s drive core to the exchange.'}
+    return {goal,verb:'Salvage',title:'Reach '+goal.name,
+      hint:close?'Press Space or Salvage to recover the drive core.':'Follow the disabled hauler’s amber beacon.'}
+  }
+  if(f.mission==='patrol'){
     const goal=f.traffic.find(n=>n.kind==='raider')
     if(!goal) return {goal:f.ports[0],verb:'Patrol',title:'Patrol the lanes',hint:'Next convoy in '+Math.ceil((f.nextRaid-f.tick)*dt)+'s'}
     const prey=f.traffic.find(n=>n.from===goal.target)

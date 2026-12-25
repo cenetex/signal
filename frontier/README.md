@@ -68,11 +68,20 @@ Choose a berth. Within 245 m of the port press **Space** or tap **Board**. Deliv
 
 ### Scale
 
-**Dock to descend. Undock to surface.** In solo flight press **E** near the mint bay to take the next helm. At a distance, **E** targets the bay for automatic capture on approach. Press again to cancel. From a fresh flight, press **E** for the carrier. Once aboard, press **E** again, then thrust straight ahead with **W** to enter the warship. **Q** launches the carrier from the warship. A second undock launches the tug. Touch pilots use the same buttons on screen.
+**Dock to descend. Undock to surface.** In solo flight press **E** near the mint bay to take the next helm. At a distance, **E** targets the bay for automatic capture on approach. Press again to cancel. An amber gantry shows a hull under construction. Press **E** there to read the next job. **Q** launches the carrier from the warship. A second undock launches the tug. Touch pilots use the same buttons on screen.
 
-Each port supplies a duty ship until you build your own. The next bay is reachable. Larger hulls drift behind the flight plane. Carry ore from a mine to the exchange, stopping at a forge for a premium. At warship depth, hold **Space** to defend passing convoys. Each port keeps its parked fields between visits.
+**Build your fleet in flight.** Each completed hull opens one more flight layer. Each launch earned in flight adds development at the launch port (up to three) plus three watches of escort cover. The next bay is reachable. Larger hulls drift behind the flight plane. Each port keeps its parked fields between visits.
 
-**Deeper** and **Shallower** preview charts. Book at your current depth. Tugs can board scheduled carriers at port. Carriers take 48, 96 or 192 tugs between stars. Warships carry carriers between sectors. Citadels carry warships between clusters. The chart opens one 32-node neighbourhood at a time. Travel at depth two or deeper arrives at the destination hub. The captain keeps command on arrival.
+| Flying | Job | Launch |
+| --- | --- | --- |
+| Tug | Deliver one load of ferrite | Carrier |
+| Carrier | Deliver four ore to an exchange. A forge adds two units of build credit per refined load. | Warship |
+| Warship | Protect two convoys. Deliver another shipment in a carrier. | Citadel |
+| Citadel | Recover a drive core from a disabled ship. Bring it to the exchange. Protect one convoy in a warship. | Ark |
+
+Deeper levels rotate freight, patrol, then recovery. Starting with the citadel, every build takes one supporting job in the immediately smaller ship. You can fly either part first. Each job counts toward one project. Projects follow the fleet across ports. The star map shows both requirements.
+
+**Deeper** and **Shallower** preview charts. Book at your current depth. Tugs can board scheduled carriers at port. Carriers take 48, 96 or 192 tugs between stars. Warships carry carriers between sectors. Citadels carry warships between clusters. The chart opens one 32-node neighbourhood at a time. Travel at depth two or deeper arrives at the destination hub. Captains keep command on arrival. A public ticket from a tug returns you to the tug.
 
 Addresses grow outward in base 32. The canvas draws at most two adjacent hull scales during the zoom, with distant ships reduced to fleet counts. Each sector retains local watches, belts, politics and news on departure. Only the active sector advances. The pilot keeps credits, allegiance, research, trust and command across crossings. Browser storage limits how many sectors can be saved. The short mail flight and multiplayer sector remain separate.
 

@@ -1,4 +1,4 @@
-import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch } from './descent.mjs';
+import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView, contribute } from './descent.mjs';
 import { fieldGuide, flyField } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
@@ -75,6 +75,11 @@ let seeking=false, transfer=null;
 function hatch(out=false) {
   if(!cruising() || panel.open || starMap.open || voyage() || transfer) return;
   const before=field(), b=dock(realm);
+  if(!out && b.building) {
+    const job=projectView(realm);
+    announce(job.label+' · '+job.hint,4400);
+    return;
+  }
   if(!out && (pilot.tow || pilot.beam || pilot.respawn)) {
     announce(pilot.tow?'Deliver or release your tow before docking.':'Finish recovery or release the cutter first.');
     return;
@@ -112,6 +117,7 @@ function plot(){
     scale:level=>notebook(realm,level),
     depth:layer(realm),
     next:rank(layer(realm)+1),
+    project:()=>projectView(realm),
     credits:()=>pilot.credits,
     offers:level=>market(realm,level),
     trade:(level,kind,id)=>{
@@ -275,6 +281,7 @@ function solo(fresh=false) {
   if(!shortFlight && !realm){
     try {realm=JSON.parse(read(universeKey));} catch {}
     if(!realm?.belts || realm.stars?.length!==32) realm=universe();
+    registerFleet(realm);
   }
   sync(shortFlight ? state : realm.belts[realm.location] || state,'local');
   document.body.classList.toggle('expedition',!!world.tint);
@@ -301,8 +308,9 @@ function events(w) {
       const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'ore',mail:'rescue',rescue:'rescue'}[e.type];
       if(kind && e.playerId===id){
         const service=deed(realm,kind);
-        const news=supplyYard(realm,kind);
-        announce(news?news+' · '+service:service,3500);
+        const build=kind==='ore' && contribute(realm,1);
+        const news=build || supplyYard(realm,kind);
+        announce(build || (news?news+' · '+service:service),3500);
         save();
       }
     }
@@ -652,8 +660,10 @@ function tick() {
     const work=flyField(field(),input);
     if(work) {
       pilot.credits+=work.credits||0;
-      if(work.ore) receiveFreight(realm,work.ore);
-      announce(work.text,3500);
+      const build=contribute(realm,work.units);
+      if(work.ore && !build) receiveFreight(realm,work.ore);
+      if(work.units) deed(realm,field().mission==='patrol'?'defend':work.ore?'ore':'rescue');
+      announce(build || work.text,3800);
       save();
     }
     return;
@@ -747,7 +757,7 @@ function hud(now,guide) {
   if(cruising() && !voyage()){
     const b=dock(realm);
     const label=seeking?'Cancel':inReach(ship,b)?'Dock':'Target';
-    text('bayLabel',label+' · '+rank(b.level));
+    text('bayLabel',b.building?projectView(realm).label:label+' · '+rank(b.level));
     $('latch').setAttribute('aria-pressed',String(seeking));
   }
   const station = world.stations[world.stage+1];
@@ -766,8 +776,15 @@ function hud(now,guide) {
   if (f && !voyage()) {
     radio.name=f.ship.name.toUpperCase();
     radio.frequency=rank(f.level).toUpperCase()+' CAPTAIN';
-    radio.quote=f.level===1?(f.cargo?f.cargo+(f.refined?' refined':' raw')+' ore':'Empty hold')+
-      ' · '+f.ship.loaded+' tugs · '+f.runs+' deliveries':f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+' convoys saved';
+    radio.quote=f.mission==='freight'?(f.cargo?f.cargo+(f.refined?' refined':' raw')+' ore':'Empty hold')+
+      ' · '+f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+(f.runs===1?' delivery':' deliveries'):
+      f.mission==='recovery'?(f.core?'Core aboard · '+f.core:f.runs+(f.runs===1?' core delivered':' cores delivered')):
+      f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+(f.runs===1?' convoy saved':' convoys saved');
+    const job=projectView(realm);
+    if(job.line && f.level>=job.level-2) {
+      if(job.units===job.need && !job.support && f.level===job.level-1) radio.quote=job.hint;
+      else radio.quote+=' · '+job.line;
+    }
   } else if (!voyage() && last && world.tick-last.tick < 420) {
     radio.name=world.post.length%2?'GULL-7':'FINCH';
     radio.frequency='LOGBOOK · '+world.post.length+' / '+MAIL_LEGS;

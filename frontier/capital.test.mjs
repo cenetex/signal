@@ -3,16 +3,24 @@ import assert from 'node:assert/strict'
 import { capital, dockHull } from './capital.mjs'
 
 test('capital flight paints one adjacent bay and reuses station tiles across a moving view',()=>{
-  let canvases=0, depth=0, bays=0
+  let canvases=0, depth=0, bays=0, plated=0, open=0, pulses=0
   const noop=()=>{}
   const context=canvas=>new Proxy({
     canvas,globalAlpha:1,
     save(){depth++},restore(){depth--},
     createRadialGradient(){return {addColorStop:noop}},
+    arc(x,y,r){
+      if(!canvas.width && r===29) open++
+      if(!canvas.width && r>=33 && r<=63) pulses++
+    },
     drawImage(image,...args){
       assert.ok(image.width && image.height)
       assert.ok(args.every(Number.isFinite))
-      if(args[2]===850) bays++
+      if(args.length===4 && args[2]===850) bays++
+      if(args.length===8){
+        assert.equal(args[2]/image.width,args[6]/850)
+        plated=args[6]
+      }
     }
   },{get:(obj,key)=>obj[key]??noop})
   const old=globalThis.document
@@ -43,6 +51,27 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       assert.equal(bays,1+2*level)
       assert.equal(depth,0)
     }
+    for(const level of [1,2,4]){
+      const cradle={...hull,level,building:true,progress:0}
+      const rings=open
+      plated=0
+      dockHull(c,cradle,0)
+      assert.equal(plated,0)
+      const warm=canvases
+      for(const progress of [.125,.25,.5,.875,1]){
+        dockHull(c,{...cradle,progress},progress*10)
+        assert.equal(plated,850*progress)
+      }
+      assert.equal(open,rings)
+      dockHull(c,{...cradle,building:false},12)
+      assert.equal(open,rings+1)
+      assert.equal(canvases,warm)
+      assert.equal(depth,0)
+    }
+    const beacons=pulses
+    capital(c,camera,1,{...field,ports:[],parent:null,rocks:[],
+      traffic:[{kind:'hauler',disabled:true,x:0,y:0,angle:0,r:26}]})
+    assert.equal(pulses,beacons+2)
   }finally{
     if(old===undefined) delete globalThis.document
     else globalThis.document=old

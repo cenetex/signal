@@ -101,13 +101,18 @@ function shift(y,p,limit){
 }
 
 function launch(g,s,y,p){
-  const ships=g.ships??=[]
   const owner=y.job.owner
+  y.job=null
+  return commission(g,s,p,owner)
+}
+
+// The automated line and flight contracts issue the same registered hulls.
+export function commission(g,s,p,owner=g.faction){
+  const ships=g.ships??=[]
   const serial=g.yardSerial=(g.yardSerial??ships.length)+1
   const ship={id:'hull-'+serial,name:s.name+' '+p.name+' '+serial,
     level:p.level,capacity:p.capacity,color:g.empires[owner].color,owner}
   ships.push(ship)
-  y.job=null
   const text=ship.name+' launched. Ready to fly.'
   s.rumour=text
   g.log.unshift({star:s.id,turn:g.turn,text})
