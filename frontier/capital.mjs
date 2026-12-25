@@ -1,0 +1,300 @@
+// Free flight at capital scale. Everything is in the active ship's metres.
+// The little mining ports, berths and shuttles on a deck are scenery.
+import { carrierImage } from './leviathan.mjs'
+import { warshipImage } from './armada.mjs'
+import { model, project } from './cel.mjs'
+import { ring } from './harbours.mjs'
+import { tug } from './hulls.mjs'
+import { voxel } from './voxel.mjs'
+
+const tau=Math.PI*2, sides=[-1,1]
+const ink='#060d1d', slate='#263651', steel='#647e98', silver='#b1c4cf', shell='#efeada'
+const mint='#85ffe0', ice='#8fdcff', amber='#ffaf52', coral='#ff526b'
+
+function block(c,x,y,w,h,tone){
+  c.fillStyle=tone
+  c.fillRect(x-w/2,y-h/2,w,h)
+}
+function plate(c,x,y,w,h,tone,z=4){
+  block(c,x-z/2,y+z/2,w+z+2,h+z+2,ink)
+  block(c,x-z/2,y+z/2,w+z,h+z,slate)
+  block(c,x,y,w,h,tone)
+  block(c,x,y-h/2+1,w,2,'#fffbe773')
+  block(c,x,y+h/2-1,w,2,'#02162f63')
+}
+function circle(c,r,w,color,a=0,b=tau){
+  c.strokeStyle=color
+  c.lineWidth=w
+  c.beginPath()
+  c.arc(0,0,r,a,b)
+  c.stroke()
+}
+function light(c,x,y,r,tone){
+  const g=c.createRadialGradient(x,y,0,x,y,r*4)
+  g.addColorStop(0,tone)
+  g.addColorStop(1,'transparent')
+  block(c,x,y,8*r,8*r,g)
+  block(c,x,y,r*1.4,r,'#fffee2')
+}
+
+// Only the three station floor plans and the constituent modules go into
+// this atlas. Flag colours, traffic, cargo and animation stay off the key.
+const atlas=new Map()
+function tile(key,size,build){
+  if(atlas.has(key)) return atlas.get(key)
+  const image=document.createElement('canvas')
+  image.width=image.height=size*2
+  const c=image.getContext('2d')
+  c.translate(size,size)
+  c.scale(2,2)
+  build(c)
+  atlas.set(key,image)
+  return image
+}
+function portRing(c,x,y,d){
+  const image=tile('ring',132,g=>project(g,model(v=>ring(v,true,true)),-.28,3.6))
+  c.drawImage(image,x-d/2,y-d/2,d,d)
+}
+
+// The industrial wedges are separate pressurized blocks. Each has a
+// peripheral mining port and two terraced habitation towers.
+function wedge(v){
+  for(const sign of sides){
+    for(let j=0;j<5;j++){
+      const y=(j+2)*sign, top=5-Math.abs(j-2)
+      v.box(-6,y,-1,5,y,1,'slate')
+      v.box(-4,y,2,2,y,top,'steel')
+      v.set(-3,y,top+1,'hull')
+      v.set(2,y,top+1,'ink')
+      v.set(4,y,2,j%2?'gold':'copper')
+    }
+    v.box(-7,sign*5,0,-6,sign*5,4,'blue')
+    v.set(-6,sign*5,5,'mint')
+  }
+  v.box(-7,-1,0,7,1,2,'ink')
+  v.box(-6,0,3,4,0,3,'teal')
+  v.box(5,-2,-1,7,2,1,'slate')
+}
+
+function wheel(c){
+  circle(c,132,54,ink)
+  circle(c,132,45,steel)
+  circle(c,131,37,slate)
+  circle(c,152,2,ice)
+  const tower=tile('district',76,g=>project(g,model(wedge),0,3.6))
+  for(let i=0;i<16;i++){
+    c.save()
+    c.rotate(tau*i/16)
+    if(i%2===0){
+      plate(c,93,0,76,18,steel)
+      block(c,93,0,70,7,ink)
+      block(c,93,0,70,2,mint)
+      c.drawImage(tower,90,-38,76,76)
+      portRing(c,167,0,46)
+    }else{
+      plate(c,127,0,38,33,silver)
+      for(let k=-2;k<=2;k++){
+        plate(c,133,k*6,42-3*Math.abs(k),5,k===0?amber:slate,1)
+        block(c,141,k*6,4,2,ice)
+      }
+    }
+    c.restore()
+  }
+}
+
+function industrial(c,mine){
+  const trim=mine?amber:'#8eafff'
+  for(const s of sides){
+    plate(c,s*104,0,103,78,steel,10)
+    for(const d of sides){
+      const x=s*109,y=d*82
+      plate(c,x,y,40,118,silver)
+      if(mine){
+        // Open truss, bucket line and paired ore bins.
+        block(c,x,y,31,112,ink)
+        for(let i=-3;i<=3;i++){
+          plate(c,x+(i%2?6:-6),y+i*14,19,12,i%2?amber:'#cb562c',2)
+          block(c,x,y+i*14,38,2,steel)
+        }
+        portRing(c,x,d*140,65)
+      } else {
+        // Stacks of square superconducting fins around a narrow hot core.
+        for(let i=0;i<7;i++){
+          const yy=d*(47+i*13)
+          plate(c,x,yy,86-i*4,10,slate)
+          block(c,x,yy,76-i*4,3,trim)
+        }
+        plate(c,x,y,12,114,steel)
+        block(c,x,y,5,108,ice)
+        light(c,x,d*146,7,ice)
+      }
+    }
+    portRing(c,s*131,0,76)
+    for(let j=-3;j<=3;j++) plate(c,j*15,s*88,11,44-j*j*2,j%2?steel:trim,3)
+  }
+}
+function stationTile(kind){
+  return tile(kind,400,c=>{
+    if(kind==='station') wheel(c)
+    else industrial(c,kind==='mine')
+    circle(c,69,32,ink)
+    circle(c,69,26,steel)
+    for(let i=0;i<12;i++){
+      const a=i*tau/12
+      circle(c,68,20,i%3?shell:'#cb6a38',a+.025,a+.48)
+      circle(c,69,8,slate,a+.07,a+.45)
+      circle(c,69,2,ice,a+.09,a+.36)
+    }
+    circle(c,53,7,ink)
+    circle(c,50,2,mint)
+  })
+}
+function port(c,p,t,level,tick){
+  const color=p.color||mint
+  c.save()
+  c.translate(p.x,p.y)
+  c.scale(p.r/200,p.r/200)
+  c.drawImage(stationTile(p.kind),-200,-200,400,400)
+  for(let i=0;i<4;i++){
+    const a=i*tau/4+t*.27
+    circle(c,43,3,color,a,a+.98)
+    light(c,43*Math.cos(a),43*Math.sin(a),3,color)
+  }
+  if(p.ready>tick) circle(c,84,5,amber,-tau/4,tau*(.75-(p.ready-tick)/900))
+  const count=level===1?8:16
+  for(let i=0;i<count;i++){
+    const a=i*2.4+t*(.12+.083*(i%3))
+    const r=(i%2?101:189)+9*Math.sin(i+t*.7)
+    c.save()
+    c.rotate(a)
+    block(c,r,-4,1.7,7,ice)
+    block(c,r,0,4,7,i%3?shell:amber)
+    if(level>1) block(c,r,1,9,3,steel)
+    c.restore()
+  }
+  c.restore()
+}
+
+function jet(c,x,y,len,w,t){
+  len*=1+.08*Math.sin(26*t+y)
+  for(let i=0;i<5;i++){
+    const h=(5-i)*w/5
+    block(c,x-len*(i+.5)/5,y,Math.abs(len)/5+1,h,'#54cbffa1')
+    if(i<4) block(c,x-len*(i+.5)/5,y,Math.abs(len)/5+1,h*.43,ice)
+  }
+}
+// Draw the same hull through an approach, latch and change of frame.
+// The passage painters own the large cached images and their palettes.
+function vessel(c,s,t,width,docking,cargo=0,refined=false){
+  const carrier=s.level===1
+  const image=carrier?carrierImage(s):warshipImage(s)
+  const height=width*image.height/image.width
+  c.save()
+  c.translate(s.x,s.y)
+  c.rotate(s.angle||0)
+  const strength=s.boost ? .65 : s.thrust ? .31 : .065
+  for(let i=-1;i<=1;i++)
+    jet(c,-width*.46,i*width*.036,width*strength,width*(s.boost ? .042 : .03),t)
+  if(!docking && (s.braking||s.reverse))
+    for(const side of sides) jet(c,width*.44,side*width*.045,-33,5,t)
+  c.drawImage(image,-width/2,-height/2,width,height)
+  // One dot per occupied berth, in exactly the order used during travel.
+  const cols=s.capacity===192?16:s.capacity===96?12:8
+  const u=width/(carrier?2*(cols*21+444):1700)
+  const occupied=Math.min(s.loaded||0,s.capacity)
+  for(let i=0;i<occupied;i++){
+    const sign=i%2?1:-1
+    const col=Math.floor(i/2)%cols,row=Math.floor(i/(2*cols))
+    const x=carrier?(col-(cols-1)/2)*42:(col%2?1:-1)*(60+Math.floor(col/2)*50)
+    const y=sign*(carrier?75+row*30:62+row*30)
+    block(c,x*u,y*u,25*u,10*u,i%6?silver:amber)
+    block(c,(x-10)*u,y*u,4*u,14*u,ice)
+  }
+  for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
+  if(!docking){
+    for(let i=0;i<cargo;i++) block(c,(i-(cargo-1)/2)*7,0,5,6,refined?ice:amber)
+    // Forward marker stays distinct from the ship's actual drift.
+    c.beginPath()
+    c.moveTo(width*.51,-7)
+    c.lineTo(width*.56,0)
+    c.lineTo(width*.51,7)
+    c.strokeStyle=mint
+    c.lineWidth=3
+    c.stroke()
+  }else{
+    block(c,0,0,70,65,ink)
+    circle(c,29,3,mint)
+    for(let i=0;i<4;i++){
+      const a=t*.6+i*tau/4
+      circle(c,39,3,amber,a,a+.65)
+      light(c,39*Math.cos(a),39*Math.sin(a),4,mint)
+    }
+    for(const side of sides) for(let i=0;i<6;i++){
+      const x=side*(52+((i+6-t*2%6)%6)*16)
+      for(let j=-3;j<=3;j++) block(c,x+side*Math.abs(j)*2,j*2,3,3,mint)
+    }
+  }
+  c.restore()
+}
+
+export function dockHull(ctx,ship,now){
+  vessel(ctx,ship,now,850,true)
+}
+
+function traffic(c,n,t){
+  const hostile=n.kind==='raider', color=hostile?coral:n.color||ice
+  const kind=n.kind==='hauler'?'gull':hostile?'pilot':'finch'
+  const image=tile(kind,48,g=>project(g,model(v=>tug(v,kind)),0,2.7))
+  const r=n.r||21
+  c.save()
+  c.translate(n.x,n.y)
+  c.rotate(n.angle)
+  jet(c,-r*.75,0,r,5,t)
+  c.drawImage(image,-r,-r,2*r,2*r)
+  if(hostile){
+    for(const side of sides) plate(c,-3,side*r*.59,r*1.65,5,coral,1)
+    circle(c,r+4,2,coral,-.75,.75)
+    if(n.hp<36) circle(c,r+9,3,amber,-tau/4,-tau/4+tau*n.hp/36)
+  }
+  light(c,-r*.7,0,n.hit>0?10:4,n.hit>0?amber:color)
+  c.restore()
+}
+
+export function capital(ctx,camera,now,field){
+  const {ship,parent,level,shot}=field
+  const dx=camera.width/(2*camera.zoom),dy=camera.height/(2*camera.zoom)
+  const visible=(p,r)=>Math.abs(p.x-camera.x)<=dx+r && Math.abs(p.y-camera.y)<=dy+r
+  ctx.save()
+  for(const p of field.ports) if(visible(p,p.r)) port(ctx,p,now,level,field.tick)
+  if(parent && parent.level===level+1 && visible(parent,510)) dockHull(ctx,parent,now)
+  for(let i=0;i<field.rocks.length;i++){
+    const a=field.rocks[i]
+    if(!visible(a,a.r*1.2)) continue
+    ctx.save()
+    ctx.translate(a.x,a.y)
+    if(a.hit>0){
+      const impact=Math.atan2(ship.y-a.y,ship.x-a.x)
+      circle(ctx,a.r+4,2+a.hit*.32,amber,impact-.64,impact+.64)
+    }
+    ctx.rotate(.013*now*(i%2?-1:1))
+    // Slowly spinning belt fragments share 12 baked poses.
+    const seed=(field.seed+i*7)>>>0
+    voxel(ctx,'capital:'+seed%12,seed%12,a.r,0)
+    ctx.restore()
+  }
+  for(const n of field.traffic) if(visible(n,60)) traffic(ctx,n,now)
+  if(shot && shot.life>0){
+    ctx.beginPath()
+    ctx.moveTo(ship.x,ship.y)
+    ctx.lineTo(shot.x,shot.y)
+    ctx.strokeStyle='#ff764797'
+    ctx.lineWidth=10
+    ctx.stroke()
+    ctx.strokeStyle='#fff5be'
+    ctx.lineWidth=3
+    ctx.stroke()
+    light(ctx,shot.x,shot.y,10,amber)
+  }
+  vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined)
+  ctx.restore()
+}

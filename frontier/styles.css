@@ -156,3 +156,22 @@ button:disabled{opacity:.55;cursor:default}
 .passenger #motion{width:auto;min-width:72px}
 .passenger .orders{filter:drop-shadow(0 2px 5px #000)}
 @media(max-width:520px){.passenger #motion{min-width:46px}.passenger #speed{font-size:10px}}
+
+#hatches{position:fixed;z-index:2;right:var(--pad);bottom:calc(var(--pad) + clamp(100px,8vw,122px));display:flex;gap:6px;align-items:center}
+#hatches[hidden],#undock[hidden]{display:none}
+#hatches button{gap:8px;letter-spacing:.4px;font-size:11px;background:#07121ff2;min-height:36px;color:var(--ice)}
+#hatches kbd{margin:0}
+#hatches #undock{color:var(--amber)}
+#hatches button:hover,#hatches #latch[aria-pressed=true]{border-color:var(--ice);background:#123c44}
+.commanding #chart,.commanding #crew{display:none}
+.commanding #route{width:auto;padding:9px 12px;min-height:32px}
+.commanding #route div{gap:16px}
+:is(.commanding,.expedition) #hatches{bottom:calc(var(--pad) + 45px)}
+@media(max-width:860px),(pointer:coarse){
+  #hatches,:is(.commanding,.expedition) #hatches{top:calc(max(22px,env(safe-area-inset-top)) + 50px);left:var(--pad);bottom:auto;right:auto}
+  #hatches button{min-height:36px;letter-spacing:0;padding:0 9px;font-size:11px}
+  #hatches kbd{display:none}
+}
+@media(max-height:490px){
+  #hatches,:is(.commanding,.expedition) #hatches{top:60px;left:var(--pad);bottom:auto;right:auto}
+}

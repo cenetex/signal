@@ -1,3 +1,5 @@
+import { depth } from './depth.mjs';
+import { capital, dockHull } from './capital.mjs';
 import { convoy, carrierImage } from './leviathan.mjs';
 import { armada, warshipImage } from './armada.mjs';
 // World art is generated once in a bounded set of atlas tiles. Camera and
@@ -567,7 +569,7 @@ function flotilla(c,v,player,t,clock) {
   const f=held?Math.min(1,age/Math.max(2,Math.min(5,v.level+1))):0;
   const layers=Math.max(0,v.level-1);
   // Travel through a few visible bays, then skip subpixel tiers.
-  const depth=f*Math.min(3,layers);
+  const depth=(v.commandDepth?1:f)*Math.min(3,layers);
   const current=1+Math.floor(depth);
   const blend=depth%1;
   const below=v.level>4 && current>2?current+v.level-4:current;
@@ -792,13 +794,28 @@ export function paint(ctx, world, player, camera, now) {
   const home = world.stations[0];
   ctx.save();
   sky(ctx,camera);
+  if(camera.star && !camera.voyage) depth(ctx,camera,now,camera.field?.level||0,camera.seed);
   if(world.tint) aura(ctx,width*0.72,height*0.2,width*0.8,world.tint,0.22);
   ctx.translate(width/2,height/2);
   ctx.scale(zoom,zoom);
   ctx.translate(-x,-y);
   const v=camera.voyage;
   const locked=v && v.phase!=='waiting';
-  if(v?.phase==='warp' || (locked && v.level>1 && camera.clock-v.boarded>60)){
+  if(camera.field && !locked){
+    capital(ctx,camera,now,{...camera.field,parent:camera.dock});
+    ctx.restore();
+    return;
+  }
+  if(camera.dock && !v && visible(camera.dock,360)){
+    const b=camera.dock;
+    ctx.save();
+    ctx.translate(b.x,b.y);
+    ctx.scale(.64,.64);
+    ctx.globalAlpha=.85;
+    dockHull(ctx,{...b,x:0,y:0},now);
+    ctx.restore();
+  }
+  if((locked && v.commandDepth) || v?.phase==='warp' || (locked && v.level>1 && camera.clock-v.boarded>60)){
     flotilla(ctx,v,player,now,camera.clock);
     ctx.restore();
     return;

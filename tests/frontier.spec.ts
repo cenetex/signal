@@ -173,7 +173,7 @@ test('the helm turns in place, boosts, coasts, brakes and backs up', async ({pag
   await page.keyboard.up('ArrowDown');
 });
 
-test('the cockpit map books a nested warship and restores a reservation on mobile', async ({page}) => {
+test('the cockpit map previews deeper routes and restores a carrier reservation on mobile', async ({page}) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.setViewportSize({width:390,height:844});
@@ -188,15 +188,17 @@ test('the cockpit map books a nested warship and restores a reservation on mobil
   await expect(chart).not.toContainText('100% ambush');
   await chart.locator('[data-up]').click();
   await expect(chart.locator('[data-level="2"]')).toContainText('Warships');
+  await expect(chart.locator('[data-berth]')).toHaveCount(0);
+  await chart.locator('[data-down]').click();
   await chart.locator('[data-berth="4"]').click();
   await expect(page.locator('#objective')).toContainText('Board for');
   await page.reload();
-  await expect(chart.locator('[data-level="2"]')).toBeVisible();
+  await expect(chart.locator('[data-level="1"]')).toBeVisible();
   await expect(chart.locator('[data-up]')).toBeDisabled();
   await chart.locator('[data-resume]').click();
   await page.keyboard.press('Space');
   await expect(page.locator('#drive')).toHaveText(/ABOARD|WARP/);
-  await expect(page.locator('#speed')).toContainText('carriers');
+  await expect(page.locator('#speed')).toContainText('tugs');
   await page.keyboard.press('x');
   await expect(chart.locator('[data-action]')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -239,7 +241,17 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
   await page.goto(url+'#map');
   const chart=page.locator('#starmap');
   await expect(chart.locator('[data-command]')).toHaveValue(/Carrier/);
-  await chart.locator('[data-up]').click();
+  await chart.locator('[data-resume]').click();
+  await page.locator('#latch').click();
+  await expect(page.locator('#undock')).toBeVisible();
+  await expect(page.locator('#frequency')).toContainText('CARRIER CAPTAIN');
+  await page.locator('#latch').click();
+  await expect(page.locator('#objective')).toContainText('Dock');
+  await page.keyboard.down('w');
+  await expect(page.locator('#frequency')).toContainText('WARSHIP CAPTAIN',{timeout:10000});
+  await page.keyboard.up('w');
+  await expect(page.locator('#undock')).toBeVisible();
+  await page.keyboard.press('x');
   await expect(chart.locator('[data-command]')).toHaveValue(/Warship/);
   await chart.locator('[data-freight]').click();
   await expect(chart.locator('[data-freight]')).toHaveAttribute('aria-pressed','true');
@@ -249,4 +261,17 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
   await expect(page.locator('#drive')).toHaveText(/ABOARD|WARP/);
   await expect(page.locator('#speed')).toContainText('carriers');
   expect(errors).toEqual([]);
+});
+
+test('reloading the carrier preserves command until the tug undocks', async ({page}) => {
+  await page.goto(url);
+  await expect(page.locator('#latch')).toBeVisible();
+  await page.keyboard.press('e');
+  await expect(page.locator('#undock')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#frequency')).toContainText('CARRIER CAPTAIN');
+  await page.keyboard.press('q');
+  await expect(page.locator('#latch')).toBeVisible();
+  await expect(page.locator('#undock')).toBeHidden();
+  await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
 });

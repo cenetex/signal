@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine."></canvas>
+<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine. E to dock into the next vessel. Q to undock."></canvas>
 <header>
   <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
@@ -33,6 +33,10 @@
   <div id="hint"></div>
 </section>
 <button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
+<div id="hatches" hidden>
+  <button id="latch"><kbd>E</kbd><span id="bayLabel">Dock</span></button>
+  <button id="undock" hidden><kbd>Q</kbd>Undock</button>
+</div>
 <div id="controls"><kbd>A D</kbd> <span id="helmVerb">Turn</span> <span class="throttle"><kbd>W</kbd> Thrust <kbd>SHIFT</kbd> Boost <kbd>S</kbd> Brake / Rev</span> <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
 <div id="touch">
   <div class="steering">

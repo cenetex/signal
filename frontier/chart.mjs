@@ -45,8 +45,9 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next}) {
   const voyage=realm.voyage;
+  const routeLevel=Math.max(1,depth);
   let g,home,level,ships,helm,freight;
   const command=()=>helm?{id:helm.id,freight}:null;
   const style=el('style','',rules);
@@ -57,8 +58,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   const back=button('',()=>pick(home.id),'back');
   back.dataset.home='';
   const sizes=el('div','sizes');
-  const wider=button('− Wider',()=>zoom(level+1));
-  const closer=button('+ Closer',()=>zoom(level-1));
+  const wider=button('↓ Deeper',()=>zoom(level+1));
+  const closer=button('↑ Shallower',()=>zoom(level-1));
   const legend=el('div','scale-key');
   legend.setAttribute('aria-live','polite');
   wider.dataset.up='';
@@ -128,17 +129,23 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       rail.append(el('div',f.kind==='raid'?'hazard':'caution',
         g.empires[f.owner].name+' '+f.kind+' from '+g.stars[f.from].name+' next watch.'));
     }
-    if(!voyage && ships.length) rail.append(bridge(selected));
+    if(!voyage && local && level===routeLevel)
+      rail.append(note('E · Dock into '+next+(depth?'   /   Q · Undock':'   ·   Take the helm in flight')));
+    if(!voyage && level===routeLevel && ships.length) rail.append(bridge(selected));
     if(voyage) {
       const waiting=voyage.phase==='waiting';
       rail.append(cap((waiting?'Reserved':'In transit')+' · '+g.stars[voyage.to].name),note(manifest(voyage)));
       if(waiting) {
         rail.append(words(voyage.owned?'Dock within 245 m. Hold Space to launch on your signal.':'Hold Space or Board within 245 m of the port. Missed berths roll over.'),button('Cancel reservation',()=>book(null,level)));
       }
+    } else if(level!==routeLevel) {
+      rail.append(cap('Chart preview'),words(level>routeLevel?
+        'Resume flight. Dock into the next bay with E to take command. Each latch goes one layer deeper.':
+        'Undock with Q to surface one layer at a time.'));
     } else if(local) {
       rail.append(cap('Departures · '+home.name));
       for(const id of s.links) rail.append(berth(id));
-      rail.append(note(helm?'Choose a lane. Hold Space within 245 m of port to launch.':'Reserve a berth, then board at the port. Timetables pause here.'));
+      rail.append(note(depth?'Hold Space at the exchange to depart.':helm?'Choose a lane. Hold Space within 245 m of port to launch.':'Reserve a berth, then board at the port. Timetables pause here.'));
     } else if(path.length>1) {
       const next=path[1], ferry=sailing(next,level,command());
       rail.append(cap(path.length>2?'First leg · transfer at each stop':'Next departure'));
@@ -149,8 +156,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     }
     report.textContent=feedback;
     rail.append(report);
-    if(!voyage && local && level===1) rail.append(shipyard());
-    if(!voyage) {
+    if(!voyage && local && level===1 && depth<=1) rail.append(shipyard());
+    if(!voyage && level===routeLevel) {
       const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
       rail.append(cap('Survey exchange · '+credits()+' CR'));
       for(const {kind,id,price} of orders) {
@@ -166,9 +173,9 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       else if(!s.firsthand) rail.append(note(s.known===1?'Buy a survey at a neighbouring port.':'Visit to collect a survey you can sell.'));
       else if(!orders.length) rail.append(note(s.age>=6?'Too old to sell. Visit again for a new survey.':'No bid from '+g.empires[home.owner].name+'.'));
     }
-    if(level>1 || !local) {
+    if(level>1 || !local || level!==routeLevel) {
       if(level>1) {
-        rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Board at your local port. You ride inside the smaller vessel for the crossing.'));
+        rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Dock through the central bay to change scale. Undock to return.'));
       }
       if(!local) rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
       rail.scrollTop=0;
@@ -262,7 +269,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     }
     box.append(controls);
     if(realm.ships?.some(ship=>ship.level===2))
-      box.append(button('Command warship · Wider',()=>zoom(2),'back'));
+      box.append(button('Warship routes · Deeper',()=>zoom(2),'back'));
     return box;
   }
   function berth(id) {
@@ -301,7 +308,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       words('Replacing the chart clears ships, yards, faction progress and all away ports. Your Prospect flight is kept.'),row);
     return more;
   }
-  zoom(voyage?.level||1);
+  zoom(voyage?.level||routeLevel);
 }
 
 // Keep the viewing plane mounted while changing pins so the pilot's pan is retained.

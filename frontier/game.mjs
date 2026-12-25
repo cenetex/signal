@@ -1,3 +1,5 @@
+import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch } from './descent.mjs';
+import { fieldGuide, flyField } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
@@ -66,17 +68,48 @@ let realm;
 const cruising=()=>!crew && !shortFlight;
 const voyage=()=>cruising()?realm?.voyage:null;
 const aboard=()=>voyage() && voyage().phase!=='waiting';
+const field=()=>cruising()?active(realm):null;
+const helm=()=>field()?.ship??pilot;
+let seeking=false, transfer=null;
+
+function hatch(out=false) {
+  if(!cruising() || panel.open || starMap.open || voyage() || transfer) return;
+  const before=field(), b=dock(realm);
+  if(!out && (pilot.tow || pilot.beam || pilot.respawn)) {
+    announce(pilot.tow?'Deliver or release your tow before docking.':'Finish recovery or release the cutter first.');
+    return;
+  }
+  if(!out && !inReach(helm(),b)){
+    seeking=!seeking;
+    announce(seeking?'Bay targeted · Fly to the mint ring to latch.':'Approach cancelled.');
+    return;
+  }
+  if(out?!undock(realm,pilot):!latch(realm,pilot)) return;
+  const after=field();
+  transfer={out,start:performance.now(),outer:out?after:before,bay:out?dock(realm):b};
+  seeking=false;
+  release();
+  impulse=null;
+  redrawAt=0;
+  announce(out?'Undocked · '+helm().name:'Captain · '+after.ship.name);
+  save();
+}
+$('latch').onclick=()=>hatch();
+$('undock').onclick=()=>hatch(true);
+
 function saveRealm(){
   if(!store(universeKey,JSON.stringify(realm)))
     announce('Storage unavailable · Keep this tab open',4000);
 }
 function plot(){
-  if (!cruising() || panel.open || starMap.open) return;
+  if (!cruising() || panel.open || starMap.open || transfer) return;
   release();
   sound.engine(null);
   save();
   openMap(starMap,realm,{
     scale:level=>notebook(realm,level),
+    depth:layer(realm),
+    next:rank(layer(realm)+1),
     credits:()=>pilot.credits,
     offers:level=>market(realm,level),
     trade:(level,kind,id)=>{
@@ -92,8 +125,11 @@ function plot(){
     },
     sailing:(to,level,command)=>charter(realm,to,pilot,level,command),
     book:(to,level,command)=>{
+      if(to!==null && level!==Math.max(1,layer(realm))) return;
       if(!reserve(realm,to,pilot,level,command)) return;
+      seeking=false;
       if(to!==null) {
+        realm.voyage.commandDepth=layer(realm);
         const s=notebook(realm,level).stars[to];
         realm.voyage.brief=s.stale?'Stale report':s.hint || 'Survey · '+s.danger+'% ambush risk';
       }
@@ -109,6 +145,7 @@ function plot(){
     seed:seed=>{
       if(aboard()) return;
       const previous=pilot;
+      seeking=false;
       realm=universe(seed);
       starMap.close();
       if(world.tint) {solo(); carry(previous,pilot);}
@@ -131,10 +168,17 @@ function save() {
 
 // Transit and the off-screen economy both run on the fixed step. The ship
 // is in the clamps from boarding through emergence, never drifting offscreen.
+// At capital scale the same booking is launched at the exchange.
+function approach(f){
+  const port=f.ports[0], p=f.ship;
+  const gap=Math.max(0,1-port.r/Math.max(1,dist(port,p)));
+  return {x:(p.x-port.x)*gap,y:(p.y-port.y)*gap};
+}
 function crossing(input){
   const g=realm,v=g.voyage;
-  if(v?.phase==='waiting' && !dockable(pilot)) input.action=false;
-  const effect=passage(g,pilot,input);
+  const boarding=field()?approach(field()):pilot;
+  if(v?.phase==='waiting' && !dockable(boarding)) input.action=false;
+  const effect=passage(g,boarding,input);
   if(g.clock%WATCH===0){
     const news=pulse(g);
     const yardNews=advanceYards(g);
@@ -142,6 +186,7 @@ function crossing(input){
     else if(news && !v && performance.now()>until) announce(news,4500);
   }
   if(!v){
+    if(field()) return false;
     const raid=raider(g);
     if(repel(raid,pilot,input,reach(pilot))){
       announce(deed(g,'defend',g.location,raid.fleet.ships),4000);
@@ -156,6 +201,7 @@ function crossing(input){
   if(effect==='drop'){
     const previous=pilot;
     if(!world.tint) store(saveKey(),JSON.stringify(world));
+    castOff(g);
     if(v.level>1) enter(g,v.port.address);
     const target=v.level>1?0:v.to;
     const news=deed(g,'visit',target);
@@ -187,7 +233,9 @@ function crossing(input){
       news=log.join(' · ');
     }
     if(news) announce(news,4600);
+    takeWatch(g,v);
     g.voyage=null;
+    camera.reset=true;
     pilot.pressed=input.action;
     release();
     save();
@@ -451,7 +499,7 @@ $('relayRoute').onclick=()=>track('relay');
 for (const key of ['ship','routes','log']) $(key+'Tab').onclick=()=>page(key);
 
 function menu(name="ship") {
-  if(((world.tint || voyage()) && name==='routes') || aboard()) return plot();
+  if(field() || ((world.tint || voyage()) && name==='routes') || aboard()) return plot();
   if (panel.open) return panel.close();
   release();
   sound.engine(null);
@@ -515,6 +563,10 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
     return;
   }
+  if(cruising() && (e.code==='KeyE' || e.code==='KeyQ')){
+    if(!e.repeat) hatch(e.code==='KeyQ');
+    return;
+  }
   if (e.code === 'KeyM' || e.code === 'Escape') {
     e.preventDefault();
     if (!e.repeat) menu(e.code==='KeyM' ? 'routes' : 'ship');
@@ -576,7 +628,7 @@ function predict(input) {
   step(world,controls);
 }
 function tick() {
-  if (!ready || (!crew && panel.open)) return;
+  if (!ready || transfer || (!crew && panel.open)) return;
   const input = { ...flightInput(keys,buttons,stick), park:panel.open,
     action:tap || buttons.has('tool') || keys.has('Space') };
   tap = false;
@@ -589,13 +641,46 @@ function tick() {
     queue.push(input);
   }
   if(cruising() && crossing(input)) return;
+  if(seeking && cruising() && !voyage() && inReach(helm(),dock(realm))){
+    seeking=false;
+    hatch();
+    return;
+  }
+  if(field()) {
+    const work=flyField(field(),input);
+    if(work) {
+      pilot.credits+=work.credits||0;
+      if(work.ore) receiveFreight(realm,work.ore);
+      announce(work.text,3500);
+      save();
+    }
+    return;
+  }
   if (crew) predict(input);
   else { step(world,{[id]:input}); events(world); }
 }
 
 const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
 function guidance() {
-  if(voyage() && !pilot.respawn) return forecast(realm,pilot,touch.matches);
+  if(voyage() && !pilot.respawn) {
+    const f=field();
+    const result=forecast(realm,f?approach(f):pilot,touch.matches);
+    if(f && !aboard()){
+      result.goal=f.ports[0];
+      if(!dockable(approach(f))) result.hint='Fly to '+result.goal.name+' to jump.';
+    }
+    return result;
+  }
+  if(seeking && cruising()) {
+    const goal=dock(realm);
+    return {goal,verb:field()?'Hold':'Mine',title:'Dock · '+goal.name,
+      hint:'Fly to the mint bay. '+(touch.matches?'Tap again':'Press E again')+' to cancel.'};
+  }
+  if(field()){
+    const guide=fieldGuide(field());
+    if(!touch.matches) guide.hint=guide.hint.replace(/^Hold fire/,'Hold Space').replace(/^Press (Load|Refine)/,'Press Space').replace(/^Unload /,'Space · Unload ');
+    return guide;
+  }
   const REACH = reach(pilot);
   const cargo = world.rocks.find(a=>a.id === pilot.tow);
   const coil = world.rocks.find(a=>a.kind === 'coil');
@@ -653,6 +738,16 @@ function guidance() {
   return choice(nearest,'Find ferrite',move+' within '+REACH+' m of a rock.','Mine');
 }
 function hud(now,guide) {
+  const f=field(), ship=helm();
+  document.body.classList.toggle('commanding',!!f);
+  $('hatches').hidden=!cruising() || !!voyage() || !!transfer;
+  $('undock').hidden=!f;
+  if(cruising() && !voyage()){
+    const b=dock(realm);
+    const label=seeking?'Cancel':inReach(ship,b)?'Dock':'Target';
+    text('bayLabel',label+' · '+rank(b.level));
+    $('latch').setAttribute('aria-pressed',String(seeking));
+  }
   const station = world.stations[world.stage+1];
   $('starsButton').hidden=crew || shortFlight;
   const first = world.npcs[0]?.distress;
@@ -666,22 +761,27 @@ function hud(now,guide) {
     quote:first ? '“My engines are fine. I can’t hear home.”' : '“Keep the corridor open. We’ll make the next coil.”'
   });
   const last=world.post.at(-1);
-  if (!voyage() && last && world.tick-last.tick < 420) {
+  if (f && !voyage()) {
+    radio.name=f.ship.name.toUpperCase();
+    radio.frequency=rank(f.level).toUpperCase()+' CAPTAIN';
+    radio.quote=f.level===1?(f.cargo?f.cargo+(f.refined?' refined':' raw')+' ore':'Empty hold')+
+      ' · '+f.ship.loaded+' tugs · '+f.runs+' deliveries':f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+' convoys saved';
+  } else if (!voyage() && last && world.tick-last.tick < 420) {
     radio.name=world.post.length%2?'GULL-7':'FINCH';
     radio.frequency='LOGBOOK · '+world.post.length+' / '+MAIL_LEGS;
     radio.quote='“'+letters[world.post.length-1].body+'”';
   }
   text('sender',radio.name); text('frequency',radio.frequency); text('quote',radio.quote);
   text('objective',guide.title);
-  text('hint',express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
-  const speed=Math.hypot(pilot.vx,pilot.vy);
-  const engine=pilot.reverse?'REV':pilot.braking?(speed>0?'BRAKE':'HOLD'):pilot.boost?'BOOST':
-    pilot.thrust?'THRUST':speed>0?'DRIFT':pilot.turn?'TURN':'IDLE';
+  text('hint',!f && express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
+  const speed=Math.hypot(ship.vx,ship.vy);
+  const engine=ship.reverse?'REV':ship.braking?(speed>0?'BRAKE':'HOLD'):ship.boost?'BOOST':
+    ship.thrust?'THRUST':speed>0?'DRIFT':ship.turn?'TURN':'IDLE';
   text('speed',aboard()?voyage().loaded+' '+passengers(voyage().level):Math.round(speed)+' m/s');
   text('drive',aboard()?voyage().phase.toUpperCase():engine);
   text('helmVerb',aboard()?'Aim':'Turn');
   document.body.classList.toggle('clamped',!!aboard());
-  text('stop',pilot.reverse || (!pilot.braking && speed===0) ? 'Reverse' : 'Brake');
+  text('stop',ship.reverse || (!ship.braking && speed===0) ? 'Reverse' : 'Brake');
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');
@@ -696,13 +796,16 @@ function hud(now,guide) {
     $(key+'Bar').style.setProperty('--value',amount);
     $(key+'Bar').style.setProperty('--tone',value < 30 ? red : mint);
   }
-  const warning = hazard(world,pilot);
+  const warning = f?null:hazard(world,pilot);
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
-  if(!world.tint && !voyage()) chart($('chart'),false);
+  if(!f && !world.tint && !voyage()) chart($('chart'),false);
   else { text('routeLabel','STAR MAP'); text('progress','W'+realm.turn); }
   document.body.classList.toggle('passenger',!!voyage());
-  if(here?.yard?.job && !voyage()) {
+  if(f && !voyage()){
+    text('routeLabel','STAR MAP');
+    text('progress','D'+f.level);
+  } else if(here?.yard?.job && !voyage()) {
     const y=yardView(realm);
     text('routeLabel','ORBITAL YARD');
     text('progress',Math.floor(y.progress*100)+'%');
@@ -712,7 +815,8 @@ function hud(now,guide) {
       text('quote',y.lines[0]+' · Next shift in '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s');
     }
   }
-  if(here) text('sectorName',here.name.toUpperCase()+' · '+realm.empires[realm.faction].symbol+' '+(realm.leader?'COMMAND':'W'+realm.turn));
+  if(f) text('sectorName',here.name.toUpperCase()+' · DEPTH '+f.level);
+  else if(here) text('sectorName',here.name.toUpperCase()+' · '+realm.empires[realm.faction].symbol+' '+(realm.leader?'COMMAND':'W'+realm.turn));
   else text('sectorName','BROKEN CORRIDOR');
   if (panel.open) { chart($('largeChart'),true); equipment(); stations(); }
 }
@@ -779,7 +883,7 @@ function chart(canvas,big) {
   if (big) text('log',world.stage+(world.stage===1 ? ' relay' : ' relays')+' online · '+world.delivered+
     (world.delivered===1 ? ' load' : ' loads')+' refined · '+pilot.credits+' CR');
 }
-function cues(goal,view) {
+function cues(goal,view,pilot=helm()) {
   const {width:w,height:h,zoom:z} = view;
   const x = a=>w/2+(a.x-view.x)*z, y = a=>h/2+(a.y-view.y)*z;
   ctx.save();
@@ -790,7 +894,8 @@ function cues(goal,view) {
     // Clip the ray from the ship, not the centre of the moving viewport.
     const px=x(pilot), py=y(pilot), dx=x(goal)-px, dy=y(goal)-py;
     const angle = Math.atan2(dy,dx);
-    const margin = Math.min(w*0.21,goal.r*z+20);
+    const ring=field() || goal.kind==='dock'?Math.min(44,goal.r*z):goal.r*z;
+    const margin = Math.min(w*0.21,ring+20);
     const top = Math.min(h*0.24,116);
     const bottom = touch.matches ? Math.min(h*0.3,180) : top;
     let bounds = Math.max(1,Math.abs(dx)/Math.max(30,(dx>0?w-px:px)-margin),
@@ -805,7 +910,7 @@ function cues(goal,view) {
       else if (dx<0 && px>box.right+50) bounds=Math.max(bounds,-dx/(px-box.right-34));
     }
     const xx = px+dx/bounds, yy = py+dy/bounds;
-    const r = goal.r*z+10, color = goal.kind==='raider'?red:goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
+    const r = ring+10, color = goal.kind==='raider'?red:goal.origin || goal.kind==='mail' ? '#ff90ac' : goal.kind === 'rock' ? gold : mint;
     ctx.strokeStyle=ctx.fillStyle=color;
     ctx.lineWidth=1.6;
     ctx.save(); ctx.translate(xx,yy);
@@ -819,10 +924,10 @@ function cues(goal,view) {
         ctx.beginPath();ctx.moveTo(-r+11,-r);ctx.lineTo(-r,-r);ctx.lineTo(-r,-r+11);ctx.stroke();
         ctx.rotate(Math.PI/2);
       }
-      const label = goal.kind==='raider'?'BLACKWAKE':goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
+      const label = goal.kind==='dock'?rank(goal.level).toUpperCase()+' BAY':field() && goal.name?goal.name.toUpperCase():goal.kind==='raider'?'BLACKWAKE':goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
         goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
-      if (pilot.beam===goal.id) {
+      if (pilot.beam && pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);
         ctx.fillStyle=gold;ctx.fillRect(-r,r+9,r*2*(1-goal.hp/goal.maxHp),4);
       }
@@ -843,7 +948,7 @@ function cues(goal,view) {
     ctx.moveTo(0,-4); ctx.lineTo(0,-8); ctx.stroke();
     ctx.restore();
   }
-  const warning = hazard(world,pilot);
+  const warning = field()?null:hazard(world,pilot);
   if (warning) {
     ctx.lineWidth=3;ctx.strokeStyle=warning.lethal?red:gold;
     for (let i=0;i<(warning.lethal?2:1);i++) {
@@ -860,10 +965,28 @@ function slipway(g) {
     const {level,capacity,progress}=hullProgress(g.stars[g.location].yard);
     return {level,capacity,progress,stage:'building',flag:job.owner,color:g.empires[job.owner].color};
   }
-  const last=g.ships?.at(-1);
-  if(last) return {...last,flag:last.owner,stage:'moored',progress:1};
+
 }
 
+// Track the actual incoming craft into the bay. Both scenes use the same
+// hull silhouette at the handover. Reverse the camera path on undocking.
+function changeFrame(now,view) {
+  const {outer,bay:b,out,start}=transfer;
+  const elapsed=clamp((now-start)/880,0,1);
+  const t=out?1-elapsed:elapsed;
+  if(elapsed>=1){ transfer=null; camera.reset=true; return false; }
+  const u=t*t*(3-2*t), p=outer?.ship??pilot;
+  const child={...p,x:p.x+(b.x-p.x)*Math.min(1,u*2),y:p.y+(b.y-p.y)*Math.min(1,u*2),
+    angle:p.angle*(1-u),thrust:false,boost:false};
+  const zoom=outer?capitalZoom(view):tugZoom(view);
+  const end=capitalZoom(view)*(b.level===1?200/544:224/850);
+  const scene={...view,field:outer?{...outer,ship:child}:null,dock:b,
+    x:p.x+(b.x-p.x)*u,y:p.y+(b.y-p.y)*u,zoom:zoom*(1-u)+end*u};
+  paint(ctx,world,child,scene,now/1000);
+  return true;
+}
+const capitalZoom=({width:w,height:h})=>clamp(Math.min(w/1560,h/910),.4,1.4);
+const tugZoom=({width:w,height:h})=>Math.max(.6,w<660?Math.min(w/430,h/500):Math.min(2.55,w/700,h/462));
 function frame(now) {
   if(starMap.open) {frameTime=now;requestAnimationFrame(frame);return;}
   const elapsed = clamp((now-frameTime)/1000,0,.1);
@@ -871,24 +994,29 @@ function frame(now) {
   accumulator += elapsed;
   while (accumulator >= DT) { tick(); accumulator-=DT; }
   const {width:w,height:h} = camera;
-  const scale = Math.min(2.55, w/700, h/462);
-  const base = Math.max(.6,w<660 ? Math.min(w/430,h/500) : scale);
+  const f=field(), ship=helm();
+  const base = f?capitalZoom(camera):tugZoom(camera);
   const subject=pilot.beam && world.rocks.find(a=>a.id===pilot.beam);
   const close=subject && dist(pilot,subject)<150 && Math.hypot(pilot.vx,pilot.vy)<42;
   const v=voyage();
   const locked=aboard();
-  const berth=v && (locked || dist(pilot,v)<510);
+  const berth=v && (locked || !f && dist(pilot,v)<510);
   const zoomOut=berth?(locked?1:clamp(1-(dist(pilot,v)-245)/265,0,1)):0;
   const zoom=base*(close?1.31:1)*(1-zoomOut)+Math.min(w/2190,h/1360)*zoomOut;
   camera.zoom = camera.reset ? zoom : camera.zoom + (zoom-camera.zoom)*(1-Math.exp(-elapsed*4));
-  follow(camera,pilot,elapsed,touch.matches);
+  follow(camera,ship,elapsed,touch.matches);
   const view = {...camera};
   if(cruising()){
     view.star=realm.stars[realm.location];
     view.house=realm.empires[view.star.owner];
     view.raid=raider(realm);
     view.voyage=v;
-    if(!v) view.yard=slipway(realm);
+    view.seed=realm.seed;
+    view.field=f;
+    if(!v) {
+      view.dock=dock(realm);
+      if(!f) view.yard=slipway(realm);
+    }
     view.clock=realm.clock;
     view.due=realm.dragon.due-realm.turn;
   }
@@ -911,12 +1039,12 @@ function frame(now) {
       view.x+=d*Math.cos(impulse.angle);view.y+=d*Math.sin(impulse.angle);
     }
   }
-  paint(ctx,world,pilot,view,now/1000);
+  if(!transfer || !changeFrame(now,view)) paint(ctx,world,pilot,view,now/1000);
   const guide = guidance();
-  if(!aboard()) cues(guide.goal,view);
+  if(!transfer && !aboard()) cues(guide.goal,view);
   if (now >= redrawAt) {
     hud(now,guide);
-    sound.engine(ready && !panel.open && !document.hidden ? pilot : null);
+    sound.engine(ready && !panel.open && !document.hidden ? ship : null);
     redrawAt=now+65;
   }
   if (now >= saveAt) { save(); saveAt=now+2500; }
