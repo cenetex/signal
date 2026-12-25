@@ -1,5 +1,9 @@
+import { convoy, assign, lanes } from './convoys.mjs';
+import { encodeRealm, decodeRealm } from './storage.mjs';
+import { district, network } from './ports.mjs';
+import { industry, collect, resolveWork } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView, contribute } from './descent.mjs';
-import { fieldGuide, flyField } from './range.mjs';
+import { fieldGuide, flyField, setTraffic } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
@@ -8,7 +12,7 @@ import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { hullProgress, advanceYards, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
+import { hullProgress, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
 import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
@@ -105,7 +109,7 @@ $('latch').onclick=()=>hatch();
 $('undock').onclick=()=>hatch(true);
 
 function saveRealm(){
-  if(!store(universeKey,JSON.stringify(realm)))
+  if(!store(universeKey,encodeRealm(realm)))
     announce('Storage unavailable · Keep this tab open',4000);
 }
 function plot(){
@@ -118,6 +122,14 @@ function plot(){
     depth:layer(realm),
     next:rank(layer(realm)+1),
     project:()=>projectView(realm),
+    routes:()=>lanes(realm),
+    linked:()=>network(realm).length,
+    dispatch:to=>{
+      const news=assign(realm,to);
+      const paid=collect(realm,pilot);
+      save();
+      return [news,paid].filter(Boolean).join(' · ');
+    },
     credits:()=>pilot.credits,
     offers:level=>market(realm,level),
     trade:(level,kind,id)=>{
@@ -147,8 +159,9 @@ function plot(){
     act:kind=>{
       if(aboard()) return 'Orders resume after landing.';
       const news=decree(realm,kind);
-      saveRealm();
-      return news;
+      const paid=collect(realm,pilot);
+      save();
+      return [news,paid].filter(Boolean).join(' · ');
     },
     seed:seed=>{
       if(aboard()) return;
@@ -189,8 +202,9 @@ function crossing(input){
   const effect=passage(g,boarding,input);
   if(g.clock%WATCH===0){
     const news=pulse(g);
-    const yardNews=advanceYards(g);
-    if(yardNews) announce(yardNews,4500);
+    const yardNews=industry(g);
+    const paid=collect(g,pilot);
+    if(yardNews || paid) announce([yardNews,paid].filter(Boolean).join(' · '),4500);
     else if(news && !v && performance.now()>until) announce(news,4500);
   }
   if(!v){
@@ -210,7 +224,7 @@ function crossing(input){
     const previous=pilot;
     if(!world.tint) store(saveKey(),JSON.stringify(world));
     castOff(g);
-    if(v.level>1) enter(g,v.port.address);
+    if(v.level>1) enter(g,v.port.address,industry);
     const target=v.level>1?0:v.to;
     const news=deed(g,'visit',target);
     survey(g,v.level);
@@ -240,9 +254,10 @@ function crossing(input){
       if(v.repelled) log.push('Defence +'+6*v.repelled+' CR');
       news=log.join(' · ');
     }
-    if(news) announce(news,4600);
     takeWatch(g,v);
     g.voyage=null;
+    const paid=collect(g,pilot);
+    if(news || paid) announce([news,paid].filter(Boolean).join(' · '),4600);
     camera.reset=true;
     pilot.pressed=input.action;
     release();
@@ -279,7 +294,7 @@ function solo(fresh=false) {
   }
   if (fresh) store(routeKey(),'');
   if(!shortFlight && !realm){
-    try {realm=JSON.parse(read(universeKey));} catch {}
+    try {realm=decodeRealm(read(universeKey));} catch {}
     if(!realm?.belts || realm.stars?.length!==32) realm=universe();
     registerFleet(realm);
   }
@@ -657,13 +672,11 @@ function tick() {
     return;
   }
   if(field()) {
+    setTraffic(field(),convoy(realm),district(realm));
     const work=flyField(field(),input);
     if(work) {
-      pilot.credits+=work.credits||0;
-      const build=contribute(realm,work.units);
-      if(work.ore && !build) receiveFreight(realm,work.ore);
-      if(work.units) deed(realm,field().mission==='patrol'?'defend':work.ore?'ore':'rescue');
-      announce(build || work.text,3800);
+      const message=resolveWork(realm,pilot,work);
+      if(message) announce(message,3800);
       save();
     }
     return;
@@ -781,8 +794,13 @@ function hud(now,guide) {
       f.mission==='recovery'?(f.core?'Core aboard · '+f.core:f.runs+(f.runs===1?' core delivered':' cores delivered')):
       f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+(f.runs===1?' convoy saved':' convoys saved');
     const job=projectView(realm);
+    const cargo=convoy(realm);
+    if(cargo && f.mission==='patrol'){
+      radio.quote=cargo.captain+' · '+cargo.from+' → '+cargo.to+' · '+cargo.cargo+' ore · '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s';
+    }
     if(job.line && f.level>=job.level-2) {
       if(job.units===job.need && !job.support && f.level===job.level-1) radio.quote=job.hint;
+      else if(job.requires && job.units===job.need) radio.quote=job.requires;
       else radio.quote+=' · '+job.line;
     }
   } else if (!voyage() && last && world.tick-last.tick < 420) {
@@ -1049,6 +1067,8 @@ function frame(now) {
   const view = {...camera};
   if(cruising()){
     view.star=realm.stars[realm.location];
+    view.region=district(realm);
+    if(f && !v) setTraffic(f,convoy(realm),view.region);
     view.house=realm.empires[view.star.owner];
     view.raid=raider(realm);
     view.voyage=v;

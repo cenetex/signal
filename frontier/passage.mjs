@@ -1,9 +1,10 @@
 // A sailing belongs to an edge and a clock slot. Opening the chart or
 // cancelling a berth never rerolls the manifest or the reception.
 import { rng } from './galaxy.mjs'
-import { scale, passengers } from './scales.mjs'
+import { scale, passengers, WATCH } from './scales.mjs'
 
-export const WATCH=2400, RADIUS=245
+export { WATCH }
+export const RADIUS=245
 const PERIOD=18*60, BUBBLE=300
 const names=['Dormouse','Albatross','Cathedral','Horizon','Peregrine','Citadel']
 export function sailing(g,to,p) {

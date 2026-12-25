@@ -45,7 +45,7 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project,routes,linked,dispatch}) {
   const voyage=realm.voyage;
   const routeLevel=Math.max(1,depth);
   let g,home,level,ships,helm,freight;
@@ -132,10 +132,12 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(!voyage && local && level===routeLevel){
       const job=project();
       rail.append(cap('Build '+job.label),note(job.hint));
+      if(job.requires && job.requires!==job.hint) rail.append(el('div','caution',job.requires));
       if(job.line) rail.append(note(job.line+' · One completed job supplies the next hull.'));
-      if(depth+1<job.level) rail.append(note('E · Dock into '+next+' to take command.'));
+      if(depth+1<job.level && !job.hint.startsWith('Dock into')) rail.append(note('E · Dock into '+next+' to take command.'));
       if(depth) rail.append(note('Q · Undock into the smaller ship.'));
     }
+    if(!voyage && local && level===routeLevel && realm.ships?.length) rail.append(lines());
     if(!voyage && level===routeLevel && ships.length) rail.append(bridge(selected));
     if(voyage) {
       const waiting=voyage.phase==='waiting';
@@ -183,16 +185,56 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
         rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Dock through the central bay to change scale. Undock to return.'));
       }
       if(!local) rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
-      rail.scrollTop=0;
-      return;
+      if(!local || level!==routeLevel || voyage) {
+        rail.scrollTop=0;
+        return;
+      }
     }
+    // The marker on a sector chart is its hub. Issue orders to the real
+    // underlying port, even if the pilot is currently away from the hub.
+    contacts(realm.stars[realm.location]);
+    if(feedback) report.scrollIntoView({block:'nearest'});
+    else rail.scrollTop=0;
+  }
+  function lines(){
+    const box=el('section','lines');
+    const local=realm.stars[realm.location];
+    const rows=routes();
+    const title=el('div','lane-state');
+    title.append(el('strong','','Freight · '+local.name),el('span','',linked()+' linked'));
+    box.append(title);
+    for(const {to,name,reason,route} of rows){
+      if(!route && reason) continue;
+      const live=route?.active;
+      const b=button(live?'Stand down':route?.cargo?'In transit':'Assign '+local.captain,
+        ()=>pick(home.id,dispatch(to)),live?'stop-line':'');
+      b.dataset.route=String(to);
+      b.disabled=!!reason;
+      const lane=el('div','lane-state');
+      lane.append(el('b','',name),b);
+      box.append(lane);
+      if(route){
+        box.append(el('div',route.threat?'hazard':'detail',route.captain+' · '+route.status),
+          note(route.delivered+' delivered · '+route.lost+' lost'));
+      } else box.append(note('2 stores → 1 ore per watch · +2 CR on delivery'));
+    }
+    const blocked=rows.filter(row=>!row.route && row.reason);
+    if(blocked.length && !rows.some(row=>row.route?.active)) {
+      const tip=blocked.find(row=>row.reason.startsWith('Fly to'))||blocked[0];
+      if(blocked.length===rows.length) box.append(note(tip.reason+'.'+(depth>1?' Undock to your carrier for star travel.':'')));
+    }
+    if(rows.some(row=>row.route?.active)) box.append(note('Escort at warship depth · '+time(40-realm.clock%2400/60)+' to arrival'));
+    return box;
+  }
+  function contacts(s) {
+    const e=realm.empires[s.owner], f=realm.empires[realm.faction];
     if(!voyage) {
       const options=actions(realm,s.id);
       if(options.length) {
-        rail.append(cap('Local signal · '+s.captain));
+        rail.append(cap(s.name+' · '+s.captain));
         const controls=el('div','orders-here');
         for(const {kind,label,reason} of options) {
-          const b=button(label,()=>pick(selected,act(kind)));
+          const b=button(label,()=>pick(home.id,act(kind)));
           b.dataset.action=kind;
           b.disabled=!!reason;
           if(reason) b.append(note(reason));
@@ -212,14 +254,13 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       note(d.paid+' / '+d.demand+' paid · '+d.hoard+' hoarded'),
       note(s.scrap+' scrap · '+s.cores+' cores · '+s.goblins+' void goblins'),
       words('Void goblins feed on scrap. Each nest owes one core to the dragon. Blackwake raids exposed ports for payment.'));
-    if(g.log.length) {
+    const local=realm.log.filter(item=>item.star===s.id || item.star===null);
+    if(local.length) {
       rail.append(cap('Radio traffic'));
-      for(const item of g.log.slice(0,3)) rail.append(words(item.text));
+      for(const item of local.slice(0,3)) rail.append(words(item.text));
     }
     rail.append(note(watch.textContent+' · '+f.name+' · Trust '+f.trust));
-    if(!voyage) rail.append(rechart());
-    if(feedback) report.scrollIntoView({block:'nearest'});
-    else rail.scrollTop=0;
+    if(!voyage && level===1) rail.append(rechart());
   }
   function bridge(selected) {
     const box=el('div','bridge');
@@ -361,6 +402,12 @@ const rules=`
 #starmap .rail{border-left:1px solid var(--rule);background:linear-gradient(142deg,#12253a,#0b1626 44%);padding:17px;display:flex;flex-direction:column;gap:9px}
 #starmap .rail>*{flex-shrink:0}
 #starmap .port,#starmap .lane-state{display:flex;align-items:center;justify-content:space-between}
+#starmap .lines{display:grid;gap:7px;border:1px solid #82eacd38;background:linear-gradient(110deg,#12393688,#0b1928);padding:12px;border-radius:8px}
+#starmap .lines strong{color:var(--ice);font:bold 13px var(--mono)}
+#starmap .lines .lane-state{gap:6px}
+#starmap .lines .lane-state span{color:var(--text);font-size:11px}
+#starmap .lines button{background:#154342;color:var(--ice);min-height:33px}
+#starmap .lines .stop-line{background:transparent;color:var(--amber)}
 #starmap .port h2{font-size:28px;margin:3px 0 4px}
 #starmap .port-globe{width:84px;height:84px;display:block}
 #starmap .pennant{font-weight:700;letter-spacing:.3px}

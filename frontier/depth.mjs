@@ -146,6 +146,8 @@ function crossing(c,camera,t,level,seed){
 }
 
 export function depth(c,camera,now,level=0,seed=0){
+  const region=camera.region||camera.field?.region
+  if(region) district(c,camera,now,region)
   crossing(c,camera,now,level,seed)
   const {x,y,width,height,zoom}=camera
   const z=zoom*(level===0?1:1.8)
@@ -155,14 +157,92 @@ export function depth(c,camera,now,level=0,seed=0){
   c.translate(u,v)
   c.rotate(-.28)
   c.scale(z,z)
-  c.globalAlpha=.76
+  c.globalAlpha=region?.kind==='ruin'?.26:region?.kind==='frontier'?.42:.76
   c.drawImage(port??=refinery(),-960,-480)
-  for(const side of sides) for(let j=0;j<8;j++){
+  const lighters=region?.kind==='ruin'?0:region?.kind==='frontier'?2:8
+  for(const side of sides) for(let j=0;j<lighters;j++){
     const p=(j*.125+now*.038)%1
     const x=-86-835*(side>0?p:1-p)
     c.globalAlpha=Math.min(1,p*8,(1-p)*8)*.78
     block(c,x,11*side,11,4,steel)
     block(c,x+5*side,11*side,3,2,side>0?ice:amber)
+  }
+  c.restore()
+}
+
+// The district below the working deck reflects the active port. The same
+// geometry follows the tug all the way down, on its own parallax plane.
+function district(c,camera,t,region){
+  const {kind,seed,color}=region
+  const {width,height,x,y,zoom}=camera
+  const z=Math.sqrt(zoom)
+  c.save()
+  c.translate(.42*width-x*.16*z,.3*height-y*.16*z)
+  c.rotate(-.19+((seed||0)%7-3)*.11)
+  c.scale(z,z)
+  c.globalAlpha=.59
+  if(kind==='dragon'){
+    // A procession of overlapping armour plates behind the fleet.
+    // Tail vanes trail the head with a propagation delay along the spine.
+    const head=110+130*Math.sin(t*.055)
+    const wave=i=>49*Math.sin(t*.63-i*.3)
+    for(let i=25;i>=0;i--){
+      const u=head-i*28, v=wave(i), h=95-3*i
+      for(const s of sides){
+        const wing=i>=3 && i<10?(10-i)*26:18
+        plate(c,u-8,v+s*(h+wing)/2,20,wing,6,'#532638')
+        block(c,u-8,v+s*(h*.5+wing),20,3,'#e56f54')
+      }
+      plate(c,u,v,38,h,10,'#39223a')
+      block(c,u-7,v,7,h*.77,'#913c43')
+    }
+    for(const s of sides){
+      plate(c,head-10,wave(0)+s*39,116,13,5,'#733043')
+      block(c,head+17,wave(0)+s*30,21,7,'#ffc171')
+    }
+    plate(c,head+31,wave(0),61,47,8,'#6d3440')
+  }else if(kind==='ruin'){
+    for(let i=0;i<19;i++){
+      c.save()
+      c.translate(42*i-437,((i*73)%186)-93)
+      c.rotate(i*2.33+t*.006)
+      plate(c,0,0,88-i*3,25,7,deck)
+      block(c,17,0,6,25,brass)
+      if(i%4===0) block(c,-14,0,8,5,amber)
+      c.restore()
+    }
+  }else if(kind==='industrial'){
+    for(let row=0;row<3;row++){
+      const v=row*66-95
+      plate(c,20,v,880,57,9,flank)
+      for(let i=0;i<20;i++){
+        const u=43*i-380
+        plate(c,u,v,36,49,5,steel)
+        block(c,u,v,26,33,shadow)
+        block(c,u,v,20,29,(i+row)%3===0?'#fe984d':brass)
+        for(let k=-1;k<=1;k++) block(c,u,v+k*9,23,4,flank)
+      }
+    }
+  }else if(kind==='occupied'){
+    // Marching ranks of angular patrol craft under faction banners.
+    for(let i=0;i<6;i++){
+      const u=((i*156+t*35)%936)-488
+      for(const s of sides){
+        for(let j=0;j<3;j++){
+          const v=s*(28+29*j)
+          plate(c,u-j*28,v,61,17,4,steel)
+          block(c,u-j*28+30,v,20,8,color)
+          block(c,u-j*28-40,v,21,3,ice)
+        }
+      }
+    }
+  }else{
+    // Sparse survey pylons on the edge of settled space.
+    for(const u of [-250,225]){
+      plate(c,u,0,14,153,4,steel)
+      for(let i=-2;i<=2;i++) plate(c,u+i*14,16+i*i*7,12,14,3,deck)
+      block(c,u,-75,6,6,ice)
+    }
   }
   c.restore()
 }

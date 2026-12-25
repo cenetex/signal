@@ -359,6 +359,7 @@ export function capital(ctx,camera,now,field){
     ctx.restore()
   }
   for(const n of field.traffic) if(visible(n,60)) traffic(ctx,n,now)
+  if(field.convoy) drawShipment(ctx,field,camera,now,visible)
   if(shot && shot.life>0){
     ctx.beginPath()
     ctx.moveTo(ship.x,ship.y)
@@ -374,4 +375,58 @@ export function capital(ctx,camera,now,field){
   vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined)
   if(field.core) light(ctx,ship.x,ship.y,8,amber)
   ctx.restore()
+}
+
+// A moving string of lamps follows the current consignment. The slotted
+// cargo rack, hull, captain callsign and escort radius use one manifest.
+function drawShipment(c,field,camera,t,visible){
+  const trip=field.convoy, n=trip.pilot, a=trip.attacker
+  const start=field.ports[n.from], end=field.ports[0]
+  const color=trip.protected?mint:a||trip.missed?coral:amber
+  const open=field.mission==='patrol' && !trip.protected && !trip.missed
+  c.save()
+  c.globalAlpha=.54
+  const lamps=Math.ceil(Math.hypot(end.x-start.x,end.y-start.y)/52)
+  for(let i=0;i<lamps;i++){
+    const k=(i+t*1.3)%lamps/lamps
+    const q=trip.inbound?k:1-k
+    block(c,start.x+q*(end.x-start.x),start.y+q*(end.y-start.y),5,5,color)
+  }
+  c.globalAlpha=1
+  if(a && visible(a,50)){
+    traffic(c,a,t)
+    c.save()
+    c.translate(a.x,a.y)
+    c.rotate(a.angle)
+    for(let i=0;i<3;i++){
+      const x=42+i*13+(t*32)%13
+      block(c,x,0,7,3,coral)
+    }
+    c.restore()
+  }
+  if(visible(n,200)){
+    traffic(c,n,t)
+    c.translate(n.x,n.y)
+    if(open){
+      c.globalAlpha=.32
+      for(let i=0;i<8;i++) circle(c,190,2.5,color,i*tau/8,i*tau/8+.67)
+      c.globalAlpha=1
+      if(trip.contact) circle(c,49,4,mint,-tau/4,-tau/4+tau*trip.contact/66)
+    }
+    c.save()
+    c.rotate(n.angle)
+    const count=trip.missed?0:Math.min(trip.cargo,8)
+    for(let i=0;i<count;i++) plate(c,(i-(count-1)/2)*9,0,8,13,amber,1)
+    c.restore()
+    c.scale(1/camera.zoom,1/camera.zoom)
+    const caption=(field.mission==='patrol'?'':n.name.toUpperCase()+'  ')+
+      (trip.missed?'LOST':trip.cargo+' ORE → '+trip.to.toUpperCase())
+    c.font='bold 10px ui-monospace, monospace'
+    c.textAlign='center'
+    const y=n.r*camera.zoom+27
+    block(c,0,y-3,caption.length*6.1+12,16,'#050c1ce0')
+    c.fillStyle=color
+    c.fillText(caption,0,y)
+  }
+  c.restore()
 }

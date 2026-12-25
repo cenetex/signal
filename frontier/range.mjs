@@ -8,7 +8,7 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
 const reach=550
 const missions=['recovery','freight','patrol']
 export function missionKind(level){return missions[level%3]}
-export function bay(){ return {x:575,y:0} }
+export function bay(f){ return {x:f?.berthX??575,y:0} }
 
 function laneDistance(p,a,b){
   const x=b.x-a.x,y=b.y-a.y
@@ -29,23 +29,35 @@ export function makeField(seed,ship){
   }
   // The first arm has a clear run past the hangar, with a second route
   // across the bow. Outer berths pay a premium for the longer haul.
-  port('station',-405,80)
-  port('mine',1320+Math.round(random()*155),0)
+  // Keep the exchange within boarding reach on arrival. New sectors tip
+  // the mining lane left or right, opening a shelf for the cargo corridor.
+  const terrain=rng(key^0x6d2b79f5)
+  const depth=Math.log2(level)
+  const reachScale=1+Math.min(.85,depth*.12)
+  const berthX=level===1?575:Math.round(590+terrain()*160+Math.min(135,depth*24))
+  const offset=(terrain()-.5)*.84
+  port('station',-Math.round(396*Math.cos(offset)),Math.round(396*Math.sin(offset)))
+  port('mine',Math.round((1320+random()*155)*reachScale),0)
   const side=random()<.5?-1:1
-  port('mine',0,side*(640+Math.round(random()*85)))
-  port('refinery',-800,side*620)
-  const radius=2850+Math.min(level,5)*360
-  const start=random()*tau
-  for(let i=0;i<5;i++){
-    const a=start+tau*(i+random()*.38)/5
-    const d=radius*(.68+random()*.23)
+  port('mine',-Math.round(terrain()*320),side*(640+Math.round(random()*85)))
+  port('refinery',-Math.round(875+terrain()*220),side*Math.round(435+terrain()*440))
+  const radius=Math.round(3210+depth*590)
+  const start=random()*tau, count=5+Math.min(7,Math.floor(depth+terrain()*3))
+  for(let i=0;i<count;i++){
+    const a=start+tau*(i+random()*.33)/count
+    const d=radius*(.69+random()*.22)
     port(i%2?'refinery':'mine',Math.round(Math.cos(a)*d),Math.round(Math.sin(a)*d))
   }
   const hub=ports[0]
   const mines=ports.filter(p=>p.kind==='mine')
-  const anchor=bay()
-  for(let i=0;i<200 && rocks.length<47;i++){
-    const a=random()*tau, d=(.15+random()*.85)*radius
+  const anchor={x:berthX,y:0}
+  const reef=terrain(), span=47+Math.min(42,Math.floor(depth*9))
+  for(let i=0;i<350 && rocks.length<span;i++){
+    // A ring, two tidal streams or a loose belt. Preserve passage down
+    // every working lane and around both ends of the docking approach.
+    const t=random()
+    const a=reef<.33?start+Math.PI*(i%2)+t*2.6+random()*.42:random()*tau
+    const d=radius*(reef>.68 && i%4 ? .49+random()*.18 : .15+t*.85)
     const rock={id:'reef'+i,x:Math.round(d*Math.cos(a)),y:Math.round(d*Math.sin(a)),r:30+Math.floor(random()*66)}
     if(distance(rock,shipOrigin)<rock.r+290 || distance(rock,anchor)<rock.r+490) continue
     if(ports.some(p=>distance(p,rock)<p.r+rock.r+140)) continue
@@ -62,7 +74,7 @@ export function makeField(seed,ship){
     traffic.push(npc)
     position(npc,ports)
   }
-  const field={seed,level,ports,traffic,rocks,radius,tick:0,shot:null,cargo:0,refined:false,
+  const field={seed,level,ports,traffic,rocks,radius,berthX,layout:2,tick:0,shot:null,cargo:0,refined:false,
     runs:0,raid:0,nextRaid:0,ship:{...ship,x:0,y:0,angle:0,vx:0,vy:0,r:65,turn:0,
       thrust:false,boost:false,braking:false,reverse:false,stopping:false,backHeld:false}}
   prepareMission(field)
@@ -74,7 +86,7 @@ const shipOrigin={x:0,y:0}
 // Keep the tug's brake latch: only a new press from zero engages reverse.
 // Heavier ships respond more slowly and retain their transverse velocity.
 function helm(p,input){
-  const inertia=1+Math.min(p.level-1,5)*.12
+  const inertia=1+.18*Math.log2(p.level)
   const turn=input.park?0:clamp(input.turn||0,-1,1)
   p.turn+=(turn-p.turn)*.18/inertia
   if(Math.abs(p.turn)<.001) p.turn=0
@@ -218,7 +230,7 @@ function freight(f){
 // mine, outside the exchange's unloading radius and the parent bay.
 function distress(f){
   const haulers=f.traffic.filter(n=>n.kind==='hauler')
-  const casualty=haulers[(f.runs+1)%haulers.length]
+  const casualty=haulers[(f.runs+1+(f.seed>>>5))%haulers.length]
   casualty.phase=.08
   position(casualty,f.ports)
   casualty.disabled=true
@@ -257,6 +269,111 @@ function recover(f){
   return {text,credits:24,units:1}
 }
 
+// Shipments use the sector watch. Avoid advancing the real economy here:
+// the host settles a protection or loss by the unique manifest ID.
+const escortReach=190, gunReach=295, checkTicks=66
+
+function locateCargo(f,c){
+  const n=c.pilot
+  n.phase=c.inbound?c.progress:1+c.progress
+  position(n,f.ports)
+  if(c.attacker){
+    // Attack from the outer side of the lane. In the last quarter of
+    // the watch the raider is alongside and can take the cargo.
+    const a=c.attacker, bearing=Math.atan2(n.y,n.x)
+    const d=54+Math.max(0,.76-c.progress)*1800
+    a.x=n.x+d*Math.cos(bearing)
+    a.y=n.y+d*Math.sin(bearing)
+    a.angle=bearing+Math.PI
+  }
+}
+
+export function setTraffic(f,shipment,region){
+  prepareMission(f)
+  f.region=region
+  if(f.convoy===undefined){
+    f.traffic=f.traffic.filter(n=>n.kind!=='raider')
+    f.shot=null
+  }
+  if(!shipment){
+    f.convoy=null
+    return
+  }
+  let c=f.convoy
+  if(!c || c.id!==shipment.id){
+    // Keep the approach away from the spawn point. Each trip uses an
+    // existing clear mine corridor, including its local bends and bearing.
+    const mines=[]
+    for(let i=1;i<f.ports.length;i++){
+      const p=f.ports[i]
+      if(p.kind==='mine' && p.x<=0 && distance(p,shipOrigin)<2900 &&
+        laneDistance(shipOrigin,p,f.ports[0])>gunReach+10) mines.push(i)
+    }
+    let key=f.seed
+    for(const ch of String(shipment.id)) key=(Math.imul(key,31)+ch.charCodeAt(0))>>>0
+    const from=mines.length?mines[key%mines.length]:2
+    const pilot={kind:'hauler',from,r:36,color:'#ffd593',name:shipment.captain,hit:0}
+    c=f.convoy={id:shipment.id,pilot,from:shipment.from,to:shipment.to,
+      inbound:region?.name===shipment.to,cargo:shipment.cargo,progress:0,contact:0}
+    f.shot=null
+  }
+  if(shipment.protected) c.protected=true
+  if(c.protected || c.missed || !shipment.threat || f.mission!=='patrol') c.attacker=null
+  else c.attacker??={kind:'raider',name:'Blackwake',r:23,hp:36,hit:0}
+  if(Number.isFinite(shipment.progress)) c.progress=clamp(shipment.progress,0,1)
+  locateCargo(f,c)
+}
+
+function intervene(f,c,input){
+  if(c.protected || c.missed) return null
+  const a=c.attacker, pilot=c.pilot
+  if(a?.hit) a.hit--
+  if(pilot.hit) pilot.hit--
+  const shot=a && distance(f.ship,a)<=gunReach
+  const near=distance(f.ship,pilot)<=escortReach
+  if(input.action && (shot || near)){
+    if(shot){
+      f.shot={x:a.x,y:a.y,life:5}
+      a.hit=5
+      a.hp--
+    }else{
+      pilot.hit=4
+      c.contact++
+    }
+  }else c.contact=Math.max(0,c.contact-1)
+  if(c.contact>=checkTicks || a?.hp===0){
+    c.protected=true
+    c.attacker=null
+    f.runs++
+    return {protectedId:c.id,text:pilot.name+' · '+c.cargo+' ore secured for '+c.to}
+  }
+  if(a && c.progress>=.76){
+    c.missed=true
+    c.attacker=null
+    pilot.hit=45
+    return {missedId:c.id,text:'Blackwake seized '+pilot.name+'’s cargo for '+c.to+'.'}
+  }
+  return null
+}
+
+function escortGuide(f){
+  const c=f.convoy
+  if(!c) return {goal:null,verb:'Patrol',title:'Awaiting a convoy',
+    hint:'Open Stars (X) to check your supply routes.'}
+  const n=c.pilot, cargo=c.cargo+' ore → '+c.to
+  if(c.protected || c.missed)
+    return {goal:n,verb:'Patrol',title:n.name+(c.missed?' · Shipment lost':' · Cargo secured'),
+      hint:'Next watch in '+Math.ceil((1-c.progress)*40)+'s'}
+  const shot=c.attacker && distance(f.ship,c.attacker)<=gunReach
+  const near=distance(f.ship,n)<=escortReach
+  if(shot) return {goal:c.attacker,verb:'Fire',title:'Defend '+n.name,
+    hint:'Hold Space or Fire to intercept Blackwake.'}
+  const duty=c.attacker?'Shield':'Escort'
+  return {goal:n,verb:duty,title:duty+' '+n.name,hint:near?
+    'Hold Space or '+duty+' alongside · '+Math.floor(100*c.contact/checkTicks)+'%':
+    cargo+' · Close to '+escortReach+' m.'}
+}
+
 export function flyField(field,input={}){
   prepareMission(field)
   field.tick++
@@ -271,8 +388,14 @@ export function flyField(field,input={}){
     n.phase=(n.phase+dt*(n.kind==='hauler'?68:100)/distance(field.ports[n.from],field.ports[0]))%2
     position(n,field.ports)
   }
+  if(field.convoy){
+    const c=field.convoy
+    c.progress=Math.min(1,c.progress+dt/40)
+    locateCargo(field,c)
+  }
   if(field.mission==='freight') return input.action?freight(field):null
   if(field.mission==='recovery') return input.action?recover(field):null
+  if(field.convoy!==undefined) return field.convoy?intervene(field,field.convoy,input):null
   if(raider) return patrol(field,raider,input)
   if(field.tick>=field.nextRaid) launchRaid(field)
   return null
@@ -288,6 +411,7 @@ export function fieldGuide(f){
       hint:close?'Press Space or Salvage to recover the drive core.':'Follow the disabled hauler’s amber beacon.'}
   }
   if(f.mission==='patrol'){
+    if(f.convoy!==undefined) return escortGuide(f)
     const goal=f.traffic.find(n=>n.kind==='raider')
     if(!goal) return {goal:f.ports[0],verb:'Patrol',title:'Patrol the lanes',hint:'Next convoy in '+Math.ceil((f.nextRaid-f.tick)*dt)+'s'}
     const prey=f.traffic.find(n=>n.from===goal.target)

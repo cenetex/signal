@@ -10,7 +10,7 @@ const home = g=>g.stars[g.location]
 const initial = (g,s)=>({ore:!g.address && s.id===0?1:0,plates:0,sections:0,crew:0,job:null})
 const yard = (g,s)=>s.yard??=initial(g,s)
 const price = s=>s.ore>=2?1:2
-const rate = (g,s)=>1+Number(s.development>0)+Number(g.empires[s.owner].tech>=2)
+const rate = (g,s)=>1+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel)
 const remaining = (y,p)=>Math.max(0,p.lots-y.job.fitted-y.sections-y.plates/2)
 const inventory = y=>y.ore+' ore · '+y.plates+' plates · '+y.sections+(y.sections===1?' section':' sections')
 const fee = s=>price(s)===1?'1 supply':'2 supplies'

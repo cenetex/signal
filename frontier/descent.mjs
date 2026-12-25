@@ -1,4 +1,5 @@
 import { commission, hullProgress } from './yards.mjs'
+import { foundation, establish } from './ports.mjs'
 import { deed } from './society.mjs'
 
 // Only the active helm and the next bay are physical here. Higher-order
@@ -31,7 +32,7 @@ const workName=n=>!n?'ferrite':{freight:'ore',patrol:'convoys',recovery:'core'}[
 const workGoal=n=>!n?1:{freight:4,patrol:2,recovery:1}[missionKind(n)]
 const task=n=>!n?'Tow ferrite home':{
   freight:'Deliver ore to the exchange. Refining adds 2 toward the build.',
-  patrol:'Defend passing convoys from Blackwake.',
+  patrol:'Reach the named freighter. Escort it or intercept Blackwake.',
   recovery:'Return a stranded hauler’s drive core to the exchange.'
 }[missionKind(n)]
 
@@ -52,9 +53,11 @@ export function projectView(g){
   const target=supporting?here:source
   const label=name+' · '+units+'/'+need+' '+workName(top)
   const line=lower?rank(top-1)+' support '+support+'/1':''
-  const hint=target<here?'Undock to '+rank(target)+' · '+task(target):
+  const requires=foundation(g,level)
+  const hint=units===need && support===lower && requires?requires:target<here?'Undock to '+rank(target)+' · '+task(target):
     target>here?'Dock into '+rank(here+1)+' to continue building the '+name+'.':task(target)
-  return {level,name,units,need,support,lower,label,line,hint,progress:(units+support)/(need+lower)}
+  return {level,name,units,need,support,lower,label,line,hint,requires,
+    progress:(units+support)/(need+lower+Number(!!requires))}
 }
 
 export function contribute(g,units){
@@ -69,12 +72,21 @@ export function contribute(g,units){
     const next=projectView(g)
     return next.label+' · '+(next.units===next.need?next.hint:next.line||next.hint)
   }
+  return finishProject(g) || p.requires
+}
+
+// Freight may arrive after the pilot's work is finished. Check at watch
+// boundaries and after orders, without consuming another delivery.
+export function finishProject(g){
+  if(g.voyage || !g.construction?.level) return ''
+  const p=projectView(g)
+  if(p.paid || p.units!==p.need || p.support!==p.lower || p.requires) return ''
   g.construction={}
-  // A launched hull establishes patrol coverage for pilots back at port.
   deed(g,'build')
+  const benefit=establish(g,p.level)
   deed(g,'screen')
   commission(g,star(g),{level:p.level,name:p.name,capacity:p.level<=2?48:96})
-  return p.name+' launched · Yard reinforced · 3 watches of patrol'
+  return p.name+' launched · '+benefit
 }
 
 function vessel(g,n) {

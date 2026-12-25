@@ -1,8 +1,9 @@
 // Base-32 addresses, least significant sector first. Omit the unbounded
 // chain of leading zeroes. Looking at a parent never constructs its children.
-import { society } from './society.mjs'
+import { society, pulse } from './society.mjs'
 import { galaxy, rng, placeName, habitatAt, populateRegion, regionalLayout } from './galaxy.mjs'
 
+export const WATCH=2400
 const sizes=['Tugs','Carriers','Warships','Citadels','Arks','Crownships']
 export const scaleName=n=>sizes[n]||'Tier '+n+' vessels'
 export const passengers=n=>scaleName(n-1).toLowerCase()
@@ -32,7 +33,7 @@ function hub(seed,address) {
   return {...habitatAt(climate,specialty),name,owner,patrol,danger:patrol?0:owner===4?100:30}
 }
 export function universe(seed=7) {
-  return {...society(seed),clock:0,belts:{},voyage:null,address:'',root:seed,archive:{},
+  return {...society(seed),clock:0,belts:{},routes:[],voyage:null,address:'',root:seed,archive:{},
     level:1,scaleName:scaleName(1),areaName:'Prospect Reach',passengerName:passengers(1)}
 }
 export function scale(g,level) {
@@ -57,12 +58,35 @@ export function scale(g,level) {
     areaName:stars[0].name+' · '+(level===2?'Sectors':level===3?'Clusters':'Scale '+level)}
 }
 
-// Economy, wreckage, radio memories and belts belong to a sector. The pilot,
-// allegiances and research travel. Only the active sector needs a live clock.
-export function enter(g,address) {
+// Count crossings of the same global watch boundary as live play. A jump
+// one tick before the bell must not give patrols a free extra watch.
+function catchUp(g,away,afterWatch){
+  if(away<=0) return
+  const now=g.clock
+  // Settle at most eight tribute cycles per visit. Compress older whole
+  // cycles, preserving the next reckoning and the phase of the local clock.
+  const skipped=away>64?Math.ceil((away-64)/8)*8:0
+  g.turn+=skipped
+  g.dragon.due+=skipped
+  const watch=Math.floor(now/WATCH)
+  try {
+    for(let i=away-skipped-1;i>=0;i--){
+      g.clock=(watch-i)*WATCH
+      pulse(g,true)
+      afterWatch?.(g)
+    }
+  } finally {
+    g.clock=now
+  }
+}
+
+// Economy, captains, wreckage and belt damage are local. Personal ships,
+// allegiances and research travel with the pilot.
+export function enter(g,address,afterWatch) {
   if(g.address===address) return
-  const {stars,fleets,dragon,turn,log,belts}=g
-  g.archive[g.address]={stars,fleets,dragon,turn,log,belts}
+  const {stars,fleets,dragon,turn,log,belts,routes=[]}=g
+  const watch=Math.floor(g.clock/WATCH)
+  g.archive[g.address]={stars,fleets,dragon,turn,log,belts,routes,departed:watch}
   const seed=hash(g.root,address)
   const port=hub(g.root,address)
   let region=g.archive[address]
@@ -76,5 +100,8 @@ export function enter(g,address) {
     if(port.owner===4) fresh.dragon.demand++
     region={stars:fresh.stars,dragon:fresh.dragon,log:[],belts:{},turn:1,fleets:[]}
   }
-  Object.assign(g,region,{address,seed,location:0,areaName:region.stars[0].name+' Reach'})
+  // Older saves have no departure timestamp. Resume their previous state.
+  const {departed=watch,...local}=region
+  Object.assign(g,{routes:[]},local,{address,seed,location:0,areaName:region.stars[0].name+' Reach'})
+  catchUp(g,watch-departed,afterWatch)
 }

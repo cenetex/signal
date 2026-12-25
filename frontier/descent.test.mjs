@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { universe, enter } from './scales.mjs'
-import { active, layer, dock, inReach, latch, undock, castOff, takeWatch, projectView, contribute, registerFleet } from './descent.mjs'
+import { active, layer, dock, inReach, latch, undock, castOff, takeWatch, projectView, contribute, registerFleet, finishProject } from './descent.mjs'
 
 function fleet(){
   const g=universe()
@@ -98,7 +98,12 @@ test('craft a carrier, arm the warship and surface to finish the first citadel',
   assert.equal(g.ships.length,2)
   g=JSON.parse(JSON.stringify(g))
   undock(g,p)
-  contribute(g,2)
+  assert.match(contribute(g,2),/survey/)
+  assert.equal(g.ships.length,2)
+  g.routes=[{active:true,from:0,to:5,delivered:1}]
+  assert.match(finishProject(g),/Citadel launched/)
+  assert.equal(finishProject(g),'')
+  assert.equal(g.stars[0].citadel,true)
   assert.equal(g.ships.length,3)
   assert.equal(g.ships[2].level,3)
   assert.equal(latch(g,p),true)

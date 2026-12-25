@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeField, bay, flyField, fieldGuide, missionKind } from './range.mjs'
+import { makeField, bay, flyField, fieldGuide, missionKind, setTraffic } from './range.mjs'
 
 const launch=(level=1,seed=7,capacity=48)=>makeField(seed,{level,capacity,
   name:'Sparrow',flag:1,color:'#ffaa88',loaded:22})
@@ -161,4 +161,69 @@ test('saved patrol fields adopt their new job without replacing the pilot',()=>{
     assert.equal(f.ship.x,234)
     assert.equal(f.runs,4)
   }
+})
+
+const shipment={id:'crossing-1',from:'Prospect',to:'Brindle',captain:'Osprey',cargo:4,progress:0}
+const region={kind:'frontier',name:'Prospect',seed:9}
+test('the active watch projects the same cargo at every layer, ending synthetic patrols',()=>{
+  for(let n=1;n<=6;n++){
+    const f=launch(n)
+    setTraffic(f,shipment,region)
+    assert.ok(!f.traffic.some(n=>n.kind==='raider'))
+    assert.equal(f.convoy.pilot.name,'Osprey')
+    assert.equal(f.convoy.cargo,4)
+    assert.equal(f.convoy.pilot.x,f.ports[0].x)
+    const far=f.ports[f.convoy.pilot.from]
+    setTraffic(f,{...shipment,progress:1},region)
+    assert.equal(f.convoy.pilot.x,far.x)
+    setTraffic(f,null,region)
+    assert.equal(f.convoy,null)
+    if(f.mission==='patrol'){
+      assert.match(fieldGuide(f).hint,/supply routes/)
+      assert.deepEqual(advance(f,450,{action:true}),[])
+    }
+  }
+})
+
+test('escort requires a rendezvous and fires a single receipt even after a reload',()=>{
+  for(const threat of [true,false]){
+    const f=launch(2)
+    const manifest={...shipment,threat}
+    setTraffic(f,manifest,region)
+    const p=f.convoy.pilot
+    assert.equal(fieldGuide(f).goal.name,p.name)
+    Object.assign(f.ship,{x:p.x,y:p.y})
+    assert.deepEqual(advance(f,40,{action:true}),[])
+    const saved=resume(f)
+    setTraffic(saved,{...manifest,progress:f.convoy.progress},region)
+    const [receipt]=advance(saved,40,{action:true})
+    assert.equal(receipt.protectedId,manifest.id)
+    assert.equal(saved.runs,1)
+    setTraffic(saved,{...manifest,protected:true},region)
+    assert.deepEqual(advance(saved,2400,{action:true}),[])
+    assert.equal(saved.runs,1)
+  }
+})
+
+test('a moving patrol can cut off the attacker, while idling cannot farm the opening',()=>{
+  for(let seed=1;seed<=6;seed++){
+    const f=launch(2,seed)
+    setTraffic(f,{...shipment,threat:true,progress:.33},region)
+    const idle=resume(f)
+    const {x,y}=f.convoy.attacker
+    Object.assign(f.ship,{x,y})
+    const [receipt]=advance(f,60,{action:true})
+    assert.equal(receipt.protectedId,shipment.id)
+    const misses=advance(idle,1080,{action:true})
+    assert.deepEqual(misses.map(r=>r.missedId),[shipment.id])
+    assert.equal(idle.runs,0)
+  }
+})
+
+test('deep layers expand and put their wrecks and exchanges on different bearings',()=>{
+  const low=launch(3),deep=launch(15)
+  assert.ok(deep.radius>low.radius && deep.ports.length>low.ports.length)
+  assert.notDeepEqual(fieldGuide(low).goal,fieldGuide(deep).goal)
+  assert.notDeepEqual(bay(low),bay(deep))
+  assert.notEqual(low.ports[0].y,deep.ports[0].y)
 })

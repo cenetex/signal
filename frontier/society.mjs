@@ -281,7 +281,7 @@ function land(g,f,random){
   }
 }
 
-function produce(g,s){
+function produce(g,s,background){
   if(!s.pop) return
   const e=g.empires[s.owner]
   // Refining leaves waste in the belt. Shared research changes the rate
@@ -313,17 +313,17 @@ function produce(g,s){
   }
   if(s.owner && s.ships>=3 && s.stock>=4 && s.development>0)
     s.guards=1+Number(e.tech===3 && s.stock>=12)
-  e.science+=s.science+s.development+2*(s.owner===2)
+  if(!background) e.science+=s.science+s.development+2*(s.owner===2)
 }
 
-function scavengers(g,s){
+function scavengers(g,s,background){
   // Void goblins harvest the richest nearby wreck field. They eat the
   // scrap, not the cores. Den ships sell stolen cores to the fed nest.
   const t=best([s,...near(g,s)],v=>v.scrap-(guard(v)?3:0))
   const need=Math.ceil(s.goblins/3)
   const food=Math.min(need,t.scrap)
   t.scrap-=food
-  g.empires[den].science+=food
+  if(!background) g.empires[den].science+=food
   if(food<need){
     s.goblins=Math.max(1,s.goblins-1)
     if(s.goblins===1) s.ships=Math.max(1,s.ships-1)
@@ -360,9 +360,9 @@ function reckoning(g){
   d.paid=0
 }
 
-function advance(g,e){
+function advance(g,e,background){
   const ports=g.stars.filter(s=>s.owner===e.id && s.pop)
-  if(e.tech<3 && e.science>=60*(e.tech+1)){
+  if(!background && e.tech<3 && e.science>=60*(e.tech+1)){
     e.science-=60*(e.tech+1)
     const discovery=['deep mining','modular yards','patrol relays'][e.tech++]
     report(g,null,e.name+' developed '+discovery+'.')
@@ -393,7 +393,9 @@ function advance(g,e){
   if(source) launch(g,source,destination(g,source))
 }
 
-export function pulse(g){
+// A revisited sector owes local production, raids and tribute. Shared
+// faction research has already advanced during these same watches.
+export function pulse(g,background=false){
   const random=rng((g.seed+131071*(++g.turn))>>>0)
   const first=g.log[0]
   for(const f of g.fleets) land(g,f,random)
@@ -402,9 +404,9 @@ export function pulse(g){
     if(s.escort) s.escort--
     if(s.truce) s.truce--
     if(s.held) s.held--
-    produce(g,s)
+    produce(g,s,background)
   }
-  for(const s of dens(g)) scavengers(g,s)
+  for(const s of dens(g)) scavengers(g,s,background)
   reckoning(g)
   // A rich, unguarded road can tempt even a free captain to turn brigand.
   // Splinter crews occupy one camp at a time, never capital worlds.
@@ -416,7 +418,7 @@ export function pulse(g){
       report(g,s,s.captain+' raised Blackwake colours at '+s.name+'.')
     }
   }
-  for(const e of g.empires) advance(g,e)
+  for(const e of g.empires) advance(g,e,background)
   g.dragon.demand=demand(g)
   refresh(g)
   const cutoff=g.log.indexOf(first)
