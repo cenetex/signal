@@ -1,3 +1,4 @@
+import { hexPoint, adjacent } from './hex.mjs';
 import { stationPlan } from './station.mjs';
 import { blueprint, components, stationComponents, assess } from './modules.mjs';
 import { drawAssembly, stamp } from './assembly.mjs';
@@ -8,7 +9,6 @@ const tones={
   drive:'#85cfff','drive+':'#daafff',mining:'#ffc680',cargo:'#b9df94',
   refinery:'#ff9774',battery:'#ff90a1'
 };
-const short={mining:'Drones',cargo:'Cargo',refinery:'Forge',battery:'Battery','drive+':'Crystal'};
 function icon(kind){
   const c=el('canvas','part');
   c.width=c.height=112;
@@ -94,9 +94,19 @@ export function openBuilder(map,realm,order,commit){
     choice.title=benefit+' · '+price(cost);
     palette.append(choice);
   }
+  // Seven columns plus the half-cell stagger. Five rows span four full
+  // hex heights because adjacent tips overlap by one quarter.
+  const width=7.5, height=8/Math.sqrt(3);
+  board.style.aspectRatio=String(width/height);
+  board.setAttribute('role','group');
+  board.setAttribute('aria-label','Assembly grid');
   for(let y=-2;y<=2;y++) for(let x=-3;x<=3;x++){
     const cell=button('',()=>snap(x,y));
     cell.dataset.snap=x+','+y;
+    const point=hexPoint(x,y);
+    cell.style.left=(point.x+3)*100/width+'%';
+    cell.style.top=(point.y+Math.sqrt(3))*100/height+'%';
+    cell.style.width=100/width+'%';
     board.append(cell);
   }
   function render(){
@@ -106,18 +116,28 @@ export function openBuilder(map,realm,order,commit){
     for(const b of board.children){
       const [x,y]=b.dataset.snap.split(',').map(Number);
       const tile=at(x,y);
-      const open=!tile && layout.some(p=>p!==moving && Math.abs(p.x-x)+Math.abs(p.y-y)===1);
+      const open=!tile && layout.some(p=>p!==moving && adjacent(p,{x,y}));
       b.toggleAttribute('data-open',open);
       b.disabled=tile?tile.kind===anchor:!open;
       if(tile){
+        delete b.dataset.ghost;
         if(b.dataset.part!==tile.kind){
           b.dataset.part=tile.kind;
           b.style.setProperty('--tone',tones[tile.kind]);
-          b.replaceChildren(icon(tile.kind),el('span','',short[tile.kind]??byKind.get(tile.kind).name));
+          b.replaceChildren(icon(tile.kind));
         }
       } else {
         delete b.dataset.part;
-        b.textContent=open?'+':'';
+        if(open){
+          b.style.setProperty('--tone',tones[part.kind]);
+          if(b.dataset.ghost!==part.kind){
+            b.dataset.ghost=part.kind;
+            b.replaceChildren(icon(part.kind),el('span','','+'));
+          }
+        } else {
+          delete b.dataset.ghost;
+          b.replaceChildren();
+        }
       }
       b.setAttribute('aria-pressed',tile===moving);
       b.title=(tile?byKind.get(tile.kind).name:open?'Place '+part.name:'Empty')+' · '+x+', '+y;
@@ -129,7 +149,7 @@ export function openBuilder(map,realm,order,commit){
     reset.disabled=layout===start;
     hint.replaceChildren(el('b','clear',part.name+' · '),document.createTextNode(moving?
       'Choose + to move this part for free, or remove it.':
-      part.benefit+' · '+price(part.cost)),el('div','',moving?'Tap again to deselect.':'Tap + to connect. Select a part to move it.'+(station?'':' Bow →')));
+      part.benefit+' · '+price(part.cost)),el('div','',moving?'Tap again to deselect.':'Tap + to snap. Select a part to move it.'+(station?'':' Bow →')));
     ctx.save();
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.translate(canvas.width/2,canvas.height/2);
@@ -170,26 +190,42 @@ const rules=`
 #starmap .drawing{grid-area:drawing;display:grid;gap:10px}
 #starmap .tools button{flex:auto}
 #starmap .tools button:last-child:not(:disabled){color:#ffabb4}
-#starmap .blueprint{display:grid;container-type:inline-size;grid-template-columns:repeat(7,1fr);gap:4px}
-#starmap .blueprint button{min-width:0;min-height:0;aspect-ratio:1;font-size:clamp(10px,1.3vw,14px)}
-#starmap .blueprint [data-open]{font-size:20px;color:#8ce8d1;border:1px dashed #81cac0a6}
-#starmap .part{width:28px;height:28px;pointer-events:none}
-#starmap .palette button{justify-content:flex-start;gap:6px}
-#starmap .blueprint .part{position:absolute;top:0;left:50%;transform:translateX(-50%);width:80%;height:80%}
-#starmap .blueprint [data-part] span{position:absolute;bottom:5%;font-size:clamp(9px,2cqw,12px);line-height:1}
-@container (max-width:420px){
-  #starmap .blueprint [data-part] span{display:none}
-  #starmap .blueprint .part{width:100%;height:100%}
+#starmap .blueprint{
+  width:100%;position:relative;isolation:isolate;container-type:inline-size;
+  background:radial-gradient(ellipse,#1a4752,transparent 68%);
 }
-#starmap .blueprint [data-part]{position:relative;background:color-mix(in srgb,var(--tone) 17%,#0c1521);color:var(--tone);border:1px solid var(--tone);opacity:1}
-#starmap .blueprint :is([data-part=bridge],[data-part=hub]){border:3px double var(--tone)}
-#starmap .blueprint button:is([aria-pressed=true],:enabled:hover){background:var(--ice);color:var(--ink)}
+#starmap .blueprint button{
+  position:absolute;min-height:0;height:25%;border:0;border-radius:0;clip-path:var(--hex);
+  opacity:1;padding:0;background:linear-gradient(145deg,#335268,#11263b);
+}
+#starmap .blueprint button:before{
+  content:'';position:absolute;inset:1px;clip-path:var(--hex);
+  background:linear-gradient(165deg,#102339,#091424);
+}
+#starmap .blueprint [data-open]{color:var(--tone);font:400 clamp(18px,4cqw,24px) var(--mono);background:color-mix(in srgb,var(--tone) 40%,#132941)}
+#starmap .blueprint [data-open]:before{
+  background:linear-gradient(155deg,color-mix(in srgb,var(--tone) 17%,#091727),#0a1728);
+}
+#starmap .blueprint [data-open] span{position:relative;pointer-events:none}
+#starmap .part{width:30px;height:30px;pointer-events:none}
+#starmap .palette button{justify-content:flex-start;gap:6px}
+#starmap .blueprint .part{position:absolute;top:0;left:50%;transform:translateX(-50%);width:auto;height:100%}
+#starmap .blueprint [data-part]{background:var(--tone)}
+#starmap .blueprint [data-open] .part{opacity:0}
+#starmap .blueprint button:is([aria-pressed=true],:focus-visible){background:white;color:var(--ink);outline:none}
+#starmap .blueprint button:is([aria-pressed=true],:focus-visible) .part{height:88%;top:6%;filter:brightness(1.35)}
+#starmap .blueprint button:is([aria-pressed=true],:focus-visible):before{background:var(--tone)}
+@media(hover:hover){
+  #starmap .blueprint [data-open]:hover .part{opacity:.82}
+  #starmap .blueprint [data-open]:hover span{opacity:0}
+  #starmap .blueprint [data-part]:enabled:hover{filter:brightness(1.32)}
+}
 #starmap .drawing .detail{min-height:4.5em}
 #starmap .palette{grid-area:palette;display:grid;gap:6px}
-#starmap .palette button{border-left:4px solid var(--tone);color:var(--tone)}
+#starmap .palette button{color:var(--tone);background:linear-gradient(105deg,color-mix(in srgb,var(--tone) 13%,#081725),#0a1727)}
 #starmap .palette [aria-pressed=true]{background:var(--tone);color:var(--ink)}
 #starmap .preview{grid-area:preview}
-#starmap .model{display:block;width:100%;height:auto;background:radial-gradient(#153149,#081423);border-radius:6px}
+#starmap .model{display:block;width:100%;height:auto;background:radial-gradient(#1a4657,#081423 72%);border:1px solid #88ceef35;border-radius:6px}
 #starmap .readings>div{display:flex;justify-content:space-between;gap:4px;color:var(--text);padding:10px 0;border-bottom:1px solid var(--rule)}
 #starmap .readings b{color:#f4fbff}
 #starmap .estimate{grid-area:foot;border-top:1px solid var(--rule);padding-top:12px}
@@ -203,8 +239,6 @@ const rules=`
   #starmap .readings{flex:auto}
   #starmap .readings>div{padding:4px 0}
   #starmap .drawing{gap:6px}
-  #starmap .blueprint{gap:3px}
-  #starmap .blueprint button{padding:0}
   #starmap .palette{grid-template-columns:repeat(3,1fr);gap:4px}
   #starmap .palette button{font-size:11px;padding:2px;gap:2px;justify-content:center}
   #starmap .palette .part{width:20px;height:20px}

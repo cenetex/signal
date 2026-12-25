@@ -1,3 +1,4 @@
+import { rank } from './classes.mjs';
 import { drawAtlas, portrait } from './atlas.mjs';
 import { count } from './station.mjs';
 import { openBuilder } from './shipbuilder.mjs';
@@ -63,13 +64,15 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   const back=button('',()=>pick(home.id),'back');
   back.dataset.home='';
   const sizes=el('div','sizes');
-  const wider=button('↓ Deeper',()=>zoom(level+1));
-  const closer=button('↑ Shallower',()=>zoom(level-1));
-  const legend=el('div','scale-key');
+  const wider=button('',()=>zoom(level+1));
+  const closer=button('',()=>zoom(level-1));
+  const legend=el('div','class-key');
   legend.setAttribute('aria-live','polite');
   wider.dataset.up='';
   closer.dataset.down='';
-  sizes.append(wider,legend,closer);
+  sizes.setAttribute('role','group');
+  sizes.setAttribute('aria-label','Preview routes');
+  sizes.append(closer,legend,wider);
   const watch=el('span','watch','Watch '+realm.turn+' · '+time(40-(realm.clock||0)%2400/60));
   watch.title='Flight time pauses on the map.';
   const status=el('div','identity');
@@ -89,11 +92,15 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     refresh();
     back.textContent='▷ '+home.name;
     back.title='Locate '+home.name;
+    closer.textContent='↑ '+rank(level-1);
+    wider.textContent=rank(level+1)+' ↓';
+    closer.title=level===1?'Tugs stay inside the system':'Preview '+rank(level-1)+' routes';
+    wider.title='Preview '+rank(level+1)+' routes';
     wider.disabled=!!voyage;
     closer.disabled=!!voyage || level===1;
     legend.dataset.level=String(level);
     host.classList.toggle('wide',level>1);
-    legend.replaceChildren(el('b','','L'+level+' · '+g.scaleName),el('div','',g.areaName));
+    legend.replaceChildren(el('b','',g.scaleName),el('div','',g.areaName));
     key.replaceChildren(...g.empires.map(e=>flag(e,e.name.split(' ')[0])));
     host.replaceChildren();
     pick(home.id);
@@ -155,7 +162,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       if(job.requires && job.requires!==job.hint) rail.append(el('div','caution',job.requires));
       if(job.line && !job.line.includes(job.requires || '—')) rail.append(note(job.line));
       if(depth+1<job.level && !job.hint.startsWith('Dock into')) rail.append(note('E · Dock into '+next+' to take command.'));
-      if(depth) rail.append(note('Q · Undock into the smaller ship.'));
+      if(depth) rail.append(note('Q · Undock to pilot your '+rank(depth-1)+'.'));
       rail.append(shipyard());
     }
     if(!voyage && local && level===routeLevel && realm.ships?.length) rail.append(lines());
@@ -168,8 +175,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       }
     } else if(level!==routeLevel) {
       rail.append(cap('Chart preview'),words(level>routeLevel?
-        'Build the next hull in flight. Press E at its bay to take command.':
-        'Undock with Q to surface one layer at a time.'));
+        'Build your '+rank(depth+1)+' at the orbital yard. Press E at its bay to take command.':
+        'Press Q to undock into your '+rank(depth-1)+'.'));
     } else if(local) {
       rail.append(cap('Departures · '+home.name));
       for(const id of s.links) rail.append(berth(id));
@@ -206,7 +213,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     }
     if(level>1 || !local || level!==routeLevel) {
       if(level>1) {
-        rail.append(cap('Scale '+level+' · '+g.scaleName),words(g.scaleName+' carry dozens to hundreds of '+g.passengerName+'. Dock through the central bay to change scale. Undock to return.'));
+        rail.append(cap(g.scaleName),words('Each hangar carries 48 '+g.passengerName+'. Dock to take command. Undock to return.'));
       }
       if(!local) rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
       if(!local || level!==routeLevel || voyage) {
@@ -362,7 +369,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       const bar=el('progress');
       bar.value=y.progress;
       bar.max=1;
-      bar.setAttribute('aria-label','Hull construction');
+      bar.setAttribute('aria-label','Ship construction');
       box.append(bar);
     }
     const s=localPort();
@@ -391,7 +398,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     const plans=y.orders.filter(o=>!o.starter && !o.reason && o.kind!=='cancel' && (depth || o.kind!=='warship'));
     if(plans.length){
       const custom=el('div','custom');
-      const select=choose('Build scale',plans.map(o=>o.kind),kind=>plans.find(o=>o.kind===kind).name);
+      const select=choose('Vessel class',plans.map(o=>o.kind),kind=>plans.find(o=>o.kind===kind).name);
       select.value=plans.find(p=>p.level===depth+1)?.kind??plans[0].kind;
       const design=button('Design ship',()=>openBuilder(dialog,realm,plans[select.selectedIndex],layout=>{
         expanded='build';
@@ -450,7 +457,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       box.append(line);
     }
     if(realm.ships?.some(ship=>ship.level===2) && level===1)
-      box.append(button('Warship routes · Deeper',()=>zoom(2),'back'));
+      box.append(button('Warship routes ↓',()=>zoom(2),'back'));
     return box;
   }
   function berth(id) {
@@ -496,6 +503,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
 const rules=`
 #starmap{
   --rule:#87a9c338;--text:#b5c9db;
+  --hex:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);
   width:min(98vw,1540px);height:min(96dvh,1040px);max-width:100vw;max-height:100dvh;
   padding:0;overflow:hidden;background:#060e1b;border-color:#425a71;touch-action:pan-x pan-y;
   grid-template-columns:minmax(0,1fr) clamp(344px,29vw,410px);grid-template-rows:auto minmax(0,1fr);
@@ -507,16 +515,22 @@ const rules=`
 #starmap h2{margin:0;color:#f4fbff}
 #starmap .mast{
   display:flex;align-items:center;gap:clamp(8px,1.35vw,20px);grid-column:1/-1;border-bottom:1px solid var(--rule);
-  padding:10px 16px;background:linear-gradient(90deg,#112033,#0b1524);white-space:nowrap
+  padding:10px 16px;background:linear-gradient(110deg,#183246,#0b1524 60%);white-space:nowrap
 }
 #starmap .mast h2{font:700 15px/1 var(--mono);text-transform:uppercase;letter-spacing:2.1px}
 #starmap .watch{color:var(--text)}
-#starmap .sizes{display:flex;align-items:center;justify-content:center;gap:10px;margin-inline:auto}
-#starmap .sizes button{padding:0 9px;color:var(--ice);font-weight:bold}
-#starmap .scale-key{text-align:center;line-height:1.4;min-width:116px}
-#starmap .scale-key div{font-size:11px;color:var(--text)}
-#starmap .scale-key div,#starmap .scale-key b,#starmap .mast .back{display:block;text-overflow:ellipsis;overflow:hidden;max-width:16vw}
-#starmap .scale-key b{color:var(--amber)}
+#starmap .sizes{display:flex;align-items:center;justify-content:center;gap:5px;margin-inline:auto;min-width:0}
+#starmap .sizes button{
+  padding:0 14px;color:var(--ice);font-weight:bold;min-width:0;display:block;
+  text-overflow:ellipsis;overflow:hidden;background:#15364a;border:0;
+  clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%);
+}
+#starmap .sizes button:is(:enabled:hover,:focus-visible){background:var(--ice);color:var(--ink)}
+#starmap .class-key{text-align:center;line-height:1.4;min-width:108px}
+#starmap .class-key b{letter-spacing:1px;text-transform:uppercase;text-shadow:0 0 16px #ffb8546b}
+#starmap .class-key div{font-size:11px;color:var(--text)}
+#starmap .class-key div,#starmap .class-key b,#starmap .mast .back{display:block;text-overflow:ellipsis;overflow:hidden;max-width:16vw}
+#starmap .class-key b{color:var(--amber)}
 #starmap .identity{margin-left:auto;display:flex;align-items:baseline;gap:12px}
 #starmap .resume{margin-left:auto;background:#193c40;border-color:#76d9cc80;color:var(--ice);font-weight:bold}
 #starmap .resume:hover{background:#285058}
@@ -530,7 +544,7 @@ const rules=`
 #starmap .wide [data-atlas] button[data-star]:is(:focus-visible,:hover,[aria-pressed=true]) span{max-width:none;z-index:3}
 #starmap .legend{display:flex;gap:6px 18px;justify-content:center;align-items:center;flex-wrap:wrap;padding:8px 10px 4px;border-top:1px solid var(--rule)}
 #starmap .caption{color:var(--text);padding:4px 10px 10px;text-align:center;font-size:11px}
-#starmap .rail{border-left:1px solid var(--rule);background:linear-gradient(142deg,#12253a,#0b1626 44%);padding:17px;display:flex;flex-direction:column;gap:9px}
+#starmap .rail{border-left:1px solid var(--rule);background:linear-gradient(152deg,#16334a,#0b1626 44%);padding:17px;display:flex;flex-direction:column;gap:9px}
 #starmap .rail>*{flex-shrink:0}
 #starmap .port,#starmap .lane-state{display:flex;align-items:center;justify-content:space-between}
 #starmap .lines{display:grid;gap:7px;border:1px solid #82eacd38;background:linear-gradient(110deg,#12393688,#0b1928);padding:12px;border-radius:8px}
@@ -540,7 +554,9 @@ const rules=`
 #starmap .lines button{background:#154342;color:var(--ice);min-height:33px}
 #starmap .lines .stop-line{background:transparent;color:var(--amber)}
 #starmap .port h2{font-size:28px;margin:3px 0 4px}
-#starmap .port-globe{width:84px;height:84px;display:block}
+#starmap .port-globe{
+  width:84px;height:84px;display:block;clip-path:var(--hex);background:radial-gradient(#19324b,#071321);
+}
 #starmap .pennant{font-weight:700;letter-spacing:.3px}
 #starmap .bearing{font:bold 11px/1.5 var(--mono);letter-spacing:1.3px;text-transform:uppercase;color:#8fc3dc;border-top:1px solid var(--rule);padding-top:13px;margin-top:4px}
 #starmap .detail{font:12px/1.5 var(--mono);color:var(--text)}
@@ -563,7 +579,7 @@ const rules=`
 #starmap .yard progress{width:100%;accent-color:var(--ice);height:9px}
 #starmap .bridge .bearing{border:0;margin:0;padding:0}
 #starmap .geology{display:flex;flex-wrap:wrap;gap:6px 13px;font:600 11px var(--mono);text-transform:uppercase}
-#starmap .geology span:before{content:'◆ ';font-size:10px}
+#starmap .geology span:before{content:'';display:inline-block;width:9px;height:10px;background:currentColor;clip-path:var(--hex);margin-right:4px}
 #starmap .bins{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px}
 #starmap .bins div{display:grid;gap:4px;text-align:center;padding:6px 1px;background:#061728;border-radius:4px;border-top:2px solid var(--mineral)}
 #starmap .bins b{font:700 17px var(--mono);color:var(--mineral)}
@@ -604,7 +620,8 @@ const rules=`
   #starmap .mast h2{font-size:12px;letter-spacing:1px}
   #starmap .mast .back{margin-right:auto;max-width:30vw}
   #starmap .sizes{order:1;flex-basis:100%;justify-content:space-between}
-  #starmap .scale-key div,#starmap .scale-key b{max-width:46vw}
+  #starmap .sizes button{padding-inline:12px;max-width:30vw}
+  #starmap .class-key div,#starmap .class-key b{max-width:35vw}
   #starmap .legend{font-size:10px;gap:4px 9px;padding:7px 2px}
   #starmap .caption{display:none}
   #starmap .rail{border-top:1px solid var(--rule);border-left:0;padding:12px 14px 18px;gap:6px}
@@ -619,6 +636,6 @@ const rules=`
   #starmap .identity,#starmap .caption,#starmap .mast h2{display:none}
   #starmap .mast{flex-wrap:nowrap}
   #starmap .sizes{order:0;flex:auto}
-  #starmap .scale-key div,#starmap .scale-key b,#starmap .mast .back{max-width:21vw}
+  #starmap .class-key div,#starmap .class-key b,#starmap .mast .back{max-width:21vw}
 }
 `;

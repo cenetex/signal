@@ -1,3 +1,4 @@
+import { hexPoint } from './hex.mjs';
 // Sector map. Geometry lives in the generator's 1000 × 660 coordinates.
 // The star field is baked once. Neither fog nor fleet positions touch it.
 const W=1000, H=660, tau=2*Math.PI;
@@ -24,10 +25,23 @@ function line(c,x1,y1,x2,y2,tone,width=1) {
   c.stroke();
 }
 
-function circle(c,x,y,r,color,width=1) {
+// Pointy hexes share the shipyard's odd-row projection. Keep the route
+// endpoints at their exact chart coordinates so lanes never cross a pin.
+const half=Math.sqrt(3)/2;
+function hex(c,x,y,r) {
+  const w=r*half;
   c.beginPath();
-  c.arc(x,y,r,0,tau);
-  c.strokeStyle=color;
+  c.moveTo(x,y-r);
+  c.lineTo(x+w,y-r/2);
+  c.lineTo(x+w,y+r/2);
+  c.lineTo(x,y+r);
+  c.lineTo(x-w,y+r/2);
+  c.lineTo(x-w,y-r/2);
+  c.closePath();
+}
+function ring(c,x,y,r,tone,width=1) {
+  hex(c,x,y,r);
+  c.strokeStyle=tone;
   c.lineWidth=width;
   c.stroke();
 }
@@ -66,14 +80,17 @@ function sky() {
     }
   }
   c.globalAlpha=1;
-  for(let x=0;x<=W;x+=100) {
-    line(c,x,0,x,H,'#729cce11');
-    for(let y=30;y<H;y+=100) {
-      line(c,x-3,y,x+3,y,'#91c8fc33');
-      line(c,x,y-3,x,y+3,'#91c8fc33');
+  const pitch=56;
+  for(let j=-7;j<=7;j++) for(let i=-10;i<=10;i++) {
+    const p=hexPoint(i,j);
+    const x=W/2+p.x*pitch, y=H/2+p.y*pitch;
+    ring(c,x,y,pitch/Math.sqrt(3),'#85c7ec12',.85);
+    if((i+2*j)%5===0){
+      hex(c,x,y,1.4);
+      c.fillStyle='#a5c8df59';
+      c.fill();
     }
   }
-  for(let y=30;y<H;y+=100) line(c,0,y,W,y,'#729cce11');
   return backdrop;
 }
 
@@ -82,7 +99,7 @@ function rgb(hex) {
   return [value>>16,(value>>8)&255,value&255];
 }
 
-// Small stepped globe with latitude bands and a three-tone terminator.
+// Hex relief globe with latitude bands and a three-tone terminator.
 // Features depend only on a surveyed star's ID and class.
 function planet(c,s) {
   const gas=s.type==='Gas', base=rgb(s.color);
@@ -97,9 +114,10 @@ function planet(c,s) {
     c.lineWidth=2;
     c.stroke();
   }
-  for(let j=-5;j<=5;j++) for(let i=-5;i<=5;i++) {
-    if(i*i+j*j>30) continue;
-    const x=(i-0.5)*step, y=(j-0.5)*step;
+  for(let j=-6;j<=6;j++) for(let i=-6;i<=6;i++) {
+    const p=hexPoint(i,j);
+    if(p.x*p.x+p.y*p.y>30) continue;
+    const x=p.x*step, y=p.y*step;
     const noise=Math.cos(i*1.43+s.id*3+j*0.86)+Math.sin(j*1.17-i*0.35);
     const side=i*0.7+j+noise*0.5;
     const tone=side<-3?1.15:side<1?0.86:side<3?0.53:0.29;
@@ -112,9 +130,16 @@ function planet(c,s) {
     if(gas && Math.cos(j*1.85+i*0.39)>0) rock=[255,207,160];
     const light=side<-4?37:3;
     c.fillStyle='rgb('+rock.map(v=>Math.min(255,Math.round(v*tone+light))).join(',')+')';
-    c.fillRect(x,y,step+0.1,step+0.1);
-    c.fillStyle='#06162a46';
-    c.fillRect(x,y+step-0.65,step,0.65);
+    const r=step/Math.sqrt(3);
+    hex(c,x,y,r+.12);
+    c.fill();
+    c.beginPath();
+    c.moveTo(x-step/2,y+r/2);
+    c.lineTo(x,y+r);
+    c.lineTo(x+step/2,y+r/2);
+    c.strokeStyle='#06162a5c';
+    c.lineWidth=.45;
+    c.stroke();
   }
   if(gas) {
     c.beginPath();
@@ -152,11 +177,13 @@ function bearing(c,x,y,angle,color) {
 }
 
 function frame(c,s,tone,r) {
-  for(const i of [-1,1]) for(const j of [-1,1]) {
-    const x=s.x+i*r, y=s.y+j*r;
-    line(c,x,y,x-i*9,y,tone,2.4);
-    line(c,x,y,x,y-j*9,tone,2.4);
-  }
+  c.save();
+  c.shadowColor=tone;
+  c.shadowBlur=8;
+  c.setLineDash([r*.55,r*.45]);
+  c.lineDashOffset=r*.275;
+  ring(c,s.x,s.y,r,tone,2.8);
+  c.restore();
 }
 
 function centre(g) {
@@ -172,7 +199,7 @@ function centre(g) {
 function echo(c,s) {
   halo(c,s.x,s.y,44,'#85caff',0.64);
   for(const [x,y] of [[0,15],[15,0],[6,6],[6,-6]]) line(c,s.x-x,s.y-y,s.x+x,s.y+y,'#e1f9ff',1.6);
-  circle(c,s.x,s.y,4,'white',4);
+  ring(c,s.x,s.y,4,'white',4);
 }
 
 function lanes(c,g,path) {
@@ -214,28 +241,28 @@ function system(c,g,s,selected) {
   const color=s.known===1?'#b7deff':g.empires[s.owner].color;
   const nearby=g.stars[g.location].links.includes(s.id);
   c.fillStyle=ink;
-  c.beginPath();
-  c.arc(s.x,s.y,21,0,tau);
+  hex(c,s.x,s.y,23);
   c.fill();
   if(s.known===1) echo(c,s);
   else planet(c,s);
   if(s.stale || s.known===1) c.setLineDash([3,4]);
-  circle(c,s.x,s.y,21,color,s.owner===0?1.4:2.6);
+  ring(c,s.x,s.y,23,color,s.owner===0?1.4:2.6);
   c.setLineDash([]);
-  if(nearby) circle(c,s.x,s.y,26,ice,1.6);
-  if(s.id===selected) frame(c,s,amber,31);
+  if(nearby) ring(c,s.x,s.y,28,ice,1.6);
+  if(s.id===selected) frame(c,s,amber,34);
   if(s.id===g.location) {
-    circle(c,s.x,s.y,26,ice,2.2);
+    ring(c,s.x,s.y,28,ice,2.2);
     bearing(c,s.x-38,s.y,0,ice);
   }
   if(s.known===2 && s.relic) {
     c.save();
     c.translate(s.x-22,s.y-22);
-    c.rotate(Math.PI/4);
-    c.fillStyle=amber;
-    c.fillRect(-5,-5,10,10);
+    hex(c,0,0,6);
     c.fillStyle=ink;
-    c.fillRect(-2,-2,4,4);
+    c.fill();
+    c.strokeStyle=amber;
+    c.lineWidth=2.5;
+    c.stroke();
     c.restore();
   }
 }
@@ -261,16 +288,21 @@ const rules=`
 }
 [data-atlas] button[data-star] b {
   position:absolute;top:11%;right:3%;width:34%;height:34%;display:grid;place-items:center;
-  font:bold clamp(12px,1.8cqw,20px)/1 system-ui;color:var(--flag);border-radius:50%;background:#070e1e;
+  font:bold clamp(12px,1.8cqw,20px)/1 system-ui;color:var(--flag);clip-path:var(--hex);background:#070e1e;
 }
 @media(prefers-reduced-motion:no-preference){
   @keyframes whisper{0%,100%{opacity:.4;transform:scale(.65)}50%{opacity:1;transform:scale(1)}}
   [data-atlas] [data-rumour]::before{content:'';position:absolute;inset:20%;background:radial-gradient(white,#93daff55,transparent 70%);animation:whisper 2.8s infinite}
 }
 [data-atlas] button[data-star]:is(:focus-visible,:hover) {
-  z-index:2;outline:1px solid #d4fffaad;outline-offset:-1px;
-  box-shadow:inset 0 0 16px #a1fbff36,0 0 14px #9fe7ff31;color:white;
+  z-index:2;outline:none;color:white;
 }
+[data-atlas] button[data-star]:is(:focus-visible,:hover)::after {
+  content:'';position:absolute;inset:0 6%;clip-path:var(--hex);pointer-events:none;
+  background:radial-gradient(transparent 45%,#8deaff55 65%,#c6fffd 75%);
+}
+[data-atlas] button[data-star][aria-pressed=true] span {background:#2c2017}
+
 `;
 
 export function drawAtlas(host,g,selected,path,onPick,shipments=[]) {
@@ -329,7 +361,7 @@ export function drawAtlas(host,g,selected,path,onPick,shipments=[]) {
     const detail=s.known===1?[s.name,'Rumour']:[s.name,empire.name,s.type];
     if(s.known===2 && s.relic) detail.push('Relic');
     if(s.known===2 && s.ships) detail.push(s.ships+' ships');
-    if(s.id===g.location) detail.push('Your tug');
+    if(s.id===g.location) detail.push('Your location');
     if(s.stale) detail.push('Stale report');
     else if(s.known===2) detail.push(s.patrol?'Patrolled':'Unpatrolled',s.danger+'% ambush risk');
     for(const r of shipments) if(r.from===s.id || r.to===s.id) detail.push(r.captain+' · '+r.status);

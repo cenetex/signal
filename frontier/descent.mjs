@@ -1,3 +1,4 @@
+import { rank, migrateName } from './classes.mjs'
 import { hullProgress, inventory, shortage } from './yards.mjs'
 import { blueprint } from './parts.mjs'
 import { levelOf } from './materials.mjs'
@@ -8,7 +9,7 @@ import { foundation } from './ports.mjs'
 import { makeField, bay, missionKind } from './range.mjs'
 
 export const active=g=>g?.helms?.at(-1)
-export const rank=n=>['Tug','Carrier','Warship','Citadel','Ark','Crownship'][n] || 'Tier '+n
+export { rank }
 export const layer=g=>active(g)?.level||0
 const star=g=>g.stars[g.location]
 const seedAt=(g,n)=>(g.seed^Math.imul(g.location+1,1619)^Math.imul(n,104729))>>>0
@@ -28,13 +29,16 @@ export function registerFleet(g){
       capacity:ship?.capacity??48,color:g.empires[g.faction].color,owner:g.faction})
   }
   for(const ship of g.ships||[]){
+    migrateName(ship)
     ship.layout??=blueprint(ship)
     ship.modules=ship.layout.map(t=>t.kind)
   }
   for(const {ship} of old){
+    migrateName(ship)
     const own=g.ships?.find(h=>h.id===ship.id)
     if(own) Object.assign(ship,{layout:own.layout,modules:own.modules,capacity:own.capacity})
   }
+  migrateName(g.voyage)
   if(g.voyage?.owned) g.voyage.layout??=g.ships?.find(h=>h.id===g.voyage.owned)?.layout
   for(const s of g.stars) if(s.yard) inventory(g,s)
   // Preserve prior flight service as labour. No old counters create minerals.
@@ -87,7 +91,9 @@ function vessel(g,n) {
   const waiting=local.hangars?.[n]?.ship
   if(waiting && (!own || own.id===waiting.id)){
     const {level,id,owned,name,flag,color,capacity,loaded}=waiting
-    return {level,id,owned,name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules,layout:own?.layout??waiting.layout}
+    const label={name}
+    migrateName(label)
+    return {level,id,owned,name:label.name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules,layout:own?.layout??waiting.layout}
   }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
@@ -123,6 +129,7 @@ function board(g,ship){
   if(saved){
     delete local.hangars[ship.level]
     if(field.ship.id!==ship.id) Object.assign(field.ship,ship)
+    field.ship.name=ship.name
     field.ship.layout=ship.layout
     field.ship.modules=ship.modules
     field.ship.capacity=ship.capacity

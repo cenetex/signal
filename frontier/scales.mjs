@@ -1,11 +1,11 @@
+import { fleetName, domain } from './classes.mjs'
 // Base-32 addresses, least significant sector first. Omit the unbounded
 // chain of leading zeroes. Looking at a parent never constructs its children.
 import { society, pulse } from './society.mjs'
 import { galaxy, rng, placeName, habitatAt, populateRegion, regionalLayout } from './galaxy.mjs'
 
 export const WATCH=2400
-const sizes=['Tugs','Carriers','Warships','Citadels','Arks','Crownships']
-export const scaleName=n=>sizes[n]||'Tier '+n+' vessels'
+export const scaleName=fleetName
 export const passengers=n=>scaleName(n-1).toLowerCase()
 const normalize=address=>address.replace(/0+$/,'')
 function hash(seed,key){
@@ -52,10 +52,10 @@ export function scale(g,level) {
     Object.assign(s,port,{address,name:entry?.name??port.name,color:entry?.color??port.color,
       specialty:entry?.specialty??port.specialty,known:visited?2:1,stock:entry?.stock??8,ships:entry?.ships??0,
       owner:entry?.owner??port.owner,danger:entry?.danger??port.danger,patrol:entry?.patrol??port.patrol,
-      type:level===2?'Sector':level===3?'Cluster':'Region '+(level-1),relic:entry?.relic??!!port.relic})
+      type:domain(level),relic:entry?.relic??!!port.relic})
   }
   return {...g,level,location,stars,fleets:[],scaleName:scaleName(level),passengerName:passengers(level),
-    areaName:stars[0].name+' · '+(level===2?'Sectors':level===3?'Clusters':'Scale '+level)}
+    areaName:stars[0].name+' '+domain(level)}
 }
 
 // Count crossings of the same global watch boundary as live play. A jump

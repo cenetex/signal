@@ -1,4 +1,4 @@
-import { assembly, drawStation } from './assembly.mjs';
+import { assembly, drawStation, stamp } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
 import { capital, dockHull } from './capital.mjs';
@@ -290,8 +290,16 @@ function station(c, s, home, now, layout) {
   arc(c,color+'77',0.75,intake);
   c.setLineDash([]);
   c.scale(s.r/60,s.r/60);
-  if(home && layout?.length) drawStation(c,layout,176,color);
-  else miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
+  if(home && layout?.length) drawStation(c,layout,176,color,now);
+  else {
+    miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
+    // Leave the throat clear for a tow. Relays light up six outer pods.
+    for(let i=0;i<6;i++){
+      const a=i*TAU/6;
+      const kind=s.online?(i%2?'workshop':'hangar'):'frame';
+      c.drawImage(stamp(kind),55*Math.cos(a)-16,55*Math.sin(a)-16,32,32);
+    }
+  }
   if (s.online) {
     c.rotate(-now*0.35);
     arc(c, '#082330', 3, 24);
@@ -324,6 +332,13 @@ function salvage(c, site, now) {
     c.setLineDash([]);
   }
   miniature(c,'gantry'+level+haven,v=>outpost(v,level,haven),144,4);
+  if(level) {
+    // The founder's beacon, repair dock and market come online in order.
+    const side=haven?-1:1;
+    c.drawImage(stamp('hub'),-16,-16,32,32);
+    if(level>=2) c.drawImage(stamp('slipway'),side*28-16,-16,32,32);
+    if(level>=3) c.drawImage(stamp('cargo'),-side*28-16,-16,32,32);
+  }
   const phase = (now*0.8)%1;
   if (!level) {
     lamp(c,0,0,1.5+Math.max(0,Math.cos(now*3))*2,site.discovered ? lilac : '#f25935');
@@ -672,7 +687,7 @@ function welder(v){
 // Reuse the same full-scale sprites as the passage. Progress only moves
 // the travelling crane and its cut line, never the sprite cache key.
 export function slipway(c,yard,t){
-  const ready=yard.stage==='moored', dread=yard.level===2;
+  const ready=yard.stage==='moored', dread=yard.level>=2;
   const plan=yard.layout?.length?assembly(yard.layout,yard.color):null;
   const image=plan?.image ?? (dread?warshipImage(yard):carrierImage(yard));
   const span=dread?420:320+(yard.capacity===192?42:yard.capacity===96?22:0);

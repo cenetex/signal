@@ -362,11 +362,13 @@ test('a carrier can build a shuttle and snap a forge to the bridge', async ({pag
 test('mobile yard can commission a twin-drive ship starting with the bridge', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   await startCarrier(page);
-  await page.getByLabel('Build scale').selectOption('warship');
+  await page.getByLabel('Vessel class').selectOption('warship');
   await page.locator('[data-design]').click();
   await page.getByRole('button',{name:'Bridge only'}).click();
   await expect(page.locator('[data-apply]')).toBeDisabled();
   await expect(page.locator('[data-snap="1,1"]')).toBeDisabled();
+  await expect(page.locator('[data-snap="-1,1"]')).toBeEnabled();
+  await expect(page.locator('[data-snap][data-open]')).toHaveCount(6);
   for(const [kind,at] of [['hangar','-1,0'],['drive','-2,0'],['frame','1,0'],['drive','-1,1']]){
     await page.locator('[data-fit="'+kind+'"]').click();
     await page.locator('[data-snap="'+at+'"]').click();

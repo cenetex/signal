@@ -1,25 +1,38 @@
 // A deck is a set of edge-connected units. Project each solid once, then
 // stamp it into the same plan in the editor, the slipway and free flight.
 import { model, project } from './cel.mjs'
+import { hexPoint, adjacent } from './hex.mjs'
 
 const sides=[-1,1]
-function unit(v,kind){
-  if(kind==='hub'){
-    // Open pressure ring with four raised docking towers.
-    for(let x=-9;x<=9;x++) for(let y=-9;y<=9;y++){
-      const r=x*x+y*y
-      if(r<16||r>90) continue
-      v.box(x,y,-2,x,y,1,'slate')
-      v.set(x,y,2,r<29?'teal':r<65?'hull':'steel')
-      if(Math.min(Math.abs(x),Math.abs(y))<2){
-        v.box(x,y,2,x,y,4,'blue')
-        if(r<56) v.set(x,y,5,'mint')
+// Every skin uses the same six planar facets. Step the cubic walls inward
+// towards the vertices. Limit raised details at the deck edge so the
+// camera tilt never projects a loose voxel into an adjacent module.
+const root3=Math.sqrt(3), pitch=24, radius=pitch/root3
+const facets=[0,1,2,3,4,5]
+const inset=(x,y)=>Math.max(Math.abs(x),Math.abs(x)/2+Math.abs(y)*root3/2)
+function unit(raw,kind){
+  const v={
+    set(x,y,z,tone){
+      if(inset(x+.34*z,.94*y-.36*z)<9.5) raw.set(x,y,z,tone)
+    },
+    box(x1,y1,z1,x2,y2,z2,tone){
+      for(let z=z1;z<=z2;z++) for(let y=y1;y<=y2;y++)
+        for(let x=x1;x<=x2;x++) this.set(x,y,z,tone)
+    }
+  }
+  for(let x=-9;x<=9;x++) for(let y=-11;y<=11;y++){
+    const d=inset(x,.94*y)
+    if(d>9.5 || (kind==='hub' && d<4)) continue
+    v.box(x,y,-2,x,y,0,d>8?'slate':'ink')
+    if(kind==='hub'){
+      v.box(x,y,1,x,y,2,d<5?'teal':d<7?'hull':'steel')
+      if((Math.abs(y)<=1||Math.abs(Math.abs(x)*root3-Math.abs(y))<1.7) && d>5){
+        v.box(x,y,3,x,y,4,'blue')
+        if(d<7) v.set(x,y,5,'mint')
       }
     }
-    return
   }
-  v.box(-7,-6,-2,7,6,0,'ink')
-  v.box(-6,-7,-1,6,7,0,'slate')
+  if(kind==='hub') return
   if(kind==='bridge'){
     for(let y=-7;y<=7;y++){
       const x=8-Math.floor(Math.abs(y)*.68)
@@ -163,11 +176,51 @@ function sheet(w,h){
   c.translate(w/2,h/2)
   return c
 }
-const pitch=22, scale=8
+// Raked side plates meet at the pointed vertices. Each edge has a dark
+// hatch until a matching neighbour supplies the lock and its power line.
+const rim=['#7b92ad','#465b74','#344765','#576c89','#d5e7ec','#a8bcd1']
+const stripe={drive:'#41cfff','drive+':'#bd83ff',hangar:'#ffbb3b',cargo:'#ffe077',
+  bridge:'#74ffdf',mining:'#4dd3be',battery:'#ff5775',refinery:'#ff8139',
+  hub:'#7ff6ff',workshop:'#f77746',drill:'#ffaa43',slipway:'#54a9ff'}
+function hex(c,a,tone){
+  c.fillStyle=tone
+  c.beginPath()
+  for(const i of facets){
+    const t=Math.PI/3*i
+    c.lineTo(Math.sin(t)*a*2/root3,Math.cos(t)*a*2/root3)
+  }
+  c.closePath()
+  c.fill()
+}
+function bezel(c,kind){
+  hex(c,11.91,'#050c1a')
+  hex(c,11.52,'#192840')
+  for(const i of facets){
+    c.save()
+    c.rotate(i*Math.PI/3)
+    c.fillStyle=rim[i]
+    c.beginPath()
+    c.moveTo(11.32,-6.36)
+    c.lineTo(11.32,6.36)
+    c.lineTo(9.57,5.39)
+    c.lineTo(9.57,-5.39)
+    c.closePath()
+    c.fill()
+    bar(c,10.6,0,1.9,5.6,'#0b162b')
+    bar(c,10.65,0,.68,4.05,stripe[kind]||'#a2b4cb')
+    for(const d of sides){
+      bar(c,10.34,4.8*d,.63,1.3,'#202941')
+      bar(c,10.34,4.65*d,.54,.45,'#e5e6db')
+    }
+    c.restore()
+  }
+}
 export function stamp(kind){
   if(!stamps.has(kind)){
-    const c=sheet(24*scale,24*scale)
-    project(c,model(v=>unit(v,kind)),0,scale)
+    const c=sheet(224,224)
+    c.scale(112/radius,112/radius)
+    bezel(c,kind)
+    project(c,model(v=>unit(v,kind)),0,1)
     stamps.set(kind,c.canvas)
   }
   return stamps.get(kind)
@@ -176,55 +229,102 @@ function bar(c,x,y,w,h,tone){
   c.fillStyle=tone
   c.fillRect(x-w/2,y-h/2,w,h)
 }
-function collar(c,x,y,across,color){
+function collar(c,x,y,angle,color){
   c.save()
   c.translate(x,y)
-  if(across) c.rotate(Math.PI/2)
-  bar(c,0,0,15,11,'#061327')
-  bar(c,0,0,15,8,'#526685')
-  bar(c,0,0,15,5,'#293852')
+  c.rotate(angle)
+  bar(c,0,0,6.1,7.4,'#061327')
+  bar(c,0,0,5.8,6,'#364665')
   for(const d of sides){
-    bar(c,d*2,0,1.5,9,'#a2b6c6')
-    bar(c,0,d*3,2,1,color)
+    bar(c,1.95*d,0,1.12,7,'#9eb5c6')
+    bar(c,0,2.1*d,3,1.18,color)
+    bar(c,0,2.1*d,1.3,.55,'#fffdf8')
   }
+  bar(c,0,0,5.4,2,'#0f213a')
+  bar(c,0,0,5.4,.74,color)
   c.restore()
 }
 
-// Cache a handful of complete plans. Editing one cell, including dragging
-// an existing unit, reuses every voxel stamp. Manifest changes are live.
+// Store only the current capital ships, nearby stations and editor plans.
+// Each stamp is shared across liveries. The large public decks have a
+// lower sampling rate so the fleet atlas stays small on mobile.
 export function assembly(layout,color='#83eee3'){
   const key=color+layout.map(p=>p.kind+':'+p.x+','+p.y).join('|')
-  if(plans.has(key)) return plans.get(key)
-  const xs=layout.map(p=>p.x), ys=layout.map(p=>p.y)
+  const hit=plans.get(key)
+  if(hit){
+    plans.delete(key)
+    plans.set(key,hit)
+    return hit
+  }
+  const offsets=layout.map(p=>hexPoint(p.x,p.y))
+  const xs=offsets.map(p=>p.x), ys=offsets.map(p=>p.y)
   const left=Math.min(...xs), right=Math.max(...xs)
   const top=Math.min(...ys), bottom=Math.max(...ys)
-  const w=(right-left)*pitch+24, h=(bottom-top)*pitch+24
-  const c=sheet(w*scale,h*scale)
-  c.scale(scale,scale)
-  const cells=layout.map(p=>({
-    x:(p.x-(left+right)/2)*pitch,y:(p.y-(top+bottom)/2)*pitch,kind:p.kind
+  const w=(right-left+1)*pitch, h=(bottom-top)*pitch+2*radius
+  const scale=w>200||h>160?4:8
+  const c=sheet(Math.ceil(w*scale),Math.ceil(h*scale))
+  c.scale(c.canvas.width/w,c.canvas.height/h)
+  const cells=offsets.map((p,i)=>({
+    x:(p.x-(left+right)/2)*pitch,y:(p.y-(top+bottom)/2)*pitch,kind:layout[i].kind
   }))
-  const drives=[], decks=[]
+  const drives=[], decks=[], links=[], lights=[]
   for(const p of cells){
     const {x,y,kind}=p
-    if(cells.some(q=>q.y===y && q.x===x-pitch)) collar(c,x-pitch/2,y,false,color)
-    if(cells.some(q=>q.x===x && q.y===y-pitch)) collar(c,x,y-pitch/2,true,color)
+    c.drawImage(stamp(kind),x-radius,y-radius,2*radius,2*radius)
+    if(kind==='bridge'||kind==='hub'){
+      c.save()
+      c.translate(x,y)
+      for(const i of facets){
+        bar(c,10.6,0,1.27,5.45,color)
+        c.rotate(Math.PI/3)
+      }
+      c.restore()
+    }
     if(kind==='drive'||kind==='drive+') drives.push(p)
     if(kind==='hangar'||kind==='hangar+') decks.push(p)
+    if(stripe[kind]) lights.push(p)
   }
-  for(const {x,y,kind} of cells){
-    c.drawImage(stamp(kind),x-12,y-12,24,24)
-    if(kind==='bridge') bar(c,x-2,y-2.5,1.4,5,color)
+  // A pair can be joined along any of the six edges. Draw a shared collar
+  // exactly once, never across a diagonal that only looks close.
+  for(let i=0;i<cells.length;i++) for(let j=0;j<i;j++){
+    if(!adjacent(layout[i],layout[j])) continue
+    const a=cells[i], b=cells[j]
+    const x=(a.x+b.x)/2, y=(a.y+b.y)/2
+    collar(c,x,y,Math.atan2(b.y-a.y,b.x-a.x),color)
+    links.push({x,y})
   }
-  const result={image:c.canvas,w,h,drives,decks,hub:cells.find(p=>p.kind==='hub')}
-  if(plans.size>=6) plans.delete(plans.keys().next().value)
+  const result={image:c.canvas,w,h,drives,decks,lights,links,hub:cells.find(p=>p.kind==='hub')}
+  if(plans.size>=9) plans.delete(plans.keys().next().value)
   plans.set(key,result)
   return result
 }
 
+// Local lights follow the cell they belong to. No animation allocates a
+// new plan or changes the sprite cache.
+function runningLights(c,plan,t){
+  for(const {kind,x,y} of plan.lights){
+    const phase=t*4+x*.15+y*.41
+    const tone=stripe[kind]
+    const size=.72+.25*Math.sin(phase)
+    if(kind==='refinery'||kind==='workshop'){
+      bar(c,x+4*Math.cos(phase),y,2.5,.7,'#fff7b5')
+    }else if(kind==='slipway'){
+      bar(c,x-2.3,y-2+Math.sin(phase)*5,1.5,1.5,'#ceffff')
+    }else if(kind==='drill'){
+      bar(c,x+4*Math.sin(phase),y-1,.95,4,tone)
+    }else{
+      bar(c,x,y-11.9,size*2,size,tone)
+    }
+  }
+  for(const {x,y} of plan.links){
+    if(Math.sin(t*4+x*.1+y*.05)>.6) bar(c,x,y,.8,.8,'#deffff')
+  }
+}
+
 export function drawAssembly(c,layout,width,color,ship,t=0){
   if(!layout?.length) return
-  const {image,w,h,drives,decks}=assembly(layout,color)
+  const plan=assembly(layout,color)
+  const {image,w,h,drives,decks}=plan
   const size=width/Math.max(w,h/.72)
   c.save()
   c.scale(size,size)
@@ -243,6 +343,7 @@ export function drawAssembly(c,layout,width,color,ship,t=0){
     }
   }
   c.drawImage(image,-w/2,-h/2,w,h)
+  if(ship) runningLights(c,plan,t)
   if(ship && decks.length){
     const cols=Math.ceil(Math.sqrt(ship.capacity*2/decks.length))
     const rows=Math.ceil(ship.capacity/cols/decks.length)
@@ -259,9 +360,15 @@ export function drawAssembly(c,layout,width,color,ship,t=0){
 
 // The intake, rather than the centre of the bounding box, is the point a
 // pilot flies through. Even a one-sided arm leaves the beacon on the hub.
-export function drawStation(c,layout,span,color){
-  const {image,w,h,hub}=assembly(layout,color)
+export function drawStation(c,layout,span,color,t=0){
+  const plan=assembly(layout,color)
+  const {image,w,h,hub}=plan
   const x=hub?.x??0, y=hub?.y??0
   const scale=span/Math.max(w+2*Math.abs(x),h+2*Math.abs(y))
-  c.drawImage(image,(-w/2-x)*scale,(-h/2-y)*scale,w*scale,h*scale)
+  c.save()
+  c.scale(scale,scale)
+  c.translate(-x,-y)
+  c.drawImage(image,-w/2,-h/2,w,h)
+  runningLights(c,plan,t)
+  c.restore()
 }

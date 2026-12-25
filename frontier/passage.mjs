@@ -1,3 +1,4 @@
+import { rank } from './classes.mjs'
 // A sailing belongs to an edge and a clock slot. Opening the chart or
 // cancelling a berth never rerolls the manifest or the reception.
 import { available, withdraw, payable } from './materials.mjs'
@@ -23,7 +24,7 @@ export function sailing(g,to,p) {
   const loaded=Math.min(capacity,seats+Math.round((home.stock+next.stock)/2))
   const flag=home.owner||next.owner
   const reason=g.voyage?'Already booked':p.respawn?'Await recovery':p.tow?'Deliver or release the tow first':''
-  return {name:names[size+3*(to%2)]+(g.level>1?' '+g.level:''),level:g.level,capacity,loaded,seed,depart,flag,
+  return {name:names[size+3*(to%2)]+(g.level>1?' · '+rank(g.level):''),level:g.level,capacity,loaded,seed,depart,flag,
     color:g.empires[flag].color,reason,seconds:Math.ceil((depart-clock)/60)}
 }
 
@@ -38,7 +39,7 @@ export function charter(g,to,p,level,command,chart=scale(g,level)) {
   const ticket=sailing(chart,to,p)
   if(ticket.reason || !command) return ticket
   const ship=g.ships?.find(s=>s.id===command.id && s.level===level)
-  if(!ship) return {reason:'No ship at this scale'}
+  if(!ship) return {reason:'No ship of this class'}
   const mineral=command.mineral||'ferrite'
   const freight=command.freight?cargoLimit(g,ship,mineral):0
   const loaded=Math.max(1,Math.round(ship.capacity*ticket.loaded/ticket.capacity))

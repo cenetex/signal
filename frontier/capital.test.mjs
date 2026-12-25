@@ -6,23 +6,22 @@ import { convoy } from './leviathan.mjs'
 import { capital, dockHull } from './capital.mjs'
 
 test('capital flight paints one adjacent bay and reuses station tiles across a moving view',()=>{
-  let canvases=0, depth=0, bays=0, plated=0, open=0, pulses=0
+  let canvases=0, depth=0, plated=0, open=0, pulses=0
   const noop=()=>{}
   const context=canvas=>new Proxy({
     canvas,globalAlpha:1,
     save(){depth++},restore(){depth--},
     createRadialGradient(){return {addColorStop:noop}},
-    arc(x,y,r){
-      if(!canvas.width && r===29) open++
+    arc(x,y,r,start){
+      if(!canvas.width && r===29 && start===0) open++
       if(!canvas.width && r>=33 && r<=63) pulses++
     },
     drawImage(image,...args){
       assert.ok(image.width && image.height)
       assert.ok(args.every(Number.isFinite))
-      if(args.length===4 && args[2]===850) bays++
       if(args.length===8){
-        assert.equal(args[2]/image.width,args[6]/850)
-        plated=args[6]
+        assert.ok(args[6]>0 && args[6]<=850)
+        plated=args[2]/image.width
       }
     }
   },{get:(obj,key)=>obj[key]??noop})
@@ -51,7 +50,7 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       field.parent.level++
       capital(c,camera,2,field)
       assert.equal(canvases,warm)
-      assert.equal(bays,1+2*level)
+      assert.equal(open,1+2*level)
       assert.equal(depth,0)
     }
     for(const level of [1,2,4]){
@@ -63,7 +62,7 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       const warm=canvases
       for(const progress of [.125,.25,.5,.875,1]){
         dockHull(c,{...cradle,progress},progress*10)
-        assert.equal(plated,850*progress)
+        assert.equal(plated,progress)
       }
       assert.equal(open,rings)
       dockHull(c,{...cradle,building:false},12)
@@ -100,7 +99,15 @@ test('capital flight paints one adjacent bay and reuses station tiles across a m
       .map((kind,i)=>({kind,x:i%3,y:Math.floor(i/3)}))
     capital(c,camera,1,field)
     const station=assembly(camera.station,'#85ffe0')
-    assert.deepEqual(station.hub,{kind:'hub',x:-22,y:-11})
+    assert.deepEqual(station.hub,{kind:'hub',x:-24,y:-6*Math.sqrt(3)})
+    const petals=[[0,0],[-1,0],[1,0],[-1,-1],[0,-1],[-1,1],[0,1]]
+      .map(([x,y],i)=>({x,y,kind:i?'frame':'hub'}))
+    const hex=assembly(petals)
+    assert.equal(hex.links.length,12)
+    assert.equal(hex.links.filter(p=>Math.abs(Math.hypot(p.x,p.y)-12)<1e-6).length,6)
+    assert.equal(hex.w,72)
+    const long=assembly(Array.from({length:15},(_,x)=>({x,y:0,kind:'frame'})))
+    assert.equal(long.image.width,long.w*4)
     const docked=canvases
     capital(c,camera,2,field)
     assert.equal(canvases,docked)

@@ -1,3 +1,4 @@
+import { rank } from './classes.mjs'
 import { blueprint, billOf, copyLayout, performanceOf, checkLayout } from './parts.mjs'
 import { count } from './station.mjs'
 
@@ -12,7 +13,6 @@ const recipes={frame:{plate:2},motor:{plate:1,coil:1},controller:{coil:1,wafer:1
 const bin=24
 const home=g=>g.stars[g.location]
 const rate=(g,s)=>count(s,'slipway')+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel)
-const rank=n=>['Tug','Carrier','Warship','Citadel','Ark','Crownship'][n]||'Tier '+n
 const kindFor=n=>n===1?'carrier':n===2?'warship':'tier-'+n
 const nextLevel=g=>1+(g.ships||[]).reduce((n,s)=>Math.max(n,s.level),0)
 const derelict=(g,s)=>!g.address && s.id===0 && !g.ships?.length

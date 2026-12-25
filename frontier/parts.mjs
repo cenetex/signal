@@ -1,3 +1,4 @@
+import { hexPoint, adjacent } from './hex.mjs'
 // All coordinates are local to the bridge. The bow points right.
 export const components=[
   {kind:'bridge',name:'Bridge',benefit:'Command centre',cost:{frame:1,controller:1},mass:.34},
@@ -53,9 +54,11 @@ export function checkLayout(layout,station=false){
     grid.add(x+10*y)
   }
   if(!kinds.has(anchor)) return 'Add the '+anchor
-  const queue=[0]
+  const queue=[layout.find(p=>p.kind===anchor)]
   grid.delete(0)
-  for(const p of queue) for(const d of [-1,1,-10,10]) if(grid.delete(p+d)) queue.push(p+d)
+  for(const a of queue) for(const b of layout){
+    if(adjacent(a,b) && grid.delete(b.x+10*b.y)) queue.push(b)
+  }
   if(grid.size) return 'Connect every part edge to edge'
   if(station){
     for(const key of ['slipway','workshop','drill']) if(!kinds.has(key)) return 'Add a '+key
@@ -101,7 +104,8 @@ export function performanceOf(layout){
   for(const {kind,x,y} of layout){
     const m=byKind.get(kind).mass
     mass+=m
-    moment+=m*(x*x+y*y)
+    const point=hexPoint(x,y)
+    moment+=m*(point.x**2+point.y**2)
     if(kind==='drive') drives++
     if(kind==='drive+') boost=1.45
     if(kind==='hangar') capacity+=48

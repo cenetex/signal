@@ -175,3 +175,30 @@ button:disabled{opacity:.55;cursor:default}
 @media(max-height:490px){
   #hatches,:is(.commanding,.expedition) #hatches{top:60px;left:var(--pad);bottom:auto;right:auto}
 }
+
+/* Echo the edges of the shipyard grid in the flight instruments. */
+.brand small{max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#channel i,#hatches kbd{clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);border-radius:0}
+#channel i{width:10px;height:11px}
+#instruments{background:linear-gradient(100deg,#07121f4d,#07121fde 25% 75%,#07121f4d);padding:8px 15px;clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)}
+#hatches kbd{display:grid;place-items:center;background:#91ffdf30;color:inherit;border:0;font-weight:700;width:20px;height:23px;padding:0}
+#hatches #undock kbd{background:#ffbc7230}
+#hatches button{background:linear-gradient(110deg,#12293ce8,#061423ee);border-color:#7fcad455;min-height:40px}
+#hatches .moored{box-shadow:inset 0 -2px #91ffdf;border-color:#8af0c9aa}
+#surfaceClass{color:#ecf7ff}
+#transmission:not(:empty){background:#050f1ed9;padding:10px 24px;clip-path:polygon(12px 0,calc(100% - 12px) 0,100% 50%,calc(100% - 12px) 100%,12px 100%,0 50%)}
+@media(min-width:861px) and (pointer:fine){
+  #hatches{flex-direction:column;align-items:stretch;min-width:190px}
+  #hatches button{justify-content:flex-start}
+}
+@media(max-width:860px),(pointer:coarse){
+  #hatches kbd,#surfaceClass{display:none}
+  #instruments{padding:0;clip-path:none;background:none}
+  .brand small{max-width:148px}
+  #hatches,:is(.commanding,.expedition) #hatches{top:calc(max(22px,env(safe-area-inset-top)) + 96px)}
+  #hatches button{min-height:34px}
+  .commanding #route{display:none}
+}
+@media(max-height:550px){
+  #hatches,:is(.commanding,.expedition) #hatches{top:58px;left:auto;right:var(--pad)}
+}

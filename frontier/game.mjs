@@ -86,6 +86,7 @@ function hatch(out=false) {
   if(!out && b.building) {
     const job=projectView(realm);
     const needsLine=job.requires && field()?.mission==='patrol' && !convoy(realm);
+    if(!realm.stars[realm.location].yard?.job && realm.ships?.length) return plot();
     announce(job.label+' · '+(needsLine?job.requires:job.hint),4400);
     return;
   }
@@ -107,7 +108,7 @@ function hatch(out=false) {
   release();
   impulse=null;
   redrawAt=0;
-  announce(out?'Undocked · '+helm().name:'Captain · '+after.ship.name);
+  announce(out?'↑ Undocked · '+rank(layer(realm)):'↓ Command transferred · '+after.ship.name);
   save();
 }
 $('latch').onclick=()=>hatch();
@@ -579,7 +580,7 @@ function menu(name="ship") {
 $('pilot').value = read('callsign') || 'Kestrel';
 $('fitting').onclick = $('menu').onclick = $('crew').onclick = () => menu('ship');
 $('route').onclick = $('channel').onclick = () => {
-  if(cruising() && realm.stars[realm.location].yard?.job) plot();
+  if(cruising() && (field()||realm.stars[realm.location].yard?.job)) plot();
   else menu('routes');
 };
 $('close').onclick = $('resume').onclick = () => panel.close();
@@ -812,8 +813,12 @@ function hud(now,guide) {
   $('undock').hidden=!f;
   if(cruising() && !voyage()){
     const b=dock(realm);
-    const label=seeking?'Cancel':inReach(ship,b)?'Dock':'Target';
-    text('bayLabel',b.building?projectView(realm).label:label+' · '+rank(b.level));
+    const label=seeking?'Cancel':inReach(ship,b)?'↓ Dock':'↓ Target';
+    const job=b.building?projectView(realm):null;
+    const build=job && (job.progress>0||job.need?job.label:'Build · '+job.name);
+    text('bayLabel',build||label+' · '+rank(b.level));
+    text('surfaceClass',f?rank(f.level-1):'');
+    $('latch').classList.toggle('moored',!b.building && inReach(ship,b));
     $('latch').setAttribute('aria-pressed',String(seeking));
   }
   const station = world.stations[world.stage+1];
@@ -885,7 +890,7 @@ function hud(now,guide) {
   document.body.classList.toggle('passenger',!!voyage());
   if(f && !voyage()){
     text('routeLabel','STAR MAP');
-    text('progress','D'+f.level);
+    text('progress',f.ship.loaded+' / '+f.ship.capacity);
   } else if(here?.yard?.job && !voyage()) {
     const y=yardView(realm);
     text('routeLabel','ORBITAL YARD');
@@ -896,7 +901,7 @@ function hud(now,guide) {
       text('quote',y.lines[0]+' · Next shift in '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s');
     }
   }
-  if(f) text('sectorName',here.name.toUpperCase()+' · DEPTH '+f.level);
+  if(f) text('sectorName',here.name.toUpperCase()+' · '+rank(f.level).toUpperCase());
   else if(here) text('sectorName',here.name.toUpperCase()+' · '+realm.empires[realm.faction].symbol+' '+(realm.leader?'COMMAND':'W'+realm.turn));
   else text('sectorName','BROKEN CORRIDOR');
   if (panel.open) { chart($('largeChart'),true); equipment(); stations(); }
@@ -1073,7 +1078,9 @@ function changeFrame(now,view) {
   const end=capitalZoom(view)*(b.level===1?200/544:224/850);
   const scene={...view,field:outer?{...outer,ship:child}:null,dock:b,
     x:p.x+(b.x-p.x)*u,y:p.y+(b.y-p.y)*u,zoom:zoom*(1-u)+end*u};
-  const blend=clamp((t-.62)/.38,0,1);
+  // The smaller craft sinks into the bay. Anchored hex outlines recede
+  // through the same perspective in reverse when the pilot undocks.
+  const blend=clamp((t-.58)/.42,0,1);
   if(blend && !transfer.deck){
     const ship=helm();
     paint(ctx,world,pilot,{...view,x:ship.x,y:ship.y,zoom:capitalZoom(view)},now/1000);
@@ -1086,6 +1093,20 @@ function changeFrame(now,view) {
     ctx.drawImage(transfer.deck,0,0,view.width,view.height);
     ctx.restore();
   }
+  ctx.save();
+  ctx.translate(view.width/2+(b.x-scene.x)*scene.zoom,view.height/2+(b.y-scene.y)*scene.zoom);
+  ctx.strokeStyle=out?'#ffc274':'#91ffdf';
+  ctx.lineWidth=1.5;
+  for(let i=0;i<3;i++){
+    const phase=(u+i*.27)%1;
+    const r=24+phase**2*Math.min(view.width,view.height)*.52;
+    ctx.globalAlpha=Math.sin(t*Math.PI)*Math.sin(phase*Math.PI)*.45;
+    ctx.beginPath();
+    for(let k=0;k<6;k++) ctx.lineTo(r*Math.sin(k*Math.PI/3),r*Math.cos(k*Math.PI/3));
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.restore();
   return true;
 }
 const capitalZoom=({width:w,height:h})=>clamp(Math.min(w/1560,h/910),.4,1.4);

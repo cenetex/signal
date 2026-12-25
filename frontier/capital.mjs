@@ -1,9 +1,7 @@
 // Free flight at capital scale. Everything is in the active ship's metres.
 // The little mining ports, berths and shuttles on a deck are scenery.
-import { carrierImage } from './leviathan.mjs'
-import { warshipImage } from './armada.mjs'
+import { fleetLayout } from './leviathan.mjs'
 import { model, project } from './cel.mjs'
-import { ring } from './harbours.mjs'
 import { tug } from './hulls.mjs'
 import { voxel } from './voxel.mjs'
 import { assembly, drawAssembly, drawStation } from './assembly.mjs'
@@ -41,8 +39,7 @@ function light(c,x,y,r,tone){
   block(c,x,y,r*1.4,r,'#fffee2')
 }
 
-// Only the three station floor plans and the constituent modules go into
-// this atlas. Flag colours, traffic, cargo and animation stay off the key.
+// Small craft and construction rails use a separate, fixed-size atlas.
 const atlas=new Map()
 function tile(key,size,build){
   if(atlas.has(key)) return atlas.get(key)
@@ -55,113 +52,26 @@ function tile(key,size,build){
   atlas.set(key,image)
   return image
 }
-function portRing(c,x,y,d){
-  const image=tile('ring',132,g=>project(g,model(v=>ring(v,true,true)),-.28,3.6))
-  c.drawImage(image,x-d/2,y-d/2,d,d)
+// Orbital facilities share the same hub, connectors and equipment as
+// player designs. Their profiles stay distinct at a distant zoom.
+const hub={x:0,y:0,kind:'hub'}
+const facilities={
+  station:[hub,{x:-1,y:0,kind:'slipway'},{x:1,y:0,kind:'drill'},{x:0,y:1,kind:'workshop'}],
+  mine:[hub,{x:-1,y:0,kind:'cargo'},{x:1,y:0,kind:'drill'},
+    {x:0,y:-1,kind:'mining'},{x:0,y:1,kind:'mining'}],
+  refinery:[hub,{x:-1,y:0,kind:'refinery'},{x:1,y:0,kind:'refinery'},
+    {x:0,y:-1,kind:'workshop'},{x:-1,y:1,kind:'workshop'},
+    {x:-1,y:-1,kind:'cargo'},{x:0,y:1,kind:'cargo'}]
 }
-
-// The industrial wedges are separate pressurized blocks. Each has a
-// peripheral mining port and two terraced habitation towers.
-function wedge(v){
-  for(const sign of sides){
-    for(let j=0;j<5;j++){
-      const y=(j+2)*sign, top=5-Math.abs(j-2)
-      v.box(-6,y,-1,5,y,1,'slate')
-      v.box(-4,y,2,2,y,top,'steel')
-      v.set(-3,y,top+1,'hull')
-      v.set(2,y,top+1,'ink')
-      v.set(4,y,2,j%2?'gold':'copper')
-    }
-    v.box(-7,sign*5,0,-6,sign*5,4,'blue')
-    v.set(-6,sign*5,5,'mint')
-  }
-  v.box(-7,-1,0,7,1,2,'ink')
-  v.box(-6,0,3,4,0,3,'teal')
-  v.box(5,-2,-1,7,2,1,'slate')
-}
-
-function wheel(c){
-  circle(c,132,54,ink)
-  circle(c,132,45,steel)
-  circle(c,131,37,slate)
-  circle(c,152,2,ice)
-  const tower=tile('district',76,g=>project(g,model(wedge),0,3.6))
-  for(let i=0;i<16;i++){
-    c.save()
-    c.rotate(tau*i/16)
-    if(i%2===0){
-      plate(c,93,0,76,18,steel)
-      block(c,93,0,70,7,ink)
-      block(c,93,0,70,2,mint)
-      c.drawImage(tower,90,-38,76,76)
-      portRing(c,167,0,46)
-    }else{
-      plate(c,127,0,38,33,silver)
-      for(let k=-2;k<=2;k++){
-        plate(c,133,k*6,42-3*Math.abs(k),5,k===0?amber:slate,1)
-        block(c,141,k*6,4,2,ice)
-      }
-    }
-    c.restore()
-  }
-}
-
-function industrial(c,mine){
-  const trim=mine?amber:'#8eafff'
-  for(const s of sides){
-    plate(c,s*104,0,103,78,steel,10)
-    for(const d of sides){
-      const x=s*109,y=d*82
-      plate(c,x,y,40,118,silver)
-      if(mine){
-        // Open truss, bucket line and paired ore bins.
-        block(c,x,y,31,112,ink)
-        for(let i=-3;i<=3;i++){
-          plate(c,x+(i%2?6:-6),y+i*14,19,12,i%2?amber:'#cb562c',2)
-          block(c,x,y+i*14,38,2,steel)
-        }
-        portRing(c,x,d*140,65)
-      } else {
-        // Stacks of square superconducting fins around a narrow hot core.
-        for(let i=0;i<7;i++){
-          const yy=d*(47+i*13)
-          plate(c,x,yy,86-i*4,10,slate)
-          block(c,x,yy,76-i*4,3,trim)
-        }
-        plate(c,x,y,12,114,steel)
-        block(c,x,y,5,108,ice)
-        light(c,x,d*146,7,ice)
-      }
-    }
-    portRing(c,s*131,0,76)
-    for(let j=-3;j<=3;j++) plate(c,j*15,s*88,11,44-j*j*2,j%2?steel:trim,3)
-  }
-}
-function stationTile(kind){
-  return tile(kind,400,c=>{
-    if(kind==='station') wheel(c)
-    else industrial(c,kind==='mine')
-    circle(c,69,32,ink)
-    circle(c,69,26,steel)
-    for(let i=0;i<12;i++){
-      const a=i*tau/12
-      circle(c,68,20,i%3?shell:'#cb6a38',a+.025,a+.48)
-      circle(c,69,8,slate,a+.07,a+.45)
-      circle(c,69,2,ice,a+.09,a+.36)
-    }
-    circle(c,53,7,ink)
-    circle(c,50,2,mint)
-  })
-}
-function port(c,p,t,level,tick,layout){
+function port(c,p,t,level,tick,camera){
   const color=p.color||mint
+  const exchange=p.kind==='station'
+  const plan=exchange&&camera.station?.length?camera.station:facilities[p.kind]
   c.save()
   c.translate(p.x,p.y)
   c.scale(p.r/200,p.r/200)
-  if(p.kind==='station' && layout?.length){
-    circle(c,200,2,color+'70')
-    drawStation(c,layout,432,color)
-  }else c.drawImage(stationTile(p.kind),-200,-200,400,400)
+  for(let i=0;i<6;i++) circle(c,200,2,color+'70',i*tau/6+.04,(i+1)*tau/6-.04)
+  drawStation(c,plan,432,exchange?camera.house?.color||color:color,t)
   for(let i=0;i<4;i++){
     const a=i*tau/4+t*.27
     circle(c,43,3,color,a,a+.98)
@@ -255,44 +165,20 @@ function jet(c,x,y,len,w,t){
   }
 }
 // Draw the same hull through an approach, latch and change of frame.
-// The passage painters own the large cached images and their palettes.
+// Construction reveals the very same plan the captain takes into flight.
 function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
-  const carrier=s.level===1
+  const layout=fleetLayout(s)
   c.save()
   c.translate(s.x,s.y)
   c.rotate(s.angle||0)
-  if(s.layout?.length && !s.building){
-    drawAssembly(c,s.layout,width,s.color,s,t)
-  }else{
-    const plan=s.layout?.length?assembly(s.layout,s.color):null
-    const image=plan?.image ?? (carrier?carrierImage(s):warshipImage(s))
-    const span=plan?width*Math.min(1,.72*plan.w/plan.h):width
-    const height=span*image.height/image.width
-    if(docking && s.building){
-      construction(c,image,span,height,Math.max(0,Math.min(1,s.progress||0)),t)
-      c.restore()
-      return
-    }
-    const strength=s.boost ? .65 : s.thrust ? .31 : .065
-    for(let i=-1;i<=1;i++)
-      jet(c,-width*.46,i*width*.036,width*strength,width*(s.boost ? .042 : .03),t)
-    if(!docking && (s.braking||s.reverse))
-      for(const side of sides) jet(c,width*.44,side*width*.045,-33,5,t)
-    c.drawImage(image,-width/2,-height/2,width,height)
-    // One dot per occupied berth, in exactly the order used during travel.
-    const cols=s.capacity===192?16:s.capacity===96?12:8
-    const u=width/(carrier?2*(cols*21+444):1700)
-    const occupied=Math.min(s.loaded||0,s.capacity)
-    for(let i=0;i<occupied;i++){
-      const sign=i%2?1:-1
-      const col=Math.floor(i/2)%cols,row=Math.floor(i/(2*cols))
-      const x=carrier?(col-(cols-1)/2)*42:(col%2?1:-1)*(60+Math.floor(col/2)*50)
-      const y=sign*(carrier?75+row*30:62+row*30)
-      block(c,x*u,y*u,25*u,10*u,i%6?silver:amber)
-      block(c,(x-10)*u,y*u,4*u,14*u,ice)
-    }
-    for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
+  if(docking && s.building){
+    const {image,w,h}=assembly(layout,s.color)
+    const span=width*Math.min(1,.72*w/h)
+    construction(c,image,span,span*h/w,Math.max(0,Math.min(1,s.progress||0)),t)
+    c.restore()
+    return
   }
+  drawAssembly(c,layout,width,s.color,s,t)
   if(!docking){
     for(let i=0;i<cargo;i++){
       const x=(i-(cargo-1)/2)*7
@@ -358,7 +244,26 @@ export function capital(ctx,camera,now,field){
   const dx=camera.width/(2*camera.zoom),dy=camera.height/(2*camera.zoom)
   const visible=(p,r)=>Math.abs(p.x-camera.x)<=dx+r && Math.abs(p.y-camera.y)<=dy+r
   ctx.save()
-  for(const p of field.ports) if(visible(p,p.r)) port(ctx,p,now,level,field.tick,camera.station)
+  // Distant service lamps pulse along the actual mine-to-exchange routes.
+  // They end at the two intake rings so active convoys stay legible.
+  const exchange=field.ports[0]
+  for(const p of field.ports){
+    if(p===exchange || p.kind==='station') continue
+    const dx=exchange.x-p.x, dy=exchange.y-p.y
+    const dist=Math.hypot(dx,dy)
+    const free=dist-exchange.r-p.r
+    if(free<=0) continue
+    ctx.save()
+    ctx.globalAlpha*=.24
+    const count=Math.ceil(free/50)
+    for(let i=0;i<count;i++){
+      const f=(p.r+free*((i+(now*1.2)%1)/count))/dist
+      const x=p.x+dx*f,y=p.y+dy*f
+      if(visible({x,y},5)) block(ctx,x,y,4,4,p.color||mint)
+    }
+    ctx.restore()
+  }
+  for(const p of field.ports) if(visible(p,p.r*1.1)) port(ctx,p,now,level,field.tick,camera)
   if(parent && parent.level===level+1 && visible(parent,510)) dockHull(ctx,parent,now)
   for(let i=0;i<field.rocks.length;i++){
     const a=field.rocks[i]

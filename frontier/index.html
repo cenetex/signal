@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#070e19">
-<title>Signal · The Broken Corridor</title>
+<title>Signal · Starfall</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine. E to dock into the next vessel. Q to undock."></canvas>
 <header>
-  <div class="brand"><svg width="40" height="38" viewBox="0 0 40 38" fill="none" stroke="currentColor" stroke-width="2.8"><path d="M4 25V13m7 19V6m7 32V0m7 31V7m7 18V13" stroke-dasharray="15 8 20" transform="rotate(24 19 19)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
+  <div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 2 36 11V29L20 38 4 29V11Z" opacity=".5"/><path d="M11 16V24M17 11V29M23 11V29M29 16V24" stroke-width="3.5" transform="rotate(25 20 20)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
     <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
     <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
@@ -19,7 +19,7 @@
     <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
   </div>
   <nav>
-    <button id="starsButton" aria-label="Open star map">STARS <span>X</span></button>
+    <button id="starsButton" aria-label="Open star map">MAP <span>X</span></button>
     <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
     <button id="sound" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/><path id="slash" d="M3 3l18 18"/></svg></button>
     <button id="menu" aria-label="Flight manual and settings"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
@@ -34,8 +34,8 @@
 </section>
 <button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
 <div id="hatches" hidden>
+  <button id="undock" hidden><kbd>Q</kbd><span>↑ Undock</span><span id="surfaceClass"></span></button>
   <button id="latch"><kbd>E</kbd><span id="bayLabel">Dock</span></button>
-  <button id="undock" hidden><kbd>Q</kbd>Undock</button>
 </div>
 <div id="controls"><kbd>A D</kbd> <span id="helmVerb">Turn</span> <span class="throttle"><kbd>W</kbd> Thrust <kbd>SHIFT</kbd> Boost <kbd>S</kbd> Brake / Rev</span> <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
 <div id="touch">
@@ -50,7 +50,7 @@
 </div>
 <dialog id="starmap" aria-label="Star map"></dialog>
 <dialog id="panel">
-  <div class="row"><strong>SIGNAL &nbsp; / &nbsp; BROKEN CORRIDOR</strong><button id="close" aria-label="Resume flight">×</button></div>
+  <div class="row"><strong>SIGNAL &nbsp; · &nbsp; STARFALL</strong><button id="close" aria-label="Resume flight">×</button></div>
   <div class="channels">
     <button id="shipTab">Ship</button>
     <button id="routesTab">Routes</button>
@@ -81,7 +81,7 @@
   <h2 id="briefing">Bring the corridor back.</h2>
   <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
-  <p>In solo flight, press <b>E</b> to target a bay. Fly into the mint ring to take command one layer deeper. Press <b>Q</b> to undock one layer at a time. The star map previews other depths.</p>
+  <p>In solo flight, <b>E</b> targets the next ship. Fly into its lit bay to take command. <b>Q</b> undocks the smaller craft. Your ship’s class sets its place in the fleet. Open the orbital yard to assemble ships and ports from hexes.</p>
   <p>Press X for the star map. Book a carrier, then press Space near the port to board. At a hostile drop, aim left or right with A or D. Hold Space to fire. The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>

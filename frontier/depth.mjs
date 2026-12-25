@@ -1,6 +1,7 @@
 // The mine is an intake on the rim of a much deeper station. These two
 // layers have no bodies, contacts or collision shapes in the flight model.
 import { warshipImage } from './armada.mjs'
+import { stamp } from './assembly.mjs'
 
 const shadow='#070f1d', flank='#101c30', deck='#23344b', steel='#354961'
 const brass='#715244', amber='#ffb36d', ice='#87dce9'
@@ -30,71 +31,36 @@ function plate(c,x,y,w,h,z,color){
 function refinery(){
   const c=image(1080,960)
   c.translate(960,480)
-  // Two opposing docks share one deep freight channel. Beyond the
-  // hangars each end fans out into stacks of residential terraces.
-  for(const side of sides){
-    const x=-468
-    plate(c,x,205*side,192,488,18,flank)
-    for(let i=0;i<7;i++){
-      const y=side*(184+40*i)
-      for(const bank of sides){
-        const u=x+bank*(101+24*(i%3))
-        plate(c,u,y,202,38,6,i%2?deck:steel)
-        block(c,u,y,192,12,shadow)
-        for(let k=0;k<38;k++) if((i+3*k)%7<3)
-          block(c,u-92+k*5,y,3,2,k%3?ice:amber)
+  // Hexagonal districts flank a freight lane. Leave a clear central
+  // channel beneath the tugs and two berths for moving crane heads.
+  const pitch=64, row=pitch*Math.sqrt(3)/2
+  for(const sign of sides){
+    for(let n=0;n<7;n++){
+      const y=sign*(88+n*row)
+      const start=[0,1,2,3,4,5,5][n]
+      const end=[12,12,10,9,9,8,7][n]
+      for(let i=start;i<=end;i++){
+        const x=-122-(i+(n%2)*.5)*pitch
+        const kind=!n&&i%3===0?'refinery':
+          i===start?'drill':i===end?'slipway':
+          ['workshop','frame','hangar','cargo','hub'][(i*3+n)%5]
+        c.drawImage(stamp(kind),x-37,y-37,74,74)
       }
     }
-    plate(c,-245,side*167,116,180,14,flank)
-    for(let i=0;i<5;i++){
-      const y=side*(166+i*25)
-      plate(c,-237,y,142-i*13,21,5,i===3?brass:deck)
-      block(c,-253,y,60,4,shadow)
-      block(c,-240,y,17,2,ice)
-    }
-  }
-  block(c,-482,0,928,124,shadow)
-  for(const side of sides) {
-    block(c,-480,side*21,935,3,'#46758c')
-    block(c,-480,side*34,935,13,deck)
-    block(c,-480,side*33,935,6,flank)
-    for(let i=0;i<13;i++){
-      const x=-122-i*64
-      const h=i<2?48+i*20:92+20*(i%3)
-      const y=side*(45+h/2)
-      plate(c,x,y,60,h,7,i%4?deck:steel)
-      // Alternate dark launch wells, vent blocks and copper smelters.
-      if(i%3===0){
-        plate(c,x,y,38,h-10,5,brass)
-        for(let n=-2;n<=2;n++) block(c,x,y+n*7,32,4,shadow)
-      }else if(i%3===1){
-        block(c,x,y,46,h-14,shadow)
-        for(let j=-1;j<=1;j++){
-          block(c,x+j*14,y-side*4,11,h-30,flank)
-          block(c,x+j*14,y-side*(h/2-11),8,3,ice)
-        }
-      }else{
-        for(let j=0;j<7;j++) plate(c,x,y+(j-3)*10,40,7,3,steel)
-      }
-      for(const k of sides){
-        plate(c,x+k*26,side*38,6,26,3,steel)
-        block(c,x+k*26,side*26,3,3,amber)
-      }
-    }
+    block(c,-487,sign*36,904,10,deck)
+    block(c,-487,sign*29,904,3,steel)
+    for(let i=0;i<=12;i++) block(c,-122-i*pitch,sign*23,11,2,i%3?ice:amber)
   }
   for(let i=0;i<4;i++){
     const x=-224-i*222
-    plate(c,x,0,28,128,10,deck)
-    block(c,x,0,15,110,shadow)
-    for(let j=-5;j<=5;j++) block(c,x,9*j,13,4,j===0?brass:steel)
+    plate(c,x,0,24,102,9,deck)
+    for(let j=-4;j<=4;j++) block(c,x,9*j,12,4,j===0?brass:steel)
   }
-  // Stepped pressure collar under the playable mining ring.
-  for(let i=0;i<32;i++){
-    const angle=i*Math.PI/16
-    const x=4*Math.round(20*Math.cos(angle)), y=4*Math.round(20*Math.sin(angle))
-    plate(c,x,y,29,29,6,i%4?deck:steel)
-    if(i%2===0) block(c,x,y,10,5,i%4?flank:brass)
-  }
+  c.drawImage(stamp('hub'),-98,-98,196,196)
+  // Dim the same tiles under the flight plane, leaving activity lights
+  // on the top pass legible even at low zoom.
+  c.globalCompositeOperation='source-atop'
+  block(c,-420,0,1080,960,'#07172ab6')
   return c.canvas
 }
 
@@ -104,10 +70,11 @@ let port, distant
 function silhouette(level){
   if(distant?.level===level) return distant.image
   const hull=warshipImage({level,capacity:96,flag:3,color:'#65cfff'})
-  const c=image(1360,608)
-  c.drawImage(hull,0,0,1360,608)
+  const span=Math.ceil(1360*hull.height/hull.width)
+  const c=image(1360,span)
+  c.drawImage(hull,0,0,1360,span)
   c.globalCompositeOperation='source-atop'
-  block(c,680,304,1360,608,'#07172ad1')
+  block(c,680,span/2,1360,span,'#07172abc')
   distant={level,image:c.canvas}
   return c.canvas
 }
@@ -125,13 +92,14 @@ function crossing(c,camera,t,level,seed){
   c.rotate(-.29)
   c.scale(span/1700,span/1700)
   c.globalAlpha=.82
-  c.drawImage(silhouette(level+2),-850,-380,1700,760)
+  const hull=silhouette(level+2), rim=850*hull.height/hull.width
+  c.drawImage(hull,-850,-rim,1700,2*rim)
   for(const side of sides){
     // Tiny formations trace the upper and lower rims. Keep highlights
     // cooler than the active docking cues on the flight plane.
     for(let i=0;i<6;i++) {
       const u=((i*268+t*22)%1608-804)*side
-      const v=side*(370+11*Math.sin(i*4))
+      const v=side*(rim+11*Math.sin(i*4))
       block(c,u,v,12,4,'#578696')
       block(c,u+side*6,v,3,3,ice)
       block(c,u-side*15,v,20,2,'#63b3df55')
@@ -179,7 +147,7 @@ function activity(c,industry,t){
   const progress=Math.min(1,Math.max(0,industry.progress||0))
   for(const side of sides){
     for(let i=0;i<13;i+=3){
-      const x=-122-i*64, y=side*(i===0?69:91)
+      const x=-122-i*64, y=side*88
       for(let j=-2;j<=2;j++){
         c.globalAlpha=live?.76+.16*Math.sin(t*4+i+j):.65
         block(c,x,y+j*7,30,3,live?(j%2?'#ffa345':'#ffe999'):flank)
@@ -222,7 +190,7 @@ function district(c,camera,t,region){
         plate(c,u-8,v+s*(h+wing)/2,20,wing,6,'#532638')
         block(c,u-8,v+s*(h*.5+wing),20,3,'#e56f54')
       }
-      plate(c,u,v,38,h,10,'#39223a')
+      c.drawImage(stamp(i?'battery':'bridge'),u-h/2,v-h/2,h,h)
       block(c,u-7,v,7,h*.77,'#913c43')
     }
     for(const s of sides){
@@ -235,21 +203,16 @@ function district(c,camera,t,region){
       c.save()
       c.translate(42*i-437,((i*73)%186)-93)
       c.rotate(i*2.33+t*.006)
-      plate(c,0,0,88-i*3,25,7,deck)
-      block(c,17,0,6,25,brass)
+      const r=42-i
+      c.drawImage(stamp(i%3?'frame':'workshop'),-r,-r,2*r,2*r)
       if(i%4===0) block(c,-14,0,8,5,amber)
       c.restore()
     }
   }else if(kind==='industrial'){
-    for(let row=0;row<3;row++){
-      const v=row*66-95
-      plate(c,20,v,880,57,9,flank)
-      for(let i=0;i<20;i++){
-        const u=43*i-380
-        plate(c,u,v,36,49,5,steel)
-        block(c,u,v,26,33,shadow)
-        block(c,u,v,20,29,(i+row)%3===0?'#fe984d':brass)
-        for(let k=-1;k<=1;k++) block(c,u,v+k*9,23,4,flank)
+    for(let row=-1;row<=1;row++){
+      for(let i=0;i<16;i++){
+        const x=58*(i-8+Math.abs(row)*.5), y=row*50
+        c.drawImage(stamp((i+row)%3?'cargo':'refinery'),x-33.5,y-33.5,67,67)
       }
     }
   }else if(kind==='occupied'){
@@ -268,8 +231,10 @@ function district(c,camera,t,region){
   }else{
     // Sparse survey pylons on the edge of settled space.
     for(const u of [-250,225]){
-      plate(c,u,0,14,153,4,steel)
-      for(let i=-2;i<=2;i++) plate(c,u+i*14,16+i*i*7,12,14,3,deck)
+      for(let j=-2;j<=2;j++){
+        const x=u+18*(j&1)
+        c.drawImage(stamp(j?'frame':'hub'),x-19,j*31-19,38,38)
+      }
       block(c,u,-75,6,6,ice)
     }
   }

@@ -144,8 +144,11 @@ Void goblins consume scrap. Each nest owes the dragon a core every eight watches
 
 ## Snap construction in the solo campaign
 
-Open the star map with X. At the local orbital yard, **Design ship** opens a 7 × 5 grid for a new commission. Choose **Bridge only** to start from scratch. Select a component, then a marked edge to attach it. Select an installed component to move it. Every piece must connect to the centre through shared edges. Undo, reset and cancel leave inventory untouched.
+Open the star map with X. At the local orbital yard, **Design ship** opens a 7 × 5 hex grid for a new commission. Choose **Bridge only** to start from scratch. Select a component, then a marked edge to attach it. Select an installed component to move it. All six edges accept connections. Every piece must have a continuous path back to the centre. Undo, reset and cancel leave inventory untouched.
 
 A ship needs a bridge, a drive and at least one hangar. Each hangar carries 48 vessels, up to 192. Extra drives increase thrust. Keep heavy parts near the bridge to turn faster. A frame makes a light connector. Build orders can wait for material deliveries. To **Rebuild** your current ship, return to the exchange, unload cargo and bring the materials for new parts. Moving parts is free. Removal recovers partial salvage.
 
 Use **Design station** at any settled port. Keep at least one drill, workshop and slipway attached to the hub. Each extra drill adds a primary ore lot per watch. Every workshop runs a shuttle cycle using real mine stock once a shuttle is installed. Extra slipways add one unit of work to each stage per shift. Up to four of each facility can operate at a port.
+
+
+Class determines where each ship flies. Dock a tug inside a carrier, then take that carrier into a warship. Press E to target the larger ship. At the bay, command transfers to its bridge. Q launches the smaller craft again. Distant classes remain scenery until you reach them. Moving parts changes the ship’s handling without changing its class.
