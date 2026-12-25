@@ -1,117 +1,235 @@
-// One ore lot becomes two plates, one drive section, then one fitted section.
-// Inventory stays with the port. A commissioned vessel follows its pilot.
-const plans = {
-  carrier: {name:'Carrier',level:1,capacity:48,lots:2,cost:2},
-  liner:   {name:'Liner',level:1,capacity:96,lots:4,cost:4},
-  warship: {name:'Warship',level:2,capacity:48,lots:8,cost:6}
-}
-const bin = 24
-const home = g=>g.stars[g.location]
-const initial = (g,s)=>({ore:!g.address && s.id===0?1:0,plates:0,sections:0,crew:0,job:null})
-const yard = (g,s)=>s.yard??=initial(g,s)
-const price = s=>s.ore>=2?1:2
-const rate = (g,s)=>1+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel)
-const remaining = (y,p)=>Math.max(0,p.lots-y.job.fitted-y.sections-y.plates/2)
-const inventory = y=>y.ore+' ore · '+y.plates+' plates · '+y.sections+(y.sections===1?' section':' sections')
-const fee = s=>price(s)===1?'1 supply':'2 supplies'
+import { defaultModules } from './modules.mjs'
 
-// Painting the slipway never needs the order list or localized strings.
+// A port owns all loose stock. Fitted parts travel with its one hull in the
+// slipway. Both pilot deliveries and automated watches use these recipes.
+const parts=['frame','motor','controller']
+const fitting=[...parts,'gas','jewel']
+const ore=['ferrite','copper','silica']
+const products=['plate','coil','wafer']
+const goods=[...ore,...products,...fitting]
+const recipes={frame:{plate:2},motor:{plate:1,coil:1},controller:{coil:1,wafer:1}}
+const bin=24
+const home=g=>g.stars[g.location]
+const rate=(g,s)=>1+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel)
+const rank=n=>['Tug','Carrier','Warship','Citadel','Ark','Crownship'][n]||'Tier '+n
+const kindFor=n=>n===1?'carrier':n===2?'warship':'tier-'+n
+const nextLevel=g=>1+(g.ships||[]).reduce((n,s)=>Math.max(n,s.level),0)
+const derelict=(g,s)=>!g.address && s.id===0 && !g.ships?.length
+const installed={frame:2,motor:2,controller:2}
+const empty=()=>({frame:0,motor:0,controller:0,gas:0,jewel:0})
+
+function plan(kind){
+  const level=kind==='carrier'||kind==='liner'?1:kind==='warship'?2:Number(kind.slice(5))
+  const blocks=kind==='liner'?3:level===1?2:Math.min(12,level+2)
+  return {kind,level,name:kind==='liner'?'Liner':rank(level),
+    capacity:kind==='liner'||level>2?96:48,
+    bill:{frame:blocks+1,motor:blocks,controller:blocks,gas:level>=3?Math.min(4,level-2):0,jewel:Number(level>=4)}}
+}
+
+// Old sections already represent two plates. Move them into frames once,
+// preserving ore, raw plates, owner and in-progress shifts across upgrades.
+function normalize(y={}){
+  if(y.version===2) return y
+  const old=y.job
+  const yard={version:2,crew:y.crew??0,job:null}
+  for(const k of goods) yard[k]=y[k]??0
+  yard.ferrite+=y.ore??0
+  yard.plate+=y.plates??0
+  yard.frame+=(y.sections??0)+(old?.fitted??0)
+  if(old) yard.job={...old,level:plan(old.kind).level,starter:false,fitted:empty()}
+  return yard
+}
+
+export function inventory(g,s=home(g)){
+  return s.yard=normalize(s.yard)
+}
+
+export function deposit(g,s,key,count=1){
+  if(!goods.includes(key) || !Number.isSafeInteger(count) || count<1) return 0
+  const y=inventory(g,s)
+  const accepted=Math.max(0,Math.min(bin-y[key],count))
+  y[key]+=accepted
+  return accepted
+}
+
+export function receiveFreight(g,count,key='ferrite'){
+  return deposit(g,home(g),key,count)
+}
+
+function needs(y,bill){
+  const want={plate:0,coil:0,wafer:0}
+  for(const k of parts){
+    const count=Math.max(0,(bill[k]||0)-y[k])
+    for(const [input,n] of Object.entries(recipes[k])) want[input]+=count*n
+  }
+  return want
+}
+
+// Fit a module using finished stock first. Check all ingredients on a copy
+// before spending anything. Refining odd quantities leaves the spare part.
+export function craft(g,s,cost,pay=true){
+  const y={...normalize(s.yard)}
+  for(const [key,count] of Object.entries(cost)){
+    if(!goods.includes(key) || !Number.isSafeInteger(count) || count<1) return 'Invalid fitting'
+    y[key]-=count
+  }
+  for(const k of parts) if(y[k]<0){
+    for(const [input,n] of Object.entries(recipes[k])) y[input]+=n*y[k]
+    y[k]=0
+  }
+  for(const [i,k] of products.entries()) if(y[k]<0){
+    const lots=Math.ceil(-y[k]/2)
+    y[ore[i]]-=lots
+    y[k]+=lots*2
+  }
+  for(const k of [...ore,'gas','jewel']) if(y[k]<0) return 'Need '+(-y[k])+' '+k
+  if(pay) Object.assign(inventory(g,s),y)
+  return ''
+}
+
+// Workshop orders are atomic: a backed-up bin stops the machines before
+// the refinery takes input from a competing hull or fitting order.
+export function producePart(g,s,key){
+  if(!parts.includes(key)) return 'Unknown component'
+  if(!s.pop) return 'No crew'
+  if(inventory(g,s)[key]>=bin) return key+' bins full'
+  const reason=craft(g,s,recipes[key])
+  if(reason) return reason
+  deposit(g,s,key)
+  return ''
+}
+
+function remaining(y){
+  const bill=plan(y.job.kind).bill
+  for(const k of fitting) bill[k]-=y.job.fitted[k]
+  return bill
+}
+
+function missing(y){
+  if(!y.job) return {}
+  const bill=remaining(y), want=needs(y,bill), short={}
+  for(const [i,k] of ore.entries()){
+    const n=Math.ceil((want[products[i]]-y[products[i]])/2)-y[k]
+    if(n>0) short[k]=n
+  }
+  for(const k of ['gas','jewel']) if(bill[k]>y[k]) short[k]=bill[k]-y[k]
+  return short
+}
+
+export function shortage(g,s=home(g)){
+  return Object.keys(missing(normalize(s.yard)))[0]||''
+}
+
 export function hullProgress(y){
-  const {kind,fitted}=y.job
-  const p=plans[kind]
-  // A cancelled order can leave more components than this hull needs.
-  const refined=Math.min(p.lots-fitted,y.sections+y.plates/2)
-  const fabricated=Math.min(p.lots-fitted,y.sections)
-  const progress=(3*fitted+fabricated+refined)/(3*p.lots)
-  return {progress,refined,fabricated,level:p.level,capacity:p.capacity}
+  y=normalize(y)
+  const {level,capacity,bill}=plan(y.job.kind)
+  const total=fitting.reduce((n,k)=>n+bill[k],0)
+  const fitted=fitting.reduce((n,k)=>n+y.job.fitted[k],0)
+  return {level,capacity,bill,fitted,total,progress:fitted/total}
 }
 
-// Chart previews must not create a yard or claim Prospect's starting ore.
+function begin(g,s,kind){
+  if(!s.pop) return 'Found a port first.'
+  const y=inventory(g,s)
+  if(y.job) return 'Slipway occupied.'
+  const {name,level}=plan(kind)
+  const starter=kind==='carrier' && derelict(g,s)
+  y.job={kind,level,owner:g.faction,last:g.turn,starter,fitted:starter?{...empty(),...installed}:empty()}
+  return s.name+' · '+name+(starter?' · Tow one ferrite to repair the frame.':' ordered.')
+}
+
+export function startProject(g,level=nextLevel(g)){
+  if(!Number.isSafeInteger(level) || level<1 || level>nextLevel(g) || home(g).yard?.job) return ''
+  return begin(g,home(g),kindFor(level))
+}
+
+const describe=stock=>Object.entries(stock).filter(([,n])=>n).map(([k,n])=>n+' '+k).join(' · ')
+const bins=(y,keys)=>keys.map(k=>y[k]+' '+k).join(' · ')
+
+// Chart previews never create a yard or start a project.
 export function yardView(g){
-  const s=home(g), y=s.yard??initial(g,s)
-  const orders=[], lines=[inventory(y)+' · '+s.stock+(s.stock===1?' supply':' supplies')]
+  const s=home(g), y=normalize(s.yard), orders=[]
+  const lines=[bins(y,ore),bins(y,products),bins(y,parts)]
+  const top=nextLevel(g)
+  if(top>=3 || y.gas || y.jewel) lines.push(bins(y,['gas','jewel']))
   if(!s.pop) return {stage:'No port',progress:0,lines:[...lines,'Found a port to commission ships.'],orders}
   if(!y.job){
-    for(const [kind,p] of Object.entries(plans)){
-      const label='Build '+p.name+' · '+p.capacity+(p.level===1?' tugs':' carriers')
-      const reason=p.level===2 && !g.ships?.some(ship=>ship.level===1)?'Build a carrier first':
-        s.stock<p.cost?'Need '+p.cost+' supplies':''
-      orders.push({kind,label:label+' · '+p.cost+' supplies',reason})
+    const options=['carrier','liner','warship']
+    if(top>2) options.push(kindFor(top))
+    for(const kind of options){
+      const p=plan(kind)
+      const starter=kind==='carrier' && derelict(g,s)
+      const label=(starter?'Restore ':'Build ')+p.name+' · '+(starter?'1 ferrite':describe(p.bill))
+      orders.push({kind,label,reason:p.level>top?'Build a carrier first':''})
     }
-    lines.push('Carrier 2 ore · Liner 4 · Warship 8')
-    lines.push('Miners use '+fee(s)+' per missing lot. Haul ore to save supplies.')
-    if(y.crew) lines.push(y.crew+(y.crew===1?' extra crew shift ready':' extra crew shifts ready'))
+    lines.push('Each ore makes two parts. Frame = 2 plates. Motor = plate + coil. Controller = coil + wafer.')
     return {stage:'Ready',progress:0,lines,orders}
   }
-  const {kind,fitted}=y.job
-  const p=plans[kind], missing=remaining(y,p)
-  const need=Math.max(0,missing-y.ore)
-  const {progress,refined,fabricated}=hullProgress(y)
-  const blocked=need && !y.ore && !refined && s.stock<price(s)
-  const stage=blocked?'Awaiting ore':missing?'Refining':refined>fabricated?'Fabricating':'Assembling'
-  lines.push(fitted+' / '+p.lots+' fitted · '+rate(g,s)+' per shift'+(y.crew?' · '+y.crew+(y.crew===1?' extra shift':' extra shifts'):''))
-  if(need) lines.push('Need '+need+' ore. Miners draw '+fee(s)+' per lot automatically.')
-  else lines.push('All ore secured. Crews work each watch.')
-  orders.push({kind:'cancel',label:'Stop build · Keep parts, lose deposit'})
-  return {stage:p.name+' · '+stage,level:p.level,capacity:p.capacity,progress,lines,orders}
+  const p=plan(y.job.kind), info=hullProgress(y), short=missing(y)
+  const need=Object.keys(short)[0]||''
+  const stage=need?'Needs '+need:info.progress===1?'Ready for launch':'Assembling'
+  lines.unshift(info.fitted+' / '+info.total+' fitted · '+(need?'Bring '+describe(short):'All materials secured'))
+  lines.push('To fit · '+(describe(remaining(y))||'Complete')+' · '+rate(g,s)+' per shift')
+  if(y.crew) lines.push('Extra shifts · '+y.crew)
+  orders.push({kind:'cancel',label:'Stop build · Keep parts'})
+  return {stage:p.name+' · '+stage,...info,need,lines,orders}
 }
 
 export function yardOrder(g,kind){
   const option=yardView(g).orders.find(o=>o.kind===kind)
   if(!option || option.reason) return option?.reason||'Order unavailable'
-  const s=home(g), y=yard(g,s)
-  if(kind==='cancel'){
-    y.sections+=y.job.fitted
-    y.job=null
-    return s.name+' · Build stopped. Parts held in port.'
-  }
-  const p=plans[kind]
-  s.stock-=p.cost
-  y.job={kind,fitted:0,owner:g.faction,last:g.turn}
-  return s.name+' · '+p.name+' ordered. '+p.cost+' supplies spent.'
-}
-
-export function receiveFreight(g,units){
-  if(!Number.isSafeInteger(units) || units<1) return 0
-  const y=yard(g,home(g))
-  const accepted=Math.min(units,bin-y.ore)
-  y.ore+=accepted
-  return accepted
-}
-
-function refine(y,p,limit){
-  const lots=Math.min(y.ore,remaining(y,p),limit)
-  y.ore-=lots
-  y.plates+=2*lots
-  return lots
-}
-
-// Run the line in reverse order. This prevents an ore lot from passing
-// through multiple stations in a single shift, even at a developed port.
-function shift(y,p,limit){
-  const fit=Math.min(limit,p.lots-y.job.fitted,y.sections)
-  y.sections-=fit
-  y.job.fitted+=fit
-  const made=Math.min(limit,p.lots-y.job.fitted-y.sections,y.plates/2)
-  if(made>0){
-    y.plates-=2*made
-    y.sections+=made
-  }
-  return refine(y,p,limit)>0 || made>0 || fit>0
-}
-
-function launch(g,s,y,p){
-  const owner=y.job.owner
+  const s=home(g)
+  if(kind!=='cancel') return begin(g,s,kind)
+  const y=inventory(g,s)
+  for(const k of fitting) y[k]+=y.job.fitted[k]-(y.job.starter?installed[k]||0:0)
   y.job=null
-  return commission(g,s,p,owner)
+  return s.name+' · Build stopped. Parts held in port.'
 }
 
-// The automated line and flight contracts issue the same registered hulls.
+// Work backwards through the line so each piece moves one stage per shift.
+// Only the materials still needed by this particular hull get processed.
+function shift(y,limit){
+  const bill=remaining(y)
+  let worked=false, free=limit
+  for(const k of fitting){
+    const n=Math.min(free,bill[k],y[k])
+    if(!n) continue
+    y[k]-=n
+    y.job.fitted[k]+=n
+    bill[k]-=n
+    free-=n
+    worked=true
+  }
+  free=limit
+  for(const k of parts){
+    const recipe=Object.entries(recipes[k])
+    const n=Math.min(free,bill[k]-y[k],...recipe.map(([input,c])=>Math.floor(y[input]/c)))
+    if(n<=0) continue
+    for(const [input,c] of recipe) y[input]-=c*n
+    y[k]+=n
+    free-=n
+    worked=true
+  }
+  free=limit
+  const want=needs(y,bill)
+  for(const [i,k] of ore.entries()){
+    const out=products[i]
+    const n=Math.min(free,y[k],Math.ceil((want[out]-y[out])/2))
+    if(n<=0) continue
+    y[k]-=n
+    y[out]+=n*2
+    free-=n
+    worked=true
+  }
+  return worked
+}
+
 export function commission(g,s,p,owner=g.faction){
   const ships=g.ships??=[]
   const serial=g.yardSerial=(g.yardSerial??ships.length)+1
   const ship={id:'hull-'+serial,name:s.name+' '+p.name+' '+serial,
-    level:p.level,capacity:p.capacity,color:g.empires[owner].color,owner}
+    level:p.level,capacity:p.capacity,color:g.empires[owner].color,owner,
+    modules:defaultModules(p.level)}
   ships.push(ship)
   const text=ship.name+' launched. Ready to fly.'
   s.rumour=text
@@ -120,50 +238,45 @@ export function commission(g,s,p,owner=g.faction){
   return text
 }
 
-// A flown load goes straight into the furnace. Rescued crews take a
-// second shift. Relay and dock construction permanently improve local
-// throughput via the port's development, plus one immediate work shift.
-export function supplyYard(g,kind,amount=1){
+export function finishYard(g,s=home(g),canLaunch=()=>true){
+  if(!s.yard?.job || !s.pop) return ''
+  const y=inventory(g,s), job=y.job
+  if(hullProgress(y).progress<1 || !canLaunch(s,job.level)) return ''
+  y.job=null
+  return commission(g,s,plan(job.kind),job.owner)
+}
+
+// The first tow completes the derelict immediately. Later hauls add one
+// working shift. Crew rescues add shifts only when there is productive work.
+export function supplyYard(g,kind,amount=1,key='ferrite',canLaunch){
   if(!['ore','rescue','build'].includes(kind) || !Number.isSafeInteger(amount) || amount<1) return ''
-  const s=home(g), y=yard(g,s)
-  const p=y.job && plans[y.job.kind]
-  if(kind==='ore'){
-    const accepted=receiveFreight(g,amount)
-    if(!accepted) return 'Ore bins full'
-    if(p && refine(y,p,accepted)) return 'Ore refined · '+inventory(y)
-    return '+'+accepted+' yard ore'
-  }
+  const s=home(g), y=inventory(g,s)
   if(kind==='rescue'){
     y.crew=Math.min(3,y.crew+amount)
     return 'Extra crew shifts · '+y.crew
   }
-  if(p && shift(y,p,rate(g,s))){
-    if(y.job.fitted===p.lots) return launch(g,s,y,p)
-    return s.name+' yard · '+inventory(y)
+  let news=''
+  if(kind==='ore'){
+    const accepted=deposit(g,s,key,amount)
+    if(!accepted) return key+' bins full'
+    news='+'+accepted+' '+key
   }
-  return s.name+' yard · '+rate(g,s)+' per shift'
+  if(!y.job || !s.pop) return news
+  const count=kind==='ore' && key==='ferrite' && y.job.starter?3:1
+  for(let i=0;i<count;i++) shift(y,rate(g,s))
+  return finishYard(g,s,canLaunch) || [news,yardView(g).stage].filter(Boolean).join(' · ')
 }
 
-export function advanceYards(g){
+export function advanceYards(g,canLaunch){
   let news=''
   for(const s of g.stars){
-    const y=s.yard
-    if(!y?.job || !s.pop || y.job.last===g.turn) continue
+    if(!s.yard?.job || !s.pop || s.yard.job.last===g.turn) continue
+    const y=inventory(g,s)
     y.job.last=g.turn
-    const p=plans[y.job.kind], limit=rate(g,s)
-    // One paid consignment per watch, only when the job still needs ore.
-    if(y.ore<remaining(y,p) && s.stock>=price(s)){
-      s.stock-=price(s)
-      y.ore++
-    }
-    const worked=shift(y,p,limit)
-    if(y.crew && shift(y,p,limit)) y.crew--
-    if(y.job.fitted===p.lots){
-      const text=launch(g,s,y,p)
-      if(s.id===g.location) news=text
-    } else if(s.id===g.location){
-      news=worked?yardView(g).stage+' · '+inventory(y):s.name+' yard needs ore.'
-    }
+    const worked=shift(y,rate(g,s))
+    if(y.crew && shift(y,rate(g,s))) y.crew--
+    const text=finishYard(g,s,canLaunch)
+    if(s.id===g.location) news=text || (worked?yardView(g).stage:'')
   }
   return news
 }

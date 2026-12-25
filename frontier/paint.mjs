@@ -1,3 +1,4 @@
+import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
 import { capital, dockHull } from './capital.mjs';
 import { convoy, carrierImage } from './leviathan.mjs';
@@ -221,6 +222,24 @@ function miniature(c, key, build, span, unit, yaw = 0, frames = 1) {
 
 const freight = Object.fromEntries(['mail','frame','coil','buoy'].map(k=>[k,v=>load(v,k)]));
 
+// A skimmable cloud has no solid surface. Square wisps spiral in as
+// the hold fills. Its faint outer band marks the collector range.
+function gasCloud(c,a,now){
+  const reach=a.r+28, size=reach*(.5+.5*a.hp/a.maxHp);
+  aura(c,0,0,size*1.6,'#a473ff',.85);
+  for(let i=0;i<36;i++){
+    const phase=i*2.4+now*.35*(i%2?1:-1);
+    const radius=Math.sqrt(i/36)*size*.9;
+    const r=2+size*(.14-.09*i/36);
+    const x=radius*Math.cos(phase), y=radius*Math.sin(phase);
+    c.fillStyle=['#905cf580','#dec6ff9c','#7742d585'][i%3];
+    c.fillRect(x-r,y-r,r*2,r*2);
+    c.fillStyle='#edd4ff70';
+    c.fillRect(x-r,y-r,r*2,2);
+  }
+  for(let i=0;i<6;i++) arc(c,'#c3aeff80',1,reach,i*TAU/6,i*TAU/6+.53);
+}
+
 function cargo(c, a, now) {
   const r = a.r;
   c.save();
@@ -245,15 +264,17 @@ function cargo(c, a, now) {
     aura(c,0,0,3.8*r,mint,0.55);
     c.scale(r/15,r/15);
     miniature(c,'coil',freight.coil,36,2,now*0.38,24);
+  } else if (a.kind==='rock' && a.mineral==='gas') {
+    gasCloud(c,a,now);
   } else {
-    const ore=a.kind==='ore'
+    const ore=a.kind==='ore', tint=a.mineral?mineralColor(a):amber;
     if (a.origin) {
       aura(c,0,0,2.9*r,rose,0.5);
       for (const t of [0,Math.PI]) arc(c,rose,1.3,r+5,t-0.47,t+0.47);
-    } else if (ore) aura(c,0,0,2.7*r,amber,0.64);
+    } else if (ore) aura(c,0,0,2.7*r,tint,0.64);
     const heat=1-a.hp/a.maxHp;
-    if (heat>0) aura(c,0,0,1.65*r,'#ff641f',heat*0.7);
-    voxel(c,a.id,hash(a.id),r,a.angle,ore,heat,a.cut,a.cutPose);
+    if (heat>0) aura(c,0,0,1.65*r,tint,heat*0.7);
+    voxel(c,a.id,hash(a.id),r,a.angle,ore,heat,a.cut,a.cutPose,a.mineral);
   }
   c.restore();
 }

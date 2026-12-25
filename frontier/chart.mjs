@@ -1,4 +1,6 @@
 import { drawAtlas, portrait } from './atlas.mjs';
+import { goods, raw, parts, available, levelOf, unlock } from './materials.mjs';
+import { deposits, mineralColor } from './geology.mjs';
 import { cargoLimit } from './passage.mjs';
 import { actions } from './society.mjs';
 
@@ -45,11 +47,12 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project,routes,linked,dispatch}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project,routes,linked,dispatch,fittings,install,automate}) {
   const voyage=realm.voyage;
   const routeLevel=Math.max(1,depth);
-  let g,home,level,ships,helm,freight;
-  const command=()=>helm?{id:helm.id,freight}:null;
+  let g,home,level,ships,helm,freight,mineral,expanded='';
+  const localPort=()=>realm.stars[realm.location];
+  const command=()=>helm?{id:helm.id,freight,mineral}:null;
   const style=el('style','',rules);
   const mast=el('div','mast'), rail=el('div','rail'), left=el('div','space-chart');
   const host=el('div','sky'), key=el('div','legend');
@@ -106,7 +109,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     const path=plot(g,selected);
     const shipments=level===1?(realm.routes||[]).filter(r=>r.cargo):[];
     drawAtlas(host,g,selected,path,pick,shipments);
-    guide.textContent=shipments.length?'Freighters show direction. Mint carries ore. Red signals trouble.':'Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.';
+    guide.textContent=shipments.length?'Freighters show direction. Mint carries freight. Red signals trouble.':'Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.';
     const f=realm.empires[realm.faction];
     status.replaceChildren(flag(f,(realm.leader?'Command · ':'')+f.name),note('Trust '+f.trust));
     const title=el('div','port');
@@ -120,6 +123,16 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(s.known===2) detail.append(note(protection));
     detail.append(risk(s));
     rail.replaceChildren(title,detail);
+    if(!voyage && ((local && level===routeLevel) || (level===1 && s.known===2))){
+      const geology=el('div','geology');
+      for(const mineral of deposits(local && level===routeLevel?localPort():s)){
+        const locked=unlock(mineral)>1 && unlock(mineral)>levelOf(realm);
+        const tag=el('span','',mineral+(locked?(mineral==='gas'?' · Warship':' · Citadel'):''));
+        tag.style.color=mineralColor({mineral});
+        geology.append(tag);
+      }
+      rail.append(geology);
+    }
     if(s.specialty) detail.prepend(note(s.specialty));
     if(!local) {
       const age=s.age===0?'This watch':s.age===1?'1 watch ago':s.age+' watches ago';
@@ -135,9 +148,10 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       const job=project();
       rail.append(cap('Build '+job.label),note(job.hint));
       if(job.requires && job.requires!==job.hint) rail.append(el('div','caution',job.requires));
-      if(job.line) rail.append(note(job.line+' · One completed job supplies the next hull.'));
+      if(job.line && !job.line.includes(job.requires || '—')) rail.append(note(job.line));
       if(depth+1<job.level && !job.hint.startsWith('Dock into')) rail.append(note('E · Dock into '+next+' to take command.'));
       if(depth) rail.append(note('Q · Undock into the smaller ship.'));
+      rail.append(shipyard());
     }
     if(!voyage && local && level===routeLevel && realm.ships?.length) rail.append(lines());
     if(!voyage && level===routeLevel && ships.length) rail.append(bridge(selected));
@@ -165,8 +179,9 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     }
     report.textContent=feedback;
     if(freightOrder) rail.querySelector('.lines').append(report);
+    else if(expanded && rail.querySelector('[data-section="'+expanded+'"]')) rail.querySelector('[data-section="'+expanded+'"]').append(report);
     else rail.append(report);
-    if(!voyage && local && level===1 && depth<=1) rail.append(shipyard());
+
     if(!voyage && level===routeLevel) {
       const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
       rail.append(cap('Survey exchange · '+credits()+' CR'));
@@ -210,13 +225,16 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     for(const {to,name,reason,route} of rows){
       if(!route && reason) continue;
       const live=route?.active;
+      const order=choose('Freight to '+name,['auto',...goods.filter(k=>available(local,k)||deposits(local).includes(k)&&unlock(k)<=levelOf(realm)||parts.includes(k))],
+        key=>key==='auto'?'Auto · Fill shortages':key+' · '+available(local,key)+' ready');
       const b=button(live?'Stand down':route?.cargo?'In transit':'Assign '+local.captain,
-        ()=>pick(home.id,dispatch(to),true),live?'stop-line':'');
+        ()=>pick(home.id,dispatch(to,order.value),true),live?'stop-line':'');
       b.dataset.route=String(to);
       b.disabled=!!reason;
       const lane=el('div','lane-state');
       lane.append(el('b','',(route?.to===local.id?'From ':'To ')+name),b);
       box.append(lane);
+      if(!live && !route?.cargo) box.append(order);
       if(route){
         box.append(el('div',route.threat?'hazard':'detail',route.captain+' · '+route.status),
           note(route.delivered+' delivered · '+route.lost+' lost'));
@@ -224,7 +242,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
           const target=realm.stars[route.attack.target], nest=realm.stars[route.attack.base];
           if(target.cores && !nest.paid) box.append(el('div','hazard',target.name+' core at risk · '+nest.name+' owes the dragon.'));
         }
-      } else box.append(note('2 stores → 1 ore per watch · +2 CR on delivery'));
+      } else box.append(note('1 lot per watch · +2 CR on delivery'));
     }
     const blocked=rows.filter(row=>!row.route && row.reason);
     if(blocked.length && !rows.some(row=>row.route?.active)) {
@@ -285,17 +303,47 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     };
     box.append(cap('Your fleet · '+g.scaleName),select);
     if(helm) {
-      const limit=cargoLimit(realm,helm);
-      const cargo=button(!limit?'Need 2 stores for freight':freight?'✓ Load '+limit+' ore · '+2*limit+' stores':'Load '+limit+' ore · '+2*limit+' stores',()=>{
+      const keys=goods.filter(k=>available(localPort(),k));
+      if(!keys.includes(mineral)) mineral=keys[0]||'ferrite';
+      const limit=cargoLimit(realm,helm,mineral);
+      if(keys.length){
+        const load=choose('Cargo to load',keys,k=>k+' · '+available(localPort(),k)+' ready');
+        load.value=mineral;
+        load.onchange=()=>{mineral=load.value;freight=false;pick(selected);};
+        box.append(load);
+      }
+      const cargo=button(!limit?'No cargo available':(freight?'✓ ':'')+'Load '+limit+' '+mineral,()=>{
         freight=!freight;
         pick(selected);
       });
       cargo.dataset.freight='';
       cargo.disabled=!limit;
       cargo.setAttribute('aria-pressed',String(freight));
-      box.append(cargo,note(level===2?'Double firepower. A lossless drop leaves a three-watch patrol.':'Deliver ore to the next yard for 4 CR per lot. Raiders can take cargo.'));
+      box.append(cargo,note(level===2?'Double firepower. A lossless drop leaves a three-watch patrol.':'Deliver cargo to the next yard for 4 CR per lot. Raiders can take cargo.'));
     }
     return box;
+  }
+  function choose(label,keys,format){
+    const input=el('select');
+    input.setAttribute('aria-label',label);
+    for(const key of keys){
+      const option=el('option','',format(key));
+      option.value=key;
+      input.append(option);
+    }
+    return input;
+  }
+  function section(id,label){
+    const view=el('details','work');
+    view.dataset.section=id;
+    view.open=expanded===id;
+    view.append(el('summary','',label));
+    view.ontoggle=()=>{
+      if(!view.isConnected) return;
+      if(view.open) expanded=id;
+      else if(expanded===id) expanded='';
+    };
+    return view;
   }
   function shipyard() {
     const y=yard();
@@ -311,7 +359,20 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       bar.setAttribute('aria-label','Hull construction');
       box.append(bar);
     }
-    for(const line of y.lines) box.append(note(line));
+    const s=localPort();
+    if(y.level) box.append(note(y.lines[0]));
+    const bins=el('div','bins');
+    for(const mineral of raw){
+      if(unlock(mineral)>levelOf(realm) && unlock(mineral)>1 && !s.yard?.[mineral]) continue;
+      const tile=el('div',mineral===y.need?'wanted':'');
+      tile.style.setProperty('--mineral',mineralColor({mineral}));
+      tile.append(el('b','',String(s.yard?.[mineral]||0)),el('span','',mineral));
+      bins.append(tile);
+    }
+    box.append(bins);
+    const detail=section('build',y.level?'Parts and build order':'Choose a hull · Recipes');
+    detail.open=expanded==='build'||(!realm.ships?.length && !expanded);
+    for(const line of y.lines.slice(y.level?2:1)) detail.append(note(line));
     if(y.level) box.append(note('Resume flight for the next shift · '+time(40-realm.clock%2400/60)));
     const controls=el('div','orders-here');
     for(const {kind,label,reason} of y.orders) {
@@ -319,14 +380,46 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
         controls.append(note('Dock into your carrier to commission a warship.'));
         continue;
       }
-      const b=button(label,()=>pick(home.id,order(kind)));
+      const b=button(label,()=>{expanded='build';pick(home.id,order(kind));});
       b.dataset.build=kind;
       b.disabled=!!reason;
       if(reason) b.append(note(reason));
       controls.append(b);
     }
-    box.append(controls);
-    if(realm.ships?.some(ship=>ship.level===2))
+    detail.append(controls);
+    box.append(detail);
+    if(s.pop && levelOf(realm)){
+      const line=section('works','Mine depot · '+(s.feeder?s.output==='off'?'Paused':s.output+' line':'Automation'));
+      const stock=deposits(s).map(k=>(s.mine?.[k]||0)+' '+k).join(' · ');
+      line.append(note(stock),note('Haul to the exchange by carrier. A shuttle moves one lot per watch.'));
+      if(s.blocked && s.output!=='off') line.append(el('div','caution',s.blocked));
+      const run=key=>{expanded='works';pick(home.id,automate(key));};
+      if(!s.feeder){
+        const install=button('Build shuttle · 1 frame, 1 motor, 1 controller',()=>run('install'));
+        install.dataset.shuttle='';
+        line.append(install);
+      } else {
+        const mode=choose('Shuttle output',['yard',...parts,'off'],k=>k==='yard'?'Feed shipyard':k==='off'?'Pause': 'Make '+k+'s');
+        mode.value=s.output;
+        mode.onchange=()=>run(mode.value);
+        line.append(mode);
+      }
+      box.append(line);
+    }
+    const options=fittings();
+    if(options.length){
+      const socket=section('kit','Refit · '+(realm.helms.at(-1).ship.modules?.[4]||'Empty socket'));
+      socket.append(note('Exchange only. Replacing a fitting scraps the old one.'));
+      for(const {kind,label,reason} of options){
+        const b=button(label,()=>{expanded='kit';pick(home.id,install(kind));});
+        b.dataset.fit=kind;
+        b.disabled=!!reason;
+        if(reason) b.append(note(reason));
+        socket.append(b);
+      }
+      box.append(socket);
+    }
+    if(realm.ships?.some(ship=>ship.level===2) && level===1)
       box.append(button('Warship routes · Deeper',()=>zoom(2),'back'));
     return box;
   }
@@ -439,7 +532,18 @@ const rules=`
 #starmap .yard .lane-state{color:var(--amber);font:12px var(--mono);gap:6px}
 #starmap .yard progress{width:100%;accent-color:var(--ice);height:9px}
 #starmap .bridge .bearing{border:0;margin:0;padding:0}
-#starmap .bridge select{width:100%;min-width:0;font:600 13px var(--mono);padding:8px;color:var(--ice);background:#102338;border:1px solid var(--rule);border-radius:4px}
+#starmap .geology{display:flex;flex-wrap:wrap;gap:6px 13px;font:600 11px var(--mono);text-transform:uppercase}
+#starmap .geology span:before{content:'◆ ';font-size:10px}
+#starmap .bins{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px}
+#starmap .bins div{display:grid;gap:4px;text-align:center;padding:6px 1px;background:#061728;border-radius:4px;border-top:2px solid var(--mineral)}
+#starmap .bins b{font:700 17px var(--mono);color:var(--mineral)}
+#starmap .bins span{font:11px var(--mono);color:#cbdfeb}
+#starmap .bins .wanted{outline:1px solid var(--mineral)}
+#starmap .work{border-top:1px solid #7497a744;min-width:0}
+#starmap .work summary{padding:7px 0;color:var(--ice);font:bold 12px var(--mono)}
+#starmap .work>button{display:block;width:100%;margin:4px 0;white-space:normal;font:12px/1.5 var(--mono);padding:8px}
+#starmap .work .orders-here{margin-top:7px}
+#starmap .work select,#starmap .lines select,#starmap .bridge select{width:100%;min-width:0;font:600 13px var(--mono);padding:8px;color:var(--ice);background:#102338;border:1px solid var(--rule);border-radius:4px}
 #starmap .bridge button[aria-pressed=true]{background:var(--ice);color:#071927}
 #starmap .yard .orders-here button:last-child:nth-child(odd){grid-column:1/-1}
 #starmap .orders-here{display:grid;grid-template-columns:1fr 1fr;gap:6px}

@@ -1,10 +1,12 @@
+import { depot, levelOf } from './materials.mjs';
+import { fittings, refit } from './modules.mjs';
 import { configureGeology, mineralName, mineralColor, lockHint } from './geology.mjs';
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { industry, collect, resolveWork } from './economy.mjs';
-import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView, contribute } from './descent.mjs';
-import { fieldGuide, flyField, setTraffic } from './range.mjs';
+import { industry, collect, resolveWork, deliver, automate } from './economy.mjs';
+import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
+import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
 import { broadcast, dispatch, moduleName, project, letters, postalRoute, postalGuide } from './pilotage.mjs';
 import { paint } from './paint.mjs';
@@ -13,7 +15,7 @@ import { notebook, market, exchange, survey } from './intel.mjs';
 import { openMap } from './chart.mjs';
 import { universe, enter, passengers } from './scales.mjs';
 import { pulse, deed, decree } from './society.mjs';
-import { hullProgress, yardOrder, yardView, supplyYard, receiveFreight } from './yards.mjs';
+import { hullProgress, yardOrder, yardView, craft, receiveFreight, inventory, shortage } from './yards.mjs';
 import { WATCH, charter, reserve, passage, dockable, forecast, raider, repel } from './passage.mjs';
 import { belt, carry } from './belts.mjs';
 import { radio } from './audio.mjs';
@@ -126,8 +128,19 @@ function plot(){
     project:()=>projectView(realm),
     routes:()=>lanes(realm),
     linked:()=>network(realm).length,
-    dispatch:to=>{
-      const news=assign(realm,to);
+    fittings:()=>fittings(realm,craft),
+    install:kind=>{
+      const news=refit(realm,kind,craft);
+      saveRealm();
+      return news;
+    },
+    automate:mode=>{
+      const news=automate(realm,mode);
+      saveRealm();
+      return news;
+    },
+    dispatch:(to,order)=>{
+      const news=assign(realm,to,order);
       const paid=collect(realm,pilot);
       save();
       return [news,paid].filter(Boolean).join(' · ');
@@ -206,6 +219,7 @@ function crossing(input){
   if(g.clock%WATCH===0){
     const news=pulse(g);
     const yardNews=industry(g);
+    if(world.geology?.level!==levelOf(g)) surveyBelt();
     const paid=collect(g,pilot);
     if(yardNews || paid) announce([yardNews,paid].filter(Boolean).join(' · '),4500);
     else if(news && !v && performance.now()>until) announce(news,4500);
@@ -248,10 +262,16 @@ function crossing(input){
       const log=[];
       if(v.level===2 && !v.lost) log.push(deed(g,'screen'));
       if(v.freight) {
-        const accepted=receiveFreight(g,v.freight);
+        const key=v.mineral||'ferrite';
+        const accepted=receiveFreight(g,v.freight,key);
         pilot.credits+=4*accepted;
-        log.push(accepted+' ore unloaded · +'+4*accepted+' CR');
-        if(accepted<v.freight) log.push('Ore bins full');
+        log.push(accepted+' '+key+' unloaded · +'+4*accepted+' CR');
+        if(accepted<v.freight){
+          const s=g.stars[g.location];
+          s.overflow??={};
+          s.overflow[key]=(s.overflow[key]||0)+v.freight-accepted;
+          log.push('Excess cargo queued');
+        }
       }
       if(v.lost) log.push(v.lost+' ships lost');
       if(v.repelled) log.push('Defence +'+6*v.repelled+' CR');
@@ -269,8 +289,11 @@ function crossing(input){
   return true;
 }
 function surveyBelt(){
-  if(cruising() && realm) configureGeology(world,realm.stars[realm.location],
-    (realm.ships||[]).reduce((n,s)=>Math.max(s.level,n),0));
+  if(!cruising() || !realm) return;
+  const s=realm.stars[realm.location];
+  configureGeology(world,s,levelOf(realm));
+  if(s.yard) inventory(realm,s);
+  if(levelOf(realm)) depot(s);
 }
 function sync(next,pid) {
   world = ensureFrontier(next);
@@ -328,12 +351,12 @@ function events(w) {
     if (e.playerId === id && ['hit','bump'].includes(e.type))
       impulse = { ...e, at:performance.now() };
     if (!crew && !shortFlight) {
-      const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'ore',mail:'rescue',rescue:'rescue'}[e.type];
+      const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'build',mail:'rescue',rescue:'rescue'}[e.type];
       if(kind && e.playerId===id){
         const service=deed(realm,kind);
-        const build=kind==='ore' && contribute(realm,1);
-        const news=build || supplyYard(realm,kind);
-        announce(build || (news?news+' · '+service:service),3500);
+        const news=deliver(realm,kind,1,e.mineral||'ferrite');
+        if(world.geology?.level!==levelOf(realm)) surveyBelt();
+        announce(news?news+' · '+service:service,3500);
         save();
       }
     }
@@ -680,10 +703,13 @@ function tick() {
     return;
   }
   if(field()) {
+    const local=realm.stars[realm.location];
+    bindDepot(field(),depot(local),local.yard?.job?shortage(realm,local):'');
     setTraffic(field(),convoy(realm),district(realm));
     const work=flyField(field(),input);
     if(work) {
       const message=resolveWork(realm,pilot,work);
+      if(world.geology?.level!==levelOf(realm)) surveyBelt();
       if(message) announce(message,3800);
       save();
     }
@@ -806,19 +832,20 @@ function hud(now,guide) {
   if (f && !voyage()) {
     radio.name=f.ship.name.toUpperCase();
     radio.frequency=rank(f.level).toUpperCase()+' CAPTAIN';
-    radio.quote=f.mission==='freight'?(f.cargo?f.cargo+(f.refined?' refined':' raw')+' ore':'Empty hold')+
+    radio.quote=f.mission==='freight'?(f.cargo?f.cargo+(f.refined?' refined ':' ')+(f.mineral||'ferrite'):'Empty hold')+
       ' · '+f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+(f.runs===1?' delivery':' deliveries'):
       f.mission==='recovery'?(f.core?'Core aboard · '+f.core:f.runs+(f.runs===1?' core delivered':' cores delivered')):
       f.ship.loaded+' '+passengers(f.level)+' · '+f.runs+(f.runs===1?' convoy saved':' convoys saved');
     const job=projectView(realm);
     const cargo=convoy(realm);
     if(cargo && f.mission==='patrol'){
-      radio.quote=cargo.captain+' · '+cargo.from+' → '+cargo.to+' · '+cargo.cargo+' ore · '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s';
+      radio.quote=cargo.captain+' · '+cargo.from+' → '+cargo.to+' · '+cargo.cargo+' '+cargo.mineral+' · '+Math.ceil((WATCH-realm.clock%WATCH)/60)+'s';
     }
-    if(job.line && f.level>=job.level-2) {
-      if(job.units===job.need && !job.support && f.level===job.level-1) radio.quote=job.hint;
-      else if(job.requires && job.units===job.need) radio.quote=job.requires;
-      else radio.quote+=' · '+job.line;
+    if(!cargo || f.mission!=='patrol'){
+      const inbound=realm.routes?.find(r=>r.to===realm.location && r.cargo && r.mineral===job.need);
+      if(job.need) radio.quote+=' · Need '+job.need+(inbound?' · '+inbound.captain+' inbound':'');
+      else if(here.yard?.job) radio.quote+=' · '+(job.requires||job.label);
+      else radio.quote+=' · X for yard';
     }
   } else if (!voyage() && last && world.tick-last.tick < 420) {
     radio.name=world.post.length%2?'GULL-7':'FINCH';
@@ -905,7 +932,7 @@ function chart(canvas,big) {
     if (t) lane(a,{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t},'#ff90ac',false);
   }
   for (const a of world.rocks) disc(a,['coil','frame','mail'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
-    a.origin || a.kind==='mail'?'#ff90ac':a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
+    a.origin || a.kind==='mail'?'#ff90ac':a.mineral?mineralColor(a):a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
   for (const [i,s] of world.stations.entries()) {
     if (i) lane(world.stations[i-1],s,s.online ? mint : '#718597',!s.online);
     const color = s.online ? mint : i===world.stage+1 ? gold : '#92a2b4';
@@ -1085,7 +1112,13 @@ function frame(now) {
   if(cruising()){
     view.star=realm.stars[realm.location];
     view.region=district(realm);
-    if(f && !v) setTraffic(f,convoy(realm),view.region);
+    if(f && !v){
+      const s=view.star, y=s.yard, need=y?.job?shortage(realm,s):'';
+      view.region.industry={active:!!y?.job||!!s.feeder,stage:need?'Needs '+need:s.blocked||'',
+        progress:y?.job?hullProgress(y).progress:0};
+      bindDepot(f,depot(s),need);
+      setTraffic(f,convoy(realm),view.region);
+    }
     view.house=realm.empires[view.star.owner];
     view.raid=raider(realm);
     view.voyage=v;

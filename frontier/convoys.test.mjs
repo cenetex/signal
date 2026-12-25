@@ -1,5 +1,5 @@
-import { active, contribute, dock, latch, projectView } from './descent.mjs'
-import { collect, industry, resolveWork } from './economy.mjs'
+import { active, dock, latch, projectView } from './descent.mjs'
+import { collect, industry, resolveWork, deliver } from './economy.mjs'
 import { setTraffic, flyField } from './range.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import { universe } from './scales.mjs'
 import { deed, pulse } from './society.mjs'
 import { WATCH } from './passage.mjs'
 import { notebook, exchange } from './intel.mjs'
-import { advanceYards, yardView } from './yards.mjs'
+import { startProject, deposit, advanceYards, yardView } from './yards.mjs'
 import { assign, lanes, stepRoutes, convoy, protect, miss } from './convoys.mjs'
 
 function captain(){
@@ -18,8 +18,7 @@ function captain(){
 function tick(g){
   g.clock+=WATCH
   pulse(g)
-  advanceYards(g)
-  return stepRoutes(g)
+  return industry(g)
 }
 
 test('only a flown lane with local crew can start a freight line',()=>{
@@ -38,11 +37,10 @@ test('only a flown lane with local crew can start a freight line',()=>{
   assert.match(assign(g,0),/crew/)
   source.ships=ships
   source.stock=1
-  assert.match(assign(g,0),/stores/)
-  source.stock=6
   g.clock=1000
-  assert.match(assign(g,0),/1 ore due/)
-  assert.equal(source.stock,4)
+  assert.match(assign(g,0),/1 silica due/)
+  assert.equal(source.stock,1)
+  assert.equal(source.mine.silica,1)
   const trip=convoy(g)
   assert.equal(trip.captain,source.captain)
   assert.equal(trip.from,source.name)
@@ -60,12 +58,12 @@ test('only a flown lane with local crew can start a freight line',()=>{
   assert.match(assign(g,4),/Final shipment/)
   assert.equal(g.stars[0].yard,undefined)
   tick(g)
-  assert.equal(g.stars[0].yard.ore,2)
+  assert.equal(g.stars[0].yard.silica,1)
   assert.equal(g.routes[0].proceeds,2)
   assert.equal(g.routes[0].delivered,1)
   assert.equal(convoy(g),null)
   assert.equal(stepRoutes(g),'')
-  assert.equal(g.stars[0].yard.ore,2)
+  assert.equal(g.stars[0].yard.silica,1)
 })
 
 test('protecting Kitewell interrupts the actual Lantern raid and denies tribute',()=>{
@@ -99,7 +97,7 @@ test('protecting Kitewell interrupts the actual Lantern raid and denies tribute'
   assert.equal(saved.dragon.hoard,0)
   assert.equal(saved.routes[0].lost,0)
   assert.equal(saved.routes[0].delivered,3)
-  assert.equal(saved.stars[0].yard.ore,g.stars[0].yard.ore+1)
+  assert.equal(saved.stars[0].yard.copper,g.stars[0].yard.copper+1)
 })
 
 test('captains keep working out of view without paying twice or overfilling bins',()=>{
@@ -116,9 +114,9 @@ test('captains keep working out of view without paying twice or overfilling bins
   assert.ok(r.delivered>=6)
   assert.equal(r.proceeds,12)
   assert.ok(g.stars[0].stock<=24)
-  assert.ok(g.stars[0].yard.ore<=24)
+  assert.ok(g.stars[0].yard.silica<=24)
   assert.equal(g.empires[0].trust,0)
-  assert.ok(yardView(g).lines[0].startsWith('0 ore'))
+  assert.ok(yardView(g).lines[0].startsWith('0 ferrite'))
 })
 
 test('a captain runs one lane; threatened trips take priority at shared ports',()=>{
@@ -146,13 +144,19 @@ test('one escort pays once, lands real ore and supplies a Citadel project',()=>{
   const g=universe(), p={credits:0}
   deed(g,'visit',5)
   deed(g,'visit',0)
-  for(const units of [1,4]){
-    contribute(g,units)
+  for(const level of [1,2]){
+    if(level===1) deliver(g,'ore')
+    else {
+      startProject(g,2)
+      for(const [key,n] of Object.entries({frame:5,motor:4,controller:4})) deposit(g,g.stars[0],key,n)
+      for(let i=0;i<6;i++){pulse(g); advanceYards(g)}
+    }
     const {x,y}=dock(g)
     Object.assign(active(g)?.ship??p,{x,y})
     assert.ok(latch(g,p))
   }
-  assert.match(assign(g,5),/ore due/)
+  startProject(g,3)
+  assert.match(assign(g,5),/ferrite due/)
   const f=active(g)
   let work
   for(let i=0;i<90 && !work;i++){
@@ -166,13 +170,13 @@ test('one escort pays once, lands real ore and supplies a Citadel project',()=>{
   assert.match(resolveWork(g,p,work),/18 CR/)
   assert.equal(resolveWork(g,p,work),'')
   assert.equal(p.credits,18)
-  assert.equal(projectView(g).units,1)
+  assert.equal(g.construction.duty,true)
   assert.ok(projectView(g).requires)
   g.clock=WATCH
   pulse(g)
   industry(g)
-  assert.equal(g.stars[5].yard.ore,1)
-  assert.equal(projectView(g).requires,'')
+  assert.equal(g.stars[5].yard.ferrite,1)
+  assert.match(projectView(g).requires,/Carrier/)
   assert.equal(collect(g,p),'Freight +2 CR')
   assert.equal(collect(g,p),'')
   assert.equal(p.credits,20)

@@ -159,6 +159,8 @@ export function depth(c,camera,now,level=0,seed=0){
   c.scale(z,z)
   c.globalAlpha=region?.kind==='ruin'?.26:region?.kind==='frontier'?.42:.76
   c.drawImage(port??=refinery(),-960,-480)
+  const industry=region?.industry
+  if(industry && region.kind!=='ruin') activity(c,industry,now)
   const lighters=region?.kind==='ruin'?0:region?.kind==='frontier'?2:8
   for(const side of sides) for(let j=0;j<lighters;j++){
     const p=(j*.125+now*.038)%1
@@ -168,6 +170,33 @@ export function depth(c,camera,now,level=0,seed=0){
     block(c,x+5*side,11*side,3,2,side>0?ice:amber)
   }
   c.restore()
+}
+
+// Register lights and conveyor pallets over the smelters already baked
+// into the station. One moving head per side tracks the current order.
+function activity(c,industry,t){
+  const live=industry.active && !/needs |awaiting/i.test(industry.stage)
+  const progress=Math.min(1,Math.max(0,industry.progress||0))
+  for(const side of sides){
+    for(let i=0;i<13;i+=3){
+      const x=-122-i*64, y=side*(i===0?69:91)
+      for(let j=-2;j<=2;j++){
+        c.globalAlpha=live?.76+.16*Math.sin(t*4+i+j):.65
+        block(c,x,y+j*7,30,3,live?(j%2?'#ffa345':'#ffe999'):flank)
+      }
+    }
+    c.globalAlpha=.9
+    const y=side*33
+    for(let i=0;i<18;i++){
+      const f=(i+(live?t*1.6%1:0))/18
+      block(c,-84-f*810,y,14,6,f<progress?ice:steel)
+    }
+    if(progress || live){
+      const x=-84-progress*810
+      plate(c,x,y,11,28,3,live?steel:brass)
+      block(c,x,y,5,18,live?ice:amber)
+    }
+  }
 }
 
 // The district below the working deck reflects the active port. The same

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makeField, bay, flyField, fieldGuide, missionKind, setTraffic } from './range.mjs'
+import { makeField, bay, flyField, fieldGuide, missionKind, setTraffic, bindDepot } from './range.mjs'
 
 const launch=(level=1,seed=7,capacity=48)=>makeField(seed,{level,capacity,
   name:'Sparrow',flag:1,color:'#ffaa88',loaded:22})
@@ -56,6 +56,7 @@ test('rock contact reflects the normal without killing the ship or erasing later
 
 test('one uninterrupted flight can load a convoy and reverse to the exchange',()=>{
   const f=launch()
+  bindDepot(f,{ferrite:2})
   const load=advance(f,240,{thrust:1,action:true})
   assert.equal(load.length,1)
   assert.ok(!('units' in load[0]))
@@ -64,12 +65,14 @@ test('one uninterrupted flight can load a convoy and reverse to the exchange',()
   advance(f,105,{brake:true})
   flyField(f,{})
   const unload=advance(f,650,{brake:true,action:true})
-  assert.deepEqual(unload.map(e=>[e.ore,e.credits,e.units]),[[2,10,2]])
+  assert.deepEqual(unload.map(e=>[e.ore,e.credits,e.mineral]),[[2,10,'ferrite']])
+  assert.equal(f.stock.ferrite,0)
   assert.equal(f.cargo,0)
 })
 
 test('outer liners can refine loads, resume and collect exactly one payment',()=>{
   const f=launch(4,7,96)
+  bindDepot(f,{copper:5})
   const meet=(f,i)=>{
     const {x,y}=f.ports[i]
     Object.assign(f.ship,{x,y})
@@ -82,7 +85,8 @@ test('outer liners can refine loads, resume and collect exactly one payment',()=
   const restored=resume(f)
   const delivery=meet(restored,0)
   assert.equal(delivery.credits,45)
-  assert.equal(delivery.units,7)
+  assert.equal(delivery.mineral,'copper')
+  assert.equal(delivery.refined,true)
   assert.equal(meet(restored,0),null)
   assert.equal(meet(restored,4),null)
 })

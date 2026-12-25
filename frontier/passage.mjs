@@ -1,5 +1,6 @@
 // A sailing belongs to an edge and a clock slot. Opening the chart or
 // cancelling a berth never rerolls the manifest or the reception.
+import { available, withdraw } from './materials.mjs'
 import { rng } from './galaxy.mjs'
 import { scale, passengers, WATCH } from './scales.mjs'
 
@@ -28,9 +29,9 @@ export function sailing(g,to,p) {
 
 // The pilot can take a public berth, or take the helm of a commissioned
 // hull. A private countdown starts when the tug reaches the clamps.
-export function cargoLimit(g,ship) {
-  const stock=g.stars[g.location].stock
-  return Math.min(Math.floor(stock/2),ship.level===2?8:ship.capacity/24)
+export function cargoLimit(g,ship,key='ferrite') {
+  const slots=ship.level===2?8:Math.floor(ship.capacity/24)
+  return Math.min(available(g.stars[g.location],key),slots+(ship.modules?.includes('cargo')?2:0))
 }
 
 export function charter(g,to,p,level,command,chart=scale(g,level)) {
@@ -38,10 +39,11 @@ export function charter(g,to,p,level,command,chart=scale(g,level)) {
   if(ticket.reason || !command) return ticket
   const ship=g.ships?.find(s=>s.id===command.id && s.level===level)
   if(!ship) return {reason:'No ship at this scale'}
-  const freight=command.freight?cargoLimit(g,ship):0
+  const mineral=command.mineral||'ferrite'
+  const freight=command.freight?cargoLimit(g,ship,mineral):0
   const loaded=Math.max(1,Math.round(ship.capacity*ticket.loaded/ticket.capacity))
   return {...ticket,name:ship.name,owned:ship.id,flag:ship.owner,color:ship.color,
-    capacity:ship.capacity,loaded,freight,depart:null,seconds:3}
+    capacity:ship.capacity,loaded,freight,mineral,modules:ship.modules,depart:null,seconds:3}
 }
 
 export function reserve(g,to,p,level=1,command=null) {
@@ -120,8 +122,9 @@ export function passage(g,p,input) {
       if(v.owned){
         v.depart=g.clock+v.seconds*60
         const port=g.stars[g.location]
-        v.freight=Math.min(v.freight,Math.floor(port.stock/2))
-        port.stock-=2*v.freight
+        v.mineral??='ferrite'
+        v.freight=Math.min(v.freight||0,available(port,v.mineral))
+        if(v.freight) withdraw(port,v.mineral,v.freight)
       }
     } else if(!v.owned && g.clock>=v.depart){
       Object.assign(v,sailing(scale(g,v.level),v.to,p),{reason:''})
@@ -160,7 +163,7 @@ export function forecast(g,p,touch) {
   }})
   const key=touch?'Board':'Space'
   if(v.owned && v.phase==='waiting') return out('Command '+v.name+' · '+dest.name,
-    dockable(p)?'Press '+key+' to launch'+(v.freight?' with up to '+v.freight+' ore.':'.'):
+    dockable(p)?'Press '+key+' to launch'+(v.freight?' with up to '+v.freight+' '+v.mineral+'.':'.'):
       'Fly within 245 m of the port to take command.','Board',v)
   if(v.phase==='waiting') return out('Board for '+dest.name+' · '+seconds+'s',
     dockable(p)?'Press '+key+' to dock. Departure is on schedule.':'Fly within 245 m of the port. Missed ships roll over.', 'Board',v)

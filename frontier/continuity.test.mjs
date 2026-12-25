@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { universe, enter, WATCH } from './scales.mjs'
 import { deed, pulse } from './society.mjs'
-import { yardOrder, advanceYards } from './yards.mjs'
+import { yardOrder, advanceYards, receiveFreight } from './yards.mjs'
 import { encodeRealm, decodeRealm } from './storage.mjs'
 import { makeField, flyField } from './range.mjs'
 import { belt } from './belts.mjs'
@@ -12,6 +12,7 @@ test('returning to a sector resolves each watch boundary, tribute and yard shift
   g.routes.push({id:'outpost',trips:0})
   deed(g,'screen')
   yardOrder(g,'carrier')
+  receiveFreight(g,1)
   g.clock=WATCH-1
   enter(g,'4')
   assert.deepEqual(g.routes,[])

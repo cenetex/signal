@@ -211,9 +211,9 @@ test('a commission survives reload and the cockpit shows the next yard shift', a
   const yard=page.locator('[data-yard]');
   await expect(yard.locator('[data-build="warship"]')).toBeDisabled();
   await yard.locator('[data-build="carrier"]').click();
-  await expect(yard).toContainText('Carrier · Refining');
+  await expect(yard).toContainText('Carrier · Needs ferrite');
   await page.reload();
-  await expect(yard).toContainText('10 supplies');
+  await expect(yard).toContainText('6 / 7 fitted');
   await page.locator('[data-resume]').click();
   await expect(page.locator('#quote')).toContainText('Next shift');
   await expect(page.locator('#routeLabel')).toHaveText('ORBITAL YARD');
@@ -230,9 +230,9 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
     import { yardOrder, advanceYards, receiveFreight } from './frontier/yards.mjs'
     const g=universe()
     for(const kind of ['carrier','warship']){
-      receiveFreight(g,8)
+      for(const key of ['ferrite','copper','silica']) receiveFreight(g,8,key)
       yardOrder(g,kind)
-      for(let i=0;i<6;i++){ pulse(g); advanceYards(g) }
+      for(let i=0;i<12&&g.stars[0].yard.job;i++){ pulse(g); advanceYards(g) }
     }
     console.log(JSON.stringify(g))
   `],{encoding:'utf8'});
@@ -292,12 +292,13 @@ test('a warship sees the same freight assignment after a reload', async ({page})
   const fleet=execFileSync(process.execPath,['--input-type=module','-e',`
     import { universe } from './frontier/scales.mjs'
     import { deed } from './frontier/society.mjs'
-    import { active, contribute, dock, latch } from './frontier/descent.mjs'
+    import { commission } from './frontier/yards.mjs'
+    import { active, dock, latch } from './frontier/descent.mjs'
     const g=universe()
     deed(g,'visit',5)
     deed(g,'visit',0)
-    for(const units of [1,4]){
-      contribute(g,units)
+    for(const level of [1,2]){
+      commission(g,g.stars[0],{name:level===1?'Carrier':'Warship',level,capacity:48})
       const p=active(g)?.ship??{}
       const {x,y}=dock(g)
       Object.assign(p,{x,y})
@@ -317,7 +318,7 @@ test('a warship sees the same freight assignment after a reload', async ({page})
   await expect(line).toHaveText('Stand down');
   await page.reload();
   await expect(line).toHaveText('Stand down');
-  await expect(page.locator('#starmap .lines')).toContainText('1 ore due');
+  await expect(page.locator('#starmap .lines')).toContainText('1 ferrite due');
   await page.locator('[data-resume]').click();
   await expect(page.locator('#objective')).toContainText(captain);
   await expect(page.locator('#quote')).toContainText('Prospect → Brindle');

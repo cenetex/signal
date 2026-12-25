@@ -1,6 +1,7 @@
-import { commission, hullProgress } from './yards.mjs'
-import { foundation, establish } from './ports.mjs'
-import { deed } from './society.mjs'
+import { hullProgress, inventory, shortage } from './yards.mjs'
+import { defaultModules } from './modules.mjs'
+import { levelOf } from './materials.mjs'
+import { foundation } from './ports.mjs'
 
 // Only the active helm and the next bay are physical here. Higher-order
 // traffic lives in the renderer. Each latch takes exactly one ship aboard.
@@ -14,11 +15,11 @@ const seedAt=(g,n)=>(g.seed^Math.imul(g.location+1,1619)^Math.imul(n,104729))>>>
 
 // Save the hulls a pilot already commanded before flight contracts existed.
 export function registerFleet(g){
-  if(g.construction) return
-  g.construction={}
+  const oldProject=g.construction
+  g.construction??={}
   const local=star(g)
   const old=[...(g.helms||[]),...Object.values(local.hangars||{})]
-  const depth=Math.max(g.voyage?.commandDepth||0,...old.map(f=>f.level))
+  const depth=oldProject?0:Math.max(g.voyage?.commandDepth||0,...old.map(f=>f.level))
   for(let n=1;n<=depth;n++){
     if(g.ships?.some(h=>h.level===n)) continue
     const ship=old.find(f=>f.level===n)?.ship
@@ -26,67 +27,52 @@ export function registerFleet(g){
     ships.push({id:'legacy-'+n,level:n,name:ship?.name??local.name+' '+rank(n),
       capacity:ship?.capacity??48,color:g.empires[g.faction].color,owner:g.faction})
   }
-}
-
-const workName=n=>!n?'ferrite':{freight:'ore',patrol:'convoys',recovery:'core'}[missionKind(n)]
-const workGoal=n=>!n?1:{freight:4,patrol:2,recovery:1}[missionKind(n)]
-const task=n=>!n?'Tow ferrite home':{
-  freight:'Deliver ore to the exchange. Refining adds 2 toward the build.',
-  patrol:'Reach the named freighter. Escort it or intercept Blackwake.',
-  recovery:'Return a stranded hauler’s drive core to the exchange.'
-}[missionKind(n)]
-
-// A pilot has one fleet project across all ports. Work on both decks can
-// arrive in either order. A finished delivery can only serve one hull.
-export function projectView(g){
-  const top=(g.ships||[]).reduce((n,s)=>Math.max(n,s.level),0)
-  const level=top+1, name=rank(level), here=layer(g)
-  const c=g.construction?.level===level?g.construction:{units:0,support:0}
-  const need=workGoal(top), lower=top>=2?1:0
-  const y=star(g).yard
-  const paid=y?.job && hullProgress(y)
-  if(paid?.level===level) return {level,name,paid:true,progress:paid.progress,
-    label:name+' · '+Math.floor(100*paid.progress)+'%',hint:'Yard crews are fitting your hull. Haul ore to speed production.'}
-  const units=c.units, support=c.support
-  const source=units<need?top:top-1
-  const supporting=here===top-1 && support<lower
-  const target=supporting?here:source
-  const label=name+' · '+units+'/'+need+' '+workName(top)
-  const line=lower?rank(top-1)+' support '+support+'/1':''
-  const requires=foundation(g,level)
-  const hint=units===need && support===lower && requires?requires:target<here?'Undock to '+rank(target)+' · '+task(target):
-    target>here?'Dock into '+rank(here+1)+' to continue building the '+name+'.':task(target)
-  return {level,name,units,need,support,lower,label,line,hint,requires,
-    progress:(units+support)/(need+lower+Number(!!requires))}
-}
-
-export function contribute(g,units){
-  if(!Number.isSafeInteger(units) || units<1 || g.voyage) return ''
-  const p=projectView(g), n=layer(g)
-  if(p.paid) return ''
-  if(n===p.level-1 && p.units<p.need) p.units=Math.min(p.need,p.units+units)
-  else if(n===p.level-2 && p.support<p.lower) p.support++
-  else return ''
-  g.construction={level:p.level,units:p.units,support:p.support}
-  if(p.units<p.need || p.support<p.lower){
-    const next=projectView(g)
-    return next.label+' · '+(next.units===next.need?next.hint:next.line||next.hint)
+  for(const ship of g.ships||[]) ship.modules??=defaultModules(ship.level)
+  for(const field of old) field.ship.modules??=defaultModules(field.level)
+  for(const s of g.stars) if(s.yard) inventory(g,s)
+  // Preserve prior flight service as labour. No old counters create minerals.
+  if(oldProject?.level && !oldProject.industrial){
+    const y=inventory(g)
+    y.crew=Math.min(3,y.crew+(oldProject.units||0))
+    g.construction={industrial:true,level:oldProject.level,
+      duty:!!oldProject.units,support:!!oldProject.support}
   }
-  return finishProject(g) || p.requires
 }
 
-// Freight may arrive after the pilot's work is finished. Check at watch
-// boundaries and after orders, without consuming another delivery.
-export function finishProject(g){
-  if(g.voyage || !g.construction?.level) return ''
-  const p=projectView(g)
-  if(p.paid || p.units!==p.need || p.support!==p.lower || p.requires) return ''
-  g.construction={}
-  deed(g,'build')
-  const benefit=establish(g,p.level)
-  deed(g,'screen')
-  commission(g,star(g),{level:p.level,name:p.name,capacity:p.level<=2?48:96})
-  return p.name+' launched · '+benefit
+const duty=n=>rank(n)+' · '+({
+  freight:'Deliver a mine load to the exchange',
+  patrol:'Escort a named shipment',
+  recovery:'Recover a stranded drive core'
+}[missionKind(n)])
+
+// Services bring the crews of both decks together. Only the yard makes parts.
+export function serve(g){
+  const level=levelOf(g)+1, here=layer(g)
+  if(level<3 || ![level-1,level-2].includes(here)) return
+  if(g.construction?.level!==level) g.construction={level,industrial:true}
+  g.construction[here===level-1?'duty':'support']=true
+}
+
+export function clearance(g,level){
+  if(level<=2 || level<=levelOf(g)) return ''
+  const c=g.construction?.level===level?g.construction:{}
+  return foundation(g,level) || (!c.duty?duty(level-1):!c.support?duty(level-2):'')
+}
+
+export function projectView(g){
+  const s=star(g), y=s.yard, top=levelOf(g)
+  const level=y?.job?.level||top+1, name=rank(level)
+  const requires=clearance(g,level)
+  const service=g.construction?.level===level?g.construction:{}
+  const line=level>=3?[!service.duty&&duty(level-1),!service.support&&duty(level-2)].filter(Boolean).join(' · '):''
+  const starter=level===1 && !top && !g.address && !s.id && (!y?.job || y.job.starter)
+  const info=y?.job?hullProgress(y):null
+  const need=info?shortage(g,s):starter?'ferrite':''
+  const label=starter?'Carrier · 0/1 ferrite':info?name+' · '+info.fitted+'/'+info.total+' fitted':name+' · Order at yard'
+  const hint=starter?'Tow ferrite to Prospect to replace the last frame.':
+    !info?'X · Choose a hull at the orbital yard in '+s.name+'.':
+    need?'Deliver '+need+' to '+s.name+'.':requires||'All materials secured · Assembly in progress'
+  return {level,label,name,need,hint,line,requires,progress:info?.progress??(starter?6/7:0)}
 }
 
 function vessel(g,n) {
@@ -94,13 +80,13 @@ function vessel(g,n) {
   const waiting=local.hangars?.[n]?.ship
   if(waiting && (!own || own.id===waiting.id)){
     const {level,id,owned,name,flag,color,capacity,loaded}=waiting
-    return {level,id,owned,name,flag,color,capacity,loaded}
+    return {level,id,owned,name,flag,color,capacity,loaded,modules:own?.modules??waiting.modules??defaultModules(n)}
   }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
   return {level:n,id:own?.id??'duty-'+n,owned:own?.id,
     name:own?.name??local.name+' '+rank(n),flag,color:g.empires[flag].color,
-    capacity,loaded:Math.round(capacity*.65)}
+    capacity,modules:own?.modules??defaultModules(n),loaded:Math.round(capacity*.65)}
 }
 
 export function dock(g) {
@@ -109,7 +95,8 @@ export function dock(g) {
   const ship=vessel(g,level)
   if(!ship.owned) {
     ship.building=true
-    ship.progress=projectView(g).progress
+    const y=star(g).yard
+    ship.progress=y?.job?.level===level?hullProgress(y).progress:level===1&&!g.address&&!g.location?6/7:0
   }
   return {...ship,...point,angle:0,r:field?120:150,kind:'dock'}
 }
@@ -128,6 +115,7 @@ function board(g,ship){
   if(saved){
     delete local.hangars[ship.level]
     if(field.ship.id!==ship.id) Object.assign(field.ship,ship)
+    field.ship.modules=ship.modules
   }
   park(field.ship)
   ;(g.helms??=[]).push(field)
@@ -184,7 +172,7 @@ export function takeWatch(g,v){
     const n=layer(g)+1
     const ship=vessel(g,n)
     if(n===v.level) Object.assign(ship,{id:v.owned||'duty-'+n,owned:v.owned,
-      name:v.name,flag:v.flag,color:v.color,loaded:v.loaded,capacity:v.capacity})
+      modules:v.modules??ship.modules,name:v.name,flag:v.flag,color:v.color,loaded:v.loaded,capacity:v.capacity})
     const field=board(g,ship)
     Object.assign(field.ship,ship,{x:0,y:0,angle:0})
   }

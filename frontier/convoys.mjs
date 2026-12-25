@@ -3,7 +3,9 @@
 import { rng } from './galaxy.mjs'
 import { WATCH } from './passage.mjs'
 import { deed } from './society.mjs'
-import { receiveFreight } from './yards.mjs'
+import { deposit, shortage } from './yards.mjs'
+import { available, depot, goods, withdraw } from './materials.mjs'
+import { deposits } from './geology.mjs'
 
 const touches=(r,id)=>r.from===id || r.to===id
 const sailing=r=>r.active || r.cargo>0
@@ -23,16 +25,17 @@ export function lanes(g){
       !dest.visited?'Fly to '+dest.name+' to survey it':
       !home.pop?'Settle this port first':!dest.pop?'Settle '+dest.name+' first':
       busy?home.captain+' already runs a line':
-      !home.ships?'Need a local crew':home.stock<2?'Need 2 stores':''
+      !home.ships?'Need a local crew':''
     return {to,name:dest.name,reason,route}
   })
 }
 
-export function assign(g,to){
+export function assign(g,to,order='auto'){
   if(g.voyage) return 'Finish the crossing first.'
   const lane=lanes(g).find(row=>row.to===to)
   if(!lane) return 'No direct lane.'
   if(lane.reason) return lane.reason
+  if(order!=='auto' && !goods.includes(order)) return 'Unknown cargo.'
   const r=lane.route
   if(r?.active){
     r.active=false
@@ -42,7 +45,7 @@ export function assign(g,to){
   const from=g.location, captain=g.stars[from].captain
   const route=r||{id:(g.address||'home')+':'+from+':'+to,delivered:0,lost:0,proceeds:0}
   if(!r) (g.routes??=[]).push(route)
-  Object.assign(route,{from,to,captain,active:true})
+  Object.assign(route,{from,to,captain,order,active:true})
   depart(g,route)
   return captain+' to '+lane.name+' · '+route.status
 }
@@ -75,11 +78,18 @@ function depart(g,r){
     r.status='Awaiting crew'
     return
   }
-  if(a.stock<2){
-    r.status='Awaiting 2 stores'
+  depot(a)
+  const need=shortage(g,b)
+  const incoming=key=>g.routes.reduce((n,line)=>n+(line.to===b.id && line.mineral===key?line.cargo||0:0),0)
+  const room=key=>(b.yard?.[key]||0)+incoming(key)<24
+  const options=!r.order || r.order==='auto'?[need,...deposits(a),...goods]:[r.order]
+  const key=options.find(k=>k && available(a,k) && room(k))
+  if(!key){
+    r.status=options.some(k=>available(a,k))?'Destination full':'Awaiting '+(r.order==='auto'?'cargo':r.order||'cargo')
     return
   }
-  a.stock-=2
+  withdraw(a,key,1)
+  r.mineral=key
   r.cargo=1
   r.trip=r.id+':'+g.turn
   r.start=(g.clock||0)%WATCH
@@ -89,32 +99,30 @@ function depart(g,r){
   r.failed=false
   const risk=r.attack?.scheduled?'Raid from '+g.stars[r.attack.base].name:
     r.threat?'Blackwake ambush':guarded(a)&&guarded(b)?'Patrolled':'Clear'
-  r.status=risk+' · 1 ore due next watch'
+  r.status=risk+' · 1 '+key+' due next watch'
 }
 
 function settle(g,r){
   const a=g.stars[r.from], b=g.stars[r.to], cargo=r.cargo
   r.cargo=0
+  const key=r.mineral||'ferrite'
   const atk=r.attack
   const raided=atk && g.stars[atk.base].owner===4 && !guarded(g.stars[atk.target])
   if(r.failed || (r.threat && raided)){
     const base=g.stars[atk.base]
     r.lost++
-    if(base.owner===4) base.stock=Math.min(24,base.stock+cargo)
+    if(base.owner===4) deposit(g,base,key,cargo)
     b.scrap=Math.min(24,b.scrap+cargo)
-    return r.captain+' · Blackwake took '+cargo+' ore bound for '+b.name
+    return r.captain+' · Blackwake took '+cargo+' '+key+' bound for '+b.name
   }
-  // The receiver buys ore for its yard first, then its provision bins.
-  const ore=receiveFreight({stars:g.stars,location:b.id,address:g.address},cargo)
-  const supplies=Math.min(24-b.stock,cargo-ore)
-  b.stock+=supplies
-  if(!ore && !supplies){
-    a.stock=Math.min(24,a.stock+2*cargo)
+  const accepted=deposit(g,b,key,cargo)
+  if(!accepted){
+    deposit(g,a,key,cargo)
     return r.captain+' · '+b.name+' full. Cargo returned.'
   }
   r.delivered++
-  r.proceeds=Math.min(12,r.proceeds+2*(ore+supplies))
-  return r.captain+' · '+b.name+' received '+(ore?ore+' ore':supplies+' supply')
+  r.proceeds=Math.min(12,r.proceeds+2*accepted)
+  return r.captain+' · '+b.name+' received '+accepted+' '+key
 }
 
 export function stepRoutes(g){
@@ -130,10 +138,6 @@ export function stepRoutes(g){
   }
   for(const r of due){
     if(!r.active) continue
-    // One tug shift per port per watch. Pausing or retasking cannot
-    // repeatedly extract supplies on demand.
-    const a=g.stars[r.from]
-    if(a.pop && a.ships) a.stock=Math.min(24,a.stock+1)
     depart(g,r)
     if(r.threat && touches(r,g.location)) news=r.captain+' · '+r.status
   }
@@ -150,7 +154,7 @@ export function convoy(g){
   if(!chosen) return null
   const {trip:id,captain,from,to,cargo,threat,start}=chosen
   const progress=Math.max(0,((g.clock||0)%WATCH-start)/(WATCH-start))
-  return {id,captain,from:g.stars[from].name,to:g.stars[to].name,cargo,
+  return {id,captain,mineral:chosen.mineral||'ferrite',from:g.stars[from].name,to:g.stars[to].name,cargo,
     threat,protected:chosen.protected,progress,seconds:Math.ceil((WATCH-(g.clock||0)%WATCH)/60)}
 }
 
@@ -163,7 +167,7 @@ export function protect(g,id){
   if(!r) return ''
   r.protected=true
   r.threat=false
-  r.status='Escorted · 1 ore due next watch'
+  r.status='Escorted · 1 '+(r.mineral||'ferrite')+' due next watch'
   const atk=r.attack
   if(atk?.scheduled){
     const i=g.fleets.findIndex(f=>f.kind==='raid' && f.from===atk.base && f.to===atk.target)
@@ -173,12 +177,12 @@ export function protect(g,id){
       for(const other of g.routes){
         if(other.threat && other.attack.target===atk.target){
           other.threat=false
-          other.status='Patrolled · 1 ore due next watch'
+          other.status='Patrolled · 1 '+(other.mineral||'ferrite')+' due next watch'
         }
       }
     }
   }
-  return r.captain+' safe · '+r.cargo+' ore to '+g.stars[r.to].name
+  return r.captain+' safe · '+r.cargo+' '+(r.mineral||'ferrite')+' to '+g.stars[r.to].name
 }
 
 export function miss(g,id){
@@ -187,5 +191,5 @@ export function miss(g,id){
   r.failed=true
   r.threat=false
   r.status='Boarded · loss due next watch'
-  return r.captain+' boarded · '+r.cargo+' ore at risk'
+  return r.captain+' boarded · '+r.cargo+' '+(r.mineral||'ferrite')+' at risk'
 }

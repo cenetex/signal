@@ -6,10 +6,14 @@ import { model, project } from './cel.mjs'
 import { ring } from './harbours.mjs'
 import { tug } from './hulls.mjs'
 import { voxel } from './voxel.mjs'
+import { utility } from './modules.mjs'
 
 const tau=Math.PI*2, sides=[-1,1]
 const ink='#060d1d', slate='#263651', steel='#647e98', silver='#b1c4cf', shell='#efeada'
 const mint='#85ffe0', ice='#8fdcff', amber='#ffaf52', coral='#ff526b'
+
+const cargoTint={ferrite:'#db6547',copper:'#ffaf52',silica:ice,gas:'#b792ff',jewel:mint,
+  plate:silver,coil:amber,wafer:ice,frame:steel,motor:coral,controller:mint}
 
 function block(c,x,y,w,h,tone){
   c.fillStyle=tone
@@ -247,9 +251,72 @@ function jet(c,x,y,len,w,t){
     if(i<4) block(c,x-len*(i+.5)/5,y,Math.abs(len)/5+1,h*.43,ice)
   }
 }
+// Symmetric mounts share one small voxel sprite per fitting. The collars
+// straddle the outer armour belts without hiding the ship's landing bay.
+function kit(v,kind){
+  v.box(-10,-3,-1,9,3,0,'ink')
+  v.box(-9,-3,1,8,3,1,'slate')
+  if(kind==='refinery'){
+    for(const x of [-6,0,6]){
+      v.box(x-2,-4,1,x+2,4,2,'copper')
+      v.box(x-2,-3,3,x+2,3,3,'ink')
+      for(let j=-2;j<=2;j+=2) v.box(x-1,j,4,x+1,j,4,'fire')
+    }
+  }else if(kind==='cargo'){
+    for(let i=-2;i<=2;i++){
+      const x=i*4
+      v.box(x-1,-4,1,x+1,4,3,i%2?'hull':'gold')
+      for(const y of sides) v.box(x-1,2*y,4,x+1,2*y,4,'steel')
+    }
+  }else if(kind==='battery'){
+    v.box(-8,-4,1,-1,4,3,'steel')
+    for(const sign of sides){
+      const y=sign*2
+      v.box(-7,y-1,3,4,y+1,4,'slate')
+      v.box(3,y,4,10,y,4,'hull')
+      v.set(10,y,4,'rose')
+      v.box(-7,y,5,-4,y,5,'rose')
+    }
+  }else if(kind==='drive+'){
+    for(let i=-4;i<=4;i++){
+      const length=4-Math.floor(Math.abs(i)/2)
+      v.box(i*2,-length,1,i*2,length,3,i%2?'violet':'steel')
+    }
+    v.box(-10,-1,4,5,1,4,'ice')
+    v.box(-9,0,5,7,0,5,'violet')
+  }else{
+    // Three sockets with pilot lights and two forked grapple arms apiece.
+    for(const x of [-7,0,7]){
+      v.box(x-2,-3,1,x+2,3,2,'teal')
+      v.box(x-1,-2,3,x+1,2,3,'ink')
+      v.set(x,0,4,'mint')
+      for(const d of sides) v.box(x+d,3,2,x+d,5,3,'hull')
+    }
+  }
+}
+function attachment(c,s,width,t){
+  const k=utility(s)
+  if(!k) return
+  const image=tile('kit-'+k,96,g=>project(g,model(v=>kit(v,k)),0,3.7))
+  const x=(k==='battery'?.19:k==='drive+'?-.29:-.06)*width
+  const size=width*.36
+  for(const side of sides){
+    const y=side*width*(s.level===1?.183:.165)
+    for(const end of sides) plate(c,x+end*width*.095,y*.78,width*.033,width*.115,steel,width*.009)
+    c.save()
+    c.translate(x,y)
+    c.scale(1,side)
+    c.drawImage(image,-size/2,-size/2,size,size)
+    if(k==='refinery') light(c,0,0,width*(.021+.006*Math.sin(8*t)),amber)
+    if(k==='mining') light(c,width*.097,0,width*.012,mint)
+    if(k==='drive+') jet(c,-width*.13,0,width*(s.boost?.47:s.thrust?.23:.045),width*.024,t)
+    c.restore()
+  }
+}
+
 // Draw the same hull through an approach, latch and change of frame.
 // The passage painters own the large cached images and their palettes.
-function vessel(c,s,t,width,docking,cargo=0,refined=false){
+function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
   const carrier=s.level===1
   const image=carrier?carrierImage(s):warshipImage(s)
   const height=width*image.height/image.width
@@ -280,8 +347,13 @@ function vessel(c,s,t,width,docking,cargo=0,refined=false){
     block(c,(x-10)*u,y*u,4*u,14*u,ice)
   }
   for(const side of sides) light(c,side*width*.34,-height*.17,width*.011,side<0?amber:mint)
+  attachment(c,s,width,t)
   if(!docking){
-    for(let i=0;i<cargo;i++) block(c,(i-(cargo-1)/2)*7,0,5,6,refined?ice:amber)
+    for(let i=0;i<cargo;i++){
+      const x=(i-(cargo-1)/2)*7
+      block(c,x,0,5,6,cargoTint[mineral]||amber)
+      if(refined) block(c,x,-2,5,1.5,shell)
+    }
     // Forward marker stays distinct from the ship's actual drift.
     c.beginPath()
     c.moveTo(width*.51,-7)
@@ -372,7 +444,7 @@ export function capital(ctx,camera,now,field){
     ctx.stroke()
     light(ctx,shot.x,shot.y,10,amber)
   }
-  vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined)
+  vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined,field.mineral)
   if(field.core) light(ctx,ship.x,ship.y,8,amber)
   ctx.restore()
 }
@@ -416,11 +488,11 @@ function drawShipment(c,field,camera,t,visible){
     c.save()
     c.rotate(n.angle)
     const count=trip.missed?0:Math.min(trip.cargo,8)
-    for(let i=0;i<count;i++) plate(c,(i-(count-1)/2)*9,0,8,13,amber,1)
+    for(let i=0;i<count;i++) plate(c,(i-(count-1)/2)*9,0,8,13,cargoTint[trip.mineral]||amber,1)
     c.restore()
     c.scale(1/camera.zoom,1/camera.zoom)
     const caption=(field.mission==='patrol'?'':n.name.toUpperCase()+'  ')+
-      (trip.missed?'LOST':trip.cargo+' ORE → '+trip.to.toUpperCase())
+      (trip.missed?'LOST':trip.cargo+' '+(trip.mineral||'ore').toUpperCase()+' → '+trip.to.toUpperCase())
     c.font='bold 10px ui-monospace, monospace'
     c.textAlign='center'
     const y=n.r*camera.zoom+27

@@ -1,7 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { universe, enter } from './scales.mjs'
-import { active, layer, dock, inReach, latch, undock, castOff, takeWatch, projectView, contribute, registerFleet, finishProject } from './descent.mjs'
+import { deliver, industry, collect, resolveWork } from './economy.mjs'
+import { deposit, startProject } from './yards.mjs'
+import { pulse } from './society.mjs'
+import { active, layer, dock, inReach, latch, undock, castOff, takeWatch, projectView, registerFleet, serve } from './descent.mjs'
 
 function fleet(){
   const g=universe()
@@ -81,39 +84,39 @@ test('craft a carrier, arm the warship and surface to finish the first citadel',
   takeWatch(g,{level:1,commandDepth:0})
   assert.equal(layer(g),0)
   const before=g.stars[g.location].development
-  contribute(g,1)
-  assert.equal(g.stars[g.location].development,Math.min(3,before+1))
-  assert.equal(g.stars[g.location].escort,3)
+  assert.match(deliver(g,'ore'),/Carrier.*launched/)
+  assert.equal(g.stars[0].development,Math.min(3,before+1))
+  assert.equal(g.stars[0].escort,3)
   assert.equal(latch(g,p),true)
-  contribute(g,2)
-  assert.equal(dock(g).progress,.5)
+  const shift=()=>{pulse(g);industry(g)}
+  startProject(g,2)
+  for(const [key,n] of Object.entries({ferrite:7,copper:4})) deposit(g,g.stars[0],key,n)
+  for(let i=0;i<10;i++) shift()
+  assert.equal(projectView(g).need,'silica')
+  assert.ok(dock(g).progress<1)
   active(g).ship.x=dock(g).x
   assert.equal(latch(g,p),false)
-  contribute(g,2)
+  deliver(g,'ore',2,'silica')
+  for(let i=0;i<5;i++) shift()
   assert.equal(latch(g,p),true)
-  contribute(g,1)
-  contribute(g,1)
-  assert.equal(projectView(g).support,0)
-  assert.match(projectView(g).hint,/Undock to Carrier/)
+  startProject(g,3)
+  for(const [key,n] of Object.entries({frame:6,motor:5,controller:5,gas:1})) deposit(g,g.stars[0],key,n)
+  for(let i=0;i<9;i++) shift()
+  assert.equal(projectView(g).progress,1)
+  assert.match(projectView(g).requires,/survey/)
+  g.routes=[{active:true,from:0,to:5,delivered:1}]
+  assert.match(projectView(g).requires,/Escort/)
+  serve(g)
+  assert.match(projectView(g).requires,/Carrier/)
   assert.equal(g.ships.length,2)
   g=JSON.parse(JSON.stringify(g))
   undock(g,p)
-  assert.match(contribute(g,2),/survey/)
-  assert.equal(g.ships.length,2)
-  g.routes=[{active:true,from:0,to:5,delivered:1}]
-  assert.match(finishProject(g),/Citadel launched/)
-  assert.equal(finishProject(g),'')
+  resolveWork(g,p,{ore:1,mineral:'copper'})
   assert.equal(g.stars[0].citadel,true)
-  assert.equal(g.ships.length,3)
   assert.equal(g.ships[2].level,3)
+  assert.equal(collect(g,p),'')
   assert.equal(latch(g,p),true)
   assert.equal(dock(g).building,undefined)
-  contribute(g,1)
-  assert.equal(projectView(g).support,1)
-  active(g).ship.x=dock(g).x
-  latch(g,p)
-  contribute(g,1)
-  assert.equal(g.ships[3].level,4)
 })
 
 test('older captains retain command on subsequent undocks',()=>{

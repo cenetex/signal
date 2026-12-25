@@ -57,6 +57,23 @@ function bounded(map,id,capacity,make) {
 
 const stone=['#111522','#1b2334','#2b3549','#3f4d66','#596982','#788ba0','#a0b0bd','#ced7d8','#edf1e7']
 const iron=['#59202a','#913320','#b74822','#dc6028','#fa8734','#ffad4e','#ffcc73','#ffe4a1','#fff7ce']
+// Keep geometry shared by texture variants. Copper forms branching veins,
+// silica grows in columns and geodes expose a ring of bright facets.
+const veins={
+  ferrite:['#451622','#711f2a','#9d2b2a','#c53b2e','#e6593e','#fc7650','#ff9a75','#fac6a7','#fff3cc'],
+  copper:['#56311e','#884b22','#ac6121','#d98225','#f9a333','#ffbf47','#ffd874','#ffeb9b','#fffbd9'],
+  silica:['#122b58','#154580','#1b65ab','#258bcf','#31adf4','#5cceff','#86f4ff','#beffff','#eeffff'],
+  gas:['#29205d','#49318a','#6445b7','#825dda','#a577f6','#ba99ff','#ddbdff','#f8e5ff','#fffcff'],
+  jewel:['#541044','#862463','#ab2483','#cb349a','#e94cb3','#fc71c7','#ff9fdf','#facffd','#fffbff']
+}
+function seam(cell,mineral,radius) {
+  if(cell.hot || radius<2) return true
+  if(mineral==='silica') return (cell.x+2*cell.z)%5===0
+  if(mineral==='copper') return cell.metal || cell.z===-2 && cell.grit>.35
+  if(mineral==='jewel') return Math.abs(Math.hypot(cell.x,cell.y)-radius*.7)<.35
+  return cell.metal
+}
+
 function orientation(seed,t,scale) {
   // Orthographic yaw, pitch and a slight tumble. Surfaces rotate through
   // fixed sunlight, while the back and underside fall into cool shadow.
@@ -87,7 +104,8 @@ export function excavate(model,seed,stage,cut,pose) {
   return surface(cells,model.radius)
 }
 
-function draw(c,n,model,seed,t) {
+function draw(c,n,model,seed,t,mineral) {
+  const vein=veins[mineral]||iron
   c.clearRect(0,0,n,n)
   const scale=n/(2.36*model.radius)
   const axis=orientation(seed,t,scale)
@@ -104,7 +122,7 @@ function draw(c,n,model,seed,t) {
       const light=sign*((-0.42*normal[0]-0.8*normal[1])/scale+0.38*normal[2])
       const sun=(depth-(cx*0.5+cy*0.82)/scale)/model.radius
       const level=3+light*2.35+sun*1.45+(cell.grit-0.5)*2-side.shade*0.92
-      const metal=cell.metal
+      const metal=seam(cell,mineral,model.radius)
       const hot=cell.hot ? 2.7 : 0
       const tone=clamp(Math.round(level+(metal?0.75:0)+hot),0,8)
       faces.push({depth:depth+normal[2]*sign*0.5,metal,tone,
@@ -123,9 +141,9 @@ function draw(c,n,model,seed,t) {
     c.lineTo(x+hx+vx,y+hy+vy)
     c.lineTo(x-hx+vx,y-hy+vy)
     c.closePath()
-    c.fillStyle=(metal?iron:stone)[tone]
+    c.fillStyle=(metal?vein:stone)[tone]
     c.fill()
-    c.strokeStyle=metal?'#6b2719ac':'#090f1ba3'
+    c.strokeStyle=metal?vein[0]+'ac':'#090f1ba3'
     c.lineWidth=scale*0.07
     c.stroke()
     // A narrow bevel picks out the sunward lips of individual blocks.
@@ -135,7 +153,7 @@ function draw(c,n,model,seed,t) {
       c.moveTo(x-hx*sx+vx*sy,y-hy*sx+vy*sy)
       c.lineTo(x+hx*sx+vx*sy,y+hy*sx+vy*sy)
       c.lineTo(x+hx*sx-vx*sy,y+hy*sx-vy*sy)
-      c.strokeStyle=metal?'#ffe9a68a':'#d9f3ff47'
+      c.strokeStyle=metal?vein[8]+'8a':'#d9f3ff47'
       c.lineWidth=scale*0.048
       c.stroke()
     }
@@ -144,7 +162,7 @@ function draw(c,n,model,seed,t) {
 
 // At most one small raster per active rock. A steady collision radius
 // remains readable through the slow tumble, even in a close pass.
-export function voxel(c,id,seed,r,angle,ore=false,damage=0,cut=0,pose=0) {
+export function voxel(c,id,seed,r,angle,ore=false,damage=0,cut=0,pose=0,mineral) {
   const key=seed%24+(ore?24:0)
   const model=bounded(geology,key,48,()=>boulder(seed%24,ore))
   const n=ore?80:192
@@ -158,8 +176,9 @@ export function voxel(c,id,seed,r,angle,ore=false,damage=0,cut=0,pose=0) {
     sprite.model=excavate(model,seed%24,stage,cut,pose)
     Object.assign(sprite,{stage,key,cut,pose,frame:null})
   }
-  if(sprite.frame!==frame) {
-    draw(sprite.ctx,n,sprite.model,seed%24,frame/(ore?18:110))
+  if(sprite.frame!==frame || sprite.mineral!==mineral) {
+    draw(sprite.ctx,n,sprite.model,seed%24,frame/(ore?18:110),mineral)
+    sprite.mineral=mineral
     sprite.frame=frame
   }
   const half=1.18*r

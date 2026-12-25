@@ -1,6 +1,7 @@
 // Each depth has its own local flight frame. Distant hulls in the sky have
 // no mass here. The host owns transfer through the next ship's bay.
 import { rng, placeName } from './galaxy.mjs'
+import { utility, inertia as massFactor } from './modules.mjs'
 
 const dt=1/60, tau=2*Math.PI
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x))
@@ -86,7 +87,7 @@ const shipOrigin={x:0,y:0}
 // Keep the tug's brake latch: only a new press from zero engages reverse.
 // Heavier ships respond more slowly and retain their transverse velocity.
 function helm(p,input){
-  const inertia=1+.18*Math.log2(p.level)
+  const inertia=(1+.18*Math.log2(p.level))*massFactor(p)
   const turn=input.park?0:clamp(input.turn||0,-1,1)
   p.turn+=(turn-p.turn)*.18/inertia
   if(Math.abs(p.turn)<.001) p.turn=0
@@ -177,7 +178,7 @@ function patrol(f,raider,input){
   if(input.action && distance(f.ship,raider)<=reach){
     f.shot={x:raider.x,y:raider.y,life:5}
     raider.hit=5
-    raider.hp--
+    raider.hp=Math.max(0,raider.hp-(utility(f.ship)==='battery'?2:1))
   }
   if(raider.hp && d>prey.r+raider.r) return null
   f.traffic.splice(f.traffic.indexOf(raider),1)
@@ -193,11 +194,32 @@ function patrol(f,raider,input){
 
 function inReach(p,port){return distance(p,port)<=port.r+p.r+40}
 
+// A field borrows the port's depot. Only the cargo physically aboard
+// belongs in its save, never a second copy of the port's inventory.
+export function bindDepot(field,stock,preferred=''){
+  if(!Object.hasOwn(field,'stock')){
+    Object.defineProperties(field,{
+      stock:{value:stock,writable:true},
+      preferred:{value:preferred,writable:true}
+    })
+  }else{
+    field.stock=stock
+    field.preferred=preferred
+  }
+}
+
+const ores=['ferrite','copper','silica','gas','jewel']
+function available(f){
+  if(!f.stock) return
+  if(ores.includes(f.preferred) && f.stock[f.preferred]>0) return f.preferred
+  return ores.find(key=>f.stock[key]>0)
+}
+const canRefine=key=>key!=='gas' && key!=='jewel'
 function freightGoal(f){
   let goal=null,best=Infinity
   for(const port of f.ports){
     if(f.cargo){
-      if(port.kind==='refinery' && !f.refined && inReach(f.ship,port)) return port
+      if(port.kind==='refinery' && canRefine(f.mineral) && !f.refined && inReach(f.ship,port)) return port
       continue
     }
     if(port.kind!=='mine' || port.ready>f.tick) continue
@@ -211,19 +233,29 @@ function freight(f){
   const port=freightGoal(f)
   if(!port || !inReach(f.ship,port)) return null
   if(port.kind==='mine'){
-    f.cargo=(f.ship.capacity>=96?4:2)+(port===f.ports[1] || port===f.ports[2]?0:1)
+    const key=available(f)
+    if(!key) return null
+    const fitting=utility(f.ship)
+    const capacity=(f.ship.capacity>=96?4:2)+(fitting==='cargo'?2:0)
+    const deep=port!==f.ports[1] && port!==f.ports[2]
+    f.cargo=Math.min(capacity+Number(deep),f.stock[key])
+    f.stock[key]-=f.cargo
+    f.mineral=key
+    f.refined=fitting==='refinery' && canRefine(key)
     port.ready=f.tick+900
-    return {text:port.name+' · '+f.cargo+' ore loaded'}
+    return {text:port.name+' · '+f.cargo+' '+key+(f.refined?' refined aboard':' loaded')}
   }
   if(port.kind==='refinery'){
     f.refined=true
-    return {text:port.name+' · Freight premium secured'}
+    return {text:port.name+' · '+f.cargo+' '+(f.mineral||'ferrite')+' refined'}
   }
-  const ore=f.cargo,credits=ore*(f.refined?9:5),units=ore+(f.refined?2:0)
+  const ore=f.cargo,mineral=f.mineral||'ferrite',refined=f.refined
+  const credits=ore*(refined?9:5)
   f.runs++
   f.cargo=0
   f.refined=false
-  return {text:ore+' ore delivered · +'+credits+' CR',ore,credits,units}
+  f.mineral=null
+  return {text:ore+' '+mineral+' delivered · +'+credits+' CR',ore,mineral,refined,credits}
 }
 
 // Rescue lanes are already clear of rocks. Keep the casualty near the
@@ -272,6 +304,7 @@ function recover(f){
 // Shipments use the sector watch. Avoid advancing the real economy here:
 // the host settles a protection or loss by the unique manifest ID.
 const escortReach=190, gunReach=295, checkTicks=66
+const batteryRange=f=>utility(f.ship)==='battery'?440:gunReach
 
 function locateCargo(f,c){
   const n=c.pilot
@@ -317,6 +350,7 @@ export function setTraffic(f,shipment,region){
       inbound:region?.name===shipment.to,cargo:shipment.cargo,progress:0,contact:0}
     f.shot=null
   }
+  c.mineral=shipment.mineral||'ore'
   c.seconds=shipment.seconds
   if(shipment.protected) c.protected=true
   if(c.protected || c.missed || !shipment.threat || f.mission!=='patrol') c.attacker=null
@@ -330,13 +364,13 @@ function intervene(f,c,input){
   const a=c.attacker, pilot=c.pilot
   if(a?.hit) a.hit--
   if(pilot.hit) pilot.hit--
-  const shot=a && distance(f.ship,a)<=gunReach
+  const shot=a && distance(f.ship,a)<=batteryRange(f)
   const near=distance(f.ship,pilot)<=escortReach
   if(input.action && (shot || near)){
     if(shot){
       f.shot={x:a.x,y:a.y,life:5}
       a.hit=5
-      a.hp--
+      a.hp=Math.max(0,a.hp-(utility(f.ship)==='battery'?2:1))
     }else{
       pilot.hit=4
       c.contact++
@@ -346,7 +380,7 @@ function intervene(f,c,input){
     c.protected=true
     c.attacker=null
     f.runs++
-    return {protectedId:c.id,text:pilot.name+' · '+c.cargo+' ore secured for '+c.to}
+    return {protectedId:c.id,text:pilot.name+' · '+c.cargo+' '+c.mineral+' secured for '+c.to}
   }
   if(a && c.progress>=.76){
     c.missed=true
@@ -361,11 +395,11 @@ function escortGuide(f){
   const c=f.convoy
   if(!c) return {goal:null,verb:'Patrol',title:'Awaiting a convoy',
     hint:'Open Stars (X) to check your supply routes.'}
-  const n=c.pilot, cargo=c.cargo+' ore → '+c.to
+  const n=c.pilot, cargo=c.cargo+' '+c.mineral+' → '+c.to
   if(c.protected || c.missed)
     return {goal:n,verb:'Patrol',title:n.name+(c.missed?' · Shipment lost':' · Cargo secured'),
       hint:'Next watch in '+(c.seconds??Math.ceil((1-c.progress)*40))+'s'}
-  const shot=c.attacker && distance(f.ship,c.attacker)<=gunReach
+  const shot=c.attacker && distance(f.ship,c.attacker)<=batteryRange(f)
   const near=distance(f.ship,n)<=escortReach
   if(shot) return {goal:c.attacker,verb:'Fire',title:'Defend '+n.name,
     hint:'Hold Space or Fire to intercept Blackwake.'}
@@ -422,9 +456,16 @@ export function fieldGuide(f){
   const goal=freightGoal(f)
   if(!goal) return {goal:null,verb:'Wait',title:'Mines reloading',hint:'Stay close for the next shipment.'}
   const close=inReach(f.ship,goal)
-  if(goal.kind==='mine') return {goal,verb:'Load',title:'Load at '+goal.name,
-    hint:close?'Press Space or Load for ore.':'Fly into the port to load ore.'}
-  if(goal.kind==='refinery') return {goal,verb:'Refine',title:'Refine '+f.cargo+' ore',hint:'Press Space or Refine for a premium.'}
+  if(goal.kind==='mine'){
+    const key=available(f)
+    if(!key) return {goal,verb:'Wait',title:'Waiting for miners',
+      hint:'Check the depot on Stars (X) or undock to mine by hand.'}
+    return {goal,verb:'Load',title:'Load '+key+' at '+goal.name,
+      hint:close?'Press Space or Load for '+key+'.':'Fly into the port to load '+key+'.'}
+  }
+  const load=f.cargo+' '+(f.mineral||'ferrite')
+  if(goal.kind==='refinery') return {goal,verb:'Refine',title:'Refine '+load,hint:'Press Space or Refine for a premium.'}
   return {goal,verb:'Unload',title:'Deliver to '+goal.name,
-    hint:close?'Press Space or Unload for '+f.cargo+' ore.':f.refined?'Carry the refined ore to the exchange.':'Stop at a forge for a higher fee.'}
+    hint:close?'Press Space or Unload for '+load+'.':f.refined || !canRefine(f.mineral)?
+      'Carry '+load+' to the exchange.':'Stop at a forge for a higher fee.'}
 }

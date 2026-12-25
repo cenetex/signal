@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { universe, enter } from './scales.mjs'
+import { receiveFreight } from './yards.mjs'
 import { deed } from './society.mjs'
 import { passage, reserve, forecast, charter } from './passage.mjs'
 
@@ -10,10 +11,12 @@ function ready(){
   g.ships=[1,2].map(level=>({id:'f'+level,name:'Moth '+level,level,
     capacity:48,color:'#8ce7db',owner:0}))
   g.stars[0].stock=12
+  receiveFreight(g,6)
+  receiveFreight(g,2,'copper')
   return g
 }
-test('private launch holds for the pilot, charges once at boarding and reloads in flight',()=>{
-  const g=ready(), order={id:'f1',freight:true}
+test('private launch holds for the pilot, loads one commodity at boarding and reloads in flight',()=>{
+  const g=ready(), order={id:'f1',freight:true,mineral:'copper'}
   assert.ok(!reserve(g,4,p,2,order))
   assert.ok(!reserve(g,4,p,1,{id:'fake'}))
   assert.ok(reserve(g,4,p,1,order))
@@ -23,14 +26,20 @@ test('private launch holds for the pilot, charges once at boarding and reloads i
   assert.ok(reserve(g,null,p))
   assert.equal(g.stars[0].stock,12)
   reserve(g,4,p,1,order)
-  g.stars[0].stock=3
+  assert.equal(g.stars[0].yard.copper,2)
+  // A workshop used one coil lot between reservation and departure.
+  g.stars[0].yard.copper--
   passage(g,p,{action:true})
   assert.equal(g.voyage.freight,1)
-  assert.equal(g.stars[0].stock,1)
+  assert.equal(g.voyage.mineral,'copper')
+  assert.equal(g.stars[0].yard.copper,0)
+  assert.equal(g.stars[0].yard.ferrite,6)
   const copy=JSON.parse(JSON.stringify(g))
   for(let i=1;i<180;i++) passage(copy,p,{action:true})
   assert.equal(passage(copy,p,{}),'depart')
-  assert.equal(copy.stars[0].stock,1)
+  assert.equal(copy.stars[0].stock,12)
+  assert.equal(copy.stars[0].yard.copper,0)
+  assert.equal(copy.voyage.freight,1)
 })
 
 test('cargo space scales with the hull, private warship guns save the drop',()=>{
@@ -41,6 +50,8 @@ test('cargo space scales with the hull, private warship guns save the drop',()=>
   passage(g,p,{action:true})
   while(passage(g,p,{})!=='drop') assert.ok(g.clock<1000)
   const v=g.voyage
+  assert.equal(v.mineral,'ferrite')
+  assert.equal(g.stars[0].yard.ferrite,0)
   enter(g,v.port.address)
   deed(g,'visit',0)
   const abandoned=structuredClone(g)
