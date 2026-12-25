@@ -1,3 +1,4 @@
+import { lockHint, mineralName, nextDeposit } from './geology.mjs'
 import { remember } from './memory.mjs'
 
 // The only clock is step(). A JSON snapshot contains everything required to
@@ -30,6 +31,7 @@ function body(id, x, y, r) {
 function spawn(w, kind, x, y, r) {
   const maxHp = kind === 'rock' ? Math.round(r * 2.4) : 1
   const rock = { ...body('r' + ++w.serial, x, y, r), kind, hp: maxHp, maxHp }
+  if(w.geology && kind==='rock') rock.mineral=nextDeposit(w)
   w.rocks.push(rock)
   return rock
 }
@@ -182,9 +184,11 @@ export function target(w, p) {
 function split(w, rock, actor) {
   w.rocks.splice(w.rocks.indexOf(rock), 1)
   const angle = bearing(rock, actor)
-  event(w, 'break', rock, 'Ferrite exposed', actor, angle, 1, { radius:rock.r })
+  event(w, 'break', rock, mineralName(rock)+' exposed', actor, angle, 1, { radius:rock.r })
   for (const dir of [angle, angle + Math.PI]) {
     const ore = spawn(w, 'ore', rock.x + 18 * Math.cos(dir), rock.y + 18 * Math.sin(dir), 11)
+    // The rear fragment of a geode is its silicate shell.
+    if(rock.mineral) ore.mineral=rock.mineral==='jewel' && dir!==angle?'silica':rock.mineral
     if (rock.origin) ore.origin = rock.origin
     ore.vx = rock.vx + 32 * Math.cos(dir)
     ore.vy = rock.vy + 32 * Math.sin(dir)
@@ -194,7 +198,7 @@ function split(w, rock, actor) {
 function latch(w, p, item) {
   p.tow = item.id
   p.beam = null
-  const label = item.kind === 'mail' ? 'Letter' : item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : 'Ferrite'
+  const label = item.kind === 'mail' ? 'Letter' : item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : mineralName(item)
   event(w, 'tow', item, label + ' locked', p)
 }
 
@@ -206,7 +210,7 @@ function release(w, p, item) {
   item.owner = p.id
   item.flight = ore ? 75 : 12
   p.tow = null
-  event(w, 'throw', item, ore ? 'Ferrite away' : item.kind === 'mail' ? 'Letter released' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
+  event(w, 'throw', item, ore ? mineralName(item)+' away' : item.kind === 'mail' ? 'Letter released' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
 }
 
 function tool(w, p, down) {
@@ -225,6 +229,12 @@ function tool(w, p, down) {
     return
   }
   if (item.kind !== 'rock') return latch(w, p, item)
+  const locked = lockHint(w,item,p)
+  if (locked) {
+    p.beam = null
+    if (tap) event(w,'locked',item,locked,p)
+    return
+  }
   p.beam = item.id
   item.cut ??= bearing(item, p)
   item.cutPose ??= item.angle
@@ -402,7 +412,7 @@ function autopilot(w, p) {
       goal = salvage(w, p, parent, parent.range + 90, true)
       destination = site.online ? site : parent
     }
-    if (goal?.kind === 'ore') p.job = 'Salvage ferrite'
+    if (goal?.kind === 'ore') p.job = 'Salvage '+(goal.mineral||'ferrite')
     if (goal && distance(p, goal) < 90) {
       latch(w, p, goal)
       p.route = destination.id
@@ -515,7 +525,7 @@ function frontierHandoff(w, p, item) {
       if (!site.stock) site.consumeAt = w.tick + 1800
       site.stock++
       p.credits += payout
-      event(w, 'trade', site, site.name + (extra ? '  /  Express freight  +' : '  /  Ferrite  +') + payout, p, 0, 1, details)
+      event(w, 'trade', site, site.name + (extra ? '  /  Express freight  +' : '  /  '+mineralName(item)+'  +') + payout, p, 0, 1, { ...details, mineral:item.mineral||'ferrite' })
       return true
     }
     if (!site.online && distance(item, parent) <= INTAKE && needsFrame(w, site)) {
@@ -555,7 +565,7 @@ function handoff(w, p) {
     p.credits += 12
     w.delivered++
     w.stock = Math.min(w.stock + 1, w.need)
-    event(w, 'sell', home, p.name + ' delivered ferrite  +12', p)
+    event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1, { mineral:item.mineral||'ferrite' })
     if (w.need && w.stock === w.need && !w.rocks.some(r => r.kind === 'coil')) {
       spawn(w, 'coil', 88, 0, 16)
     }
@@ -575,7 +585,7 @@ function handoff(w, p) {
   }
 }
 
-const solid = (r, p) => r.kind === 'rock' || (r.kind === 'ore' && r.flight && r.owner !== p.id)
+const solid = (r, p) => (r.kind === 'rock' && r.mineral!=='gas') || (r.kind === 'ore' && r.flight && r.owner !== p.id)
 function damage(p, speed) {
   const base = Math.max(0, Math.round((speed - 153) * 0.23))
   return p.fit === 'shield' ? Math.ceil(base / 2) : base
@@ -643,7 +653,7 @@ function contact(w, p, a) {
     p.thrust = p.boost = p.reverse = p.braking = p.stopping = false
     p.boostTime = p.turn = 0
     p.vx = p.vy = 0
-    event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown ferrite', p, angle, 1, source)
+    event(w, 'death', p, a.kind === 'rock' ? 'Asteroid impact' : 'Thrown '+(a.mineral||'ferrite'), p, angle, 1, source)
   }
 }
 

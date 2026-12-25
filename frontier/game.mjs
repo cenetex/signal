@@ -1,3 +1,4 @@
+import { configureGeology, mineralName, mineralColor, lockHint } from './geology.mjs';
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
@@ -171,6 +172,7 @@ function plot(){
       realm=universe(seed);
       starMap.close();
       if(world.tint) {solo(); carry(previous,pilot);}
+      else surveyBelt();
       save();
     }
   });
@@ -266,8 +268,13 @@ function crossing(input){
   }
   return true;
 }
+function surveyBelt(){
+  if(cruising() && realm) configureGeology(world,realm.stars[realm.location],
+    (realm.ships||[]).reduce((n,s)=>Math.max(s.level,n),0));
+}
 function sync(next,pid) {
   world = ensureFrontier(next);
+  surveyBelt();
   route = read(routeKey()) || '';
   id = pid;
   pilot = world.players.find(p => p.id === id);
@@ -722,10 +729,19 @@ function guidance() {
       'Hold '+(touch.matches?'Cut':'Space')+' to cut the tow lines.':'Fly within '+REACH+' m of the raiders to intercept.','Cut');
   }
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if(cruising() && !cargo && contact?.kind==='rock'){
+    const hint=lockHint(world,contact,pilot);
+    if(hint) return choice(contact,mineralName(contact),hint,'Mine');
+    if(contact.mineral!=='ferrite') return choice(contact,
+      (contact.mineral==='gas'?'Skim ':pilot.beam?'Cutting ':'Mine ')+mineralName(contact),
+      'Hold '+key+' to collect. Tow the load to port.','Mine');
+  }
+  if(cruising() && cargo?.mineral && cargo.mineral!=='ferrite')
+    return choice(world.stations[0],'Deliver '+mineralName(cargo),'Fly through the ring to unload.','Throw');
   if(world.tint) {
     const name=world.stations[0].name;
     if(cargo) return choice(world.stations[0],'Return to '+name,'Hold reverse from rest, then release inside the ring.','Throw');
-    if(contact?.kind==='ore') return choice(contact,'Take the ferrite','Tap the tool to tow.','Tow');
+    if(contact?.kind==='ore') return choice(contact,'Take '+mineralName(contact),'Tap the tool to tow.','Tow');
     const star=realm.stars[realm.location];
     const rock=contact||world.rocks.reduce((a,b)=>!a||dist(pilot,b)<dist(pilot,a)?b:a,null);
     return choice(rock,'Mine for '+star.name,contact?'Hold '+key+' to cut. Haul ore home to earn trust.':'Close to '+REACH+' m. Each delivery builds local support.','Mine');
@@ -755,7 +771,7 @@ function guidance() {
     return choice(coil,'Collect the relay coil','Close to '+REACH+' m. Target the glowing coil.',contact?.kind === 'rock' ? 'Mine':'Tow');
   }
   if (contact?.kind === 'ore')
-    return choice(contact,'Latch the ferrite',touch.matches ? 'Tap Tow to secure the ore.' : 'Press Space to secure the ore.','Tow');
+    return choice(contact,'Latch '+mineralName(contact),touch.matches ? 'Tap Tow to secure the ore.' : 'Press Space to secure the ore.','Tow');
   const focus = world.rocks.find(a=>a.id===pilot.beam) || contact;
   if (focus) return choice(focus,pilot.beam ? 'Cutting ferrite' : 'Fracture the asteroid',
     'Hold '+key+' until the tether catches.','Mine');
@@ -963,7 +979,7 @@ function cues(goal,view,pilot=helm()) {
         ctx.rotate(Math.PI/2);
       }
       const label = goal.kind==='dock'?rank(goal.level).toUpperCase()+' BAY':field() && goal.name?goal.name.toUpperCase():goal.kind==='raider'?'BLACKWAKE':goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
-        goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? 'FERRITE' : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? 'ORE' : 'INTAKE';
+        goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? mineralName(goal).toUpperCase() : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? mineralName(goal).toUpperCase() : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam && pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);
