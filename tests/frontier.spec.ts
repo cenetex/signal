@@ -501,12 +501,12 @@ test('a pilot fits cargo racks and two filter hexes without opening the map', as
   await expect(page.locator('#objective')).toHaveText('Add the silica filter');
   await page.keyboard.press('e');
   await expect(page.locator('#objective')).toHaveText('Fit the silica filter',{timeout:14000});
-  await page.keyboard.press('b');
+  await page.locator('#buildShip').click();
   await expect(page.locator('#partDetail')).toContainText('Filter 2 · Silica');
   await page.locator('[data-joint="-1,2"]').click();
   await page.keyboard.press('Escape');
   await expect(page.locator('#objective')).toHaveText('Fit the copper filter',{timeout:14000});
-  await page.keyboard.press('b');
+  await page.locator('#buildShip').click();
   await page.locator('[data-joint="0,2"]').click();
   await expect(page.locator('#fitStatus')).toContainText('Only slag discarded');
   await page.keyboard.press('Escape');

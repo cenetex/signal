@@ -1434,9 +1434,10 @@ function frame(now) {
   camera.watch=(camera.watch||0)+((watching?1:0)-(camera.watch||0))*(1-Math.exp(-elapsed*5));
   if(!f && !v && !refit && camera.watch>.001){
     const focus=camera.watch;
-    view.x+=(-12-view.x)*focus;
-    view.y+=(20-view.y)*focus;
-    view.zoom+=(Math.max(view.zoom,Math.min(w/310,h/245))-view.zoom)*focus;
+    // Leave room below the crusher for the last gate and its waste plume.
+    view.x+=(-39-view.x)*focus;
+    view.y+=(60-view.y)*focus;
+    view.zoom+=(Math.max(view.zoom,Math.min(w/400,h/320))-view.zoom)*focus;
   }
   if(berth){
     view.x+=(v.x-view.x)*zoomOut;
