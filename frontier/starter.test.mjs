@@ -8,7 +8,7 @@ import { attach, fittingSite } from './refit.mjs'
 import { billOf, missingTools, tugPerformance } from './parts.mjs'
 import { commitLayout, partsGuide } from './modules.mjs'
 import { encodeRealm, decodeRealm } from './storage.mjs'
-import { deliver, runWorks } from './economy.mjs'
+import { deliver, runWorks, receiveTow } from './economy.mjs'
 import { latch, undock } from './descent.mjs'
 
 function flight(){
@@ -59,11 +59,23 @@ test('the kit can be fitted in either order, then a real cut powers the first ra
   for(let i=0;i<150 && p.tow;i++) step(w,{local:{brake:true}})
   const sale=w.events.find(e=>e.type==='sell' && e.playerId===p.id)
   assert.ok(sale)
-  deliver(g,'ore',1,sale.mineral)
+  receiveTow(g,sale)
+  const s=g.stars[0]
+  assert.deepEqual(s.flow.source,{...sale.source,towed:true})
+  assert.ok(!w.rocks.some(r=>r.id===sale.source.id))
+  assert.equal(s.yard.plate,0)
+  assert.ok(!latch(g,p))
+  g.clock=s.flow.end
+  assert.equal(runWorks(g).kind,'frame')
+  assert.equal(s.yard.frame,0)
+  g.clock=s.flow.end
+  runWorks(g)
   assert.ok(latch(g,p))
   assert.equal(runWorks(g).kind,'plate')
-  g.clock+=50
+  g.clock=s.flow.end
   assert.equal(runWorks(g).kind,'frame')
+  g.clock=s.flow.end
+  runWorks(g)
   assert.ok(undock(g,p))
   assert.equal(attach(g,fittingSite(g),'cargo',-1,0),'')
   assert.equal(g.stars[0].yard.frame,0)

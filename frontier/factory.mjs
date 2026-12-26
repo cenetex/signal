@@ -1,6 +1,6 @@
 import { adjacent } from './hex.mjs'
 
-const shift=50, bin=24
+const bin=24
 const stages=[
   ['plate',2,'frame',1,'Frame pressed'],
   ['ferrite',1,'plate',2,'2 iron ingots'],
@@ -22,7 +22,7 @@ function route(layout,source,target,power=false){
   }
 }
 
-function line(layout){
+export function factoryLine(layout){
   let reason='Add a smelter'
   for(const machine of layout){
     if(machine.kind!=='refinery') continue
@@ -43,27 +43,73 @@ function line(layout){
 }
 
 export function factoryStatus(layout){
-  return line(layout).reason
+  return factoryLine(layout).reason
 }
 
-// The ledger changes once, at the start of a transfer. Its saved end
-// time also gates the next shift, including after a reload.
-export function stepFactory(s,layout,tick){
-  const y=s.yard
-  if(!y || y.job || tick<s.flow?.end) return
-  for(const [input,take,kind,make,text] of stages){
-    if(!(y[input]>=take && y[kind]<=bin-make)) continue
-    const rig=line(layout)
-    if(rig.reason) return
-    const pressing=kind==='frame'
-    const path=(pressing?rig.press:rig.intake).map(({x,y})=>({x,y}))
-    y[input]-=take
-    y[kind]+=make
-    if(pressing){
-      s.produced??={}
-      s.produced.frame=Math.min(y.frame,(s.produced.frame||0)+1)
+// Raw lots arriving from a tow or a shuttle stay outside spendable stock.
+// Store the pose with the lot so a busy crane can pick it up later.
+export function feed(s,input,source){
+  if(!['ferrite','copper','silica'].includes(input)) return false
+  const queue=s.infeed??=[]
+  if((s.yard?.[input]||0)+queue.filter(a=>a.input===input).length>=bin) return false
+  queue.push({input,source})
+  return true
+}
+
+export function processing(s,input){
+  return (s.flow?.input===input || s.infeed?.some(a=>a.input===input))
+}
+
+export function operation(flow,clock){
+  if(!flow?.input) return ''
+  if(clock>=flow.end) return 'Output full'
+  if(flow.input==='plate') return clock<flow.feedEnd?'Feeding the press':'Pressing a frame'
+  if(clock<flow.grabEnd) return 'Grabbing '+flow.input
+  if(clock<flow.crushEnd) return 'Crushing '+flow.input
+  if(clock<flow.feedEnd) return 'Feeding the furnace'
+  if(clock<flow.heatEnd) return 'Smelting '+flow.input
+  return flow.kind==='plate'?'Casting ingots':flow.kind==='coil'?'Winding copper':'Cutting wafers'
+}
+
+// A batch owns its inputs until the product clears the machine. A full bin
+// blocks the exit, never discards a load. Old saves already credited output.
+export function stepFactory(s,layout,tick,onFinish){
+  const y=s.yard, flow=s.flow
+  if(!y || tick<flow?.end) return
+  if(flow){
+    if(flow.input){
+      if(y[flow.kind]+flow.make>bin) return
+      y[flow.kind]+=flow.make
+      if(flow.kind==='frame'){
+        s.produced??={}
+        s.produced.frame=Math.min(y.frame,(s.produced.frame||0)+1)
+      }
     }
-    s.flow={from:path[0],to:path.at(-1),path,start:tick,end:tick+shift,kind,text}
-    return s.flow
+    delete s.flow
+    if(flow.input) onFinish?.(flow)
+  }
+  const hopper=s.infeed
+  // A non-starter slipway controls its own bill of materials. Towed ore
+  // can still be processed for it without spending its reserved ingots.
+  if(y.job && !y.job.starter && !hopper?.length) return
+  const next=hopper?.find(a=>{
+    const stage=stages.find(row=>row[0]===a.input)
+    return stage && y[stage[2]]<=bin-stage[3]
+  })
+  for(const [input,take,kind,make,text] of stages){
+    const pressing=kind==='frame', lot=next?.input===input?next:null
+    if(pressing && y.job && !y.job.starter) continue
+    if(!lot && (y[input]<take || (!pressing && (next || y.job)))) continue
+    if(y[kind]>bin-make) continue
+    const rig=factoryLine(layout)
+    if(rig.reason) return
+    const path=(pressing?rig.press:rig.intake).map(({x,y})=>({x,y}))
+    if(lot) hopper.splice(hopper.indexOf(lot),1)
+    else y[input]-=take
+    const grabEnd=tick+(pressing?0:56), crushEnd=grabEnd+(pressing?0:40)
+    const feedEnd=crushEnd+36+12*(path.length-2)
+    const heatEnd=feedEnd+(pressing?34:54), end=heatEnd+(pressing?0:24)
+    return s.flow={from:path[0],to:path.at(-1),path,start:tick,grabEnd,crushEnd,feedEnd,heatEnd,end,
+      input,source:lot?.source,towed:pressing?flow?.kind==='plate' && flow.towed:lot?.source?.towed,kind,make,text}
   }
 }

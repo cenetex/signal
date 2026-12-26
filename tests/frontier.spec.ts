@@ -337,6 +337,7 @@ test('reloading the carrier preserves command until the tug undocks', async ({pa
   await page.keyboard.down('s');
   await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
   await page.keyboard.up('s');
+  await expect(page.locator('#latch')).toBeVisible({timeout:14000});
   await expect(page.locator('#latch')).toContainText('Carrier');
   await page.keyboard.press('e');
   await page.keyboard.down('w');
@@ -477,8 +478,11 @@ test('a pilot snaps a hex directly onto a tug without opening the map', async ({
   await page.keyboard.down('s');
   await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
   await page.keyboard.up('s');
+  await expect(page.locator('#objective')).toHaveText(/Grabbing ferrite|Crushing ferrite/);
+  await expect(page.locator('#objective')).toHaveText('Smelting ferrite',{timeout:10000});
+  await expect(page.locator('#objective')).toHaveText('Refinery online',{timeout:9000});
   await page.keyboard.press('e');
-  await expect(page.locator('#objective')).toHaveText('Frame ready',{timeout:10000});
+  await expect(page.locator('#objective')).toHaveText('Frame ready',{timeout:14000});
   await page.keyboard.press('q');
   await expect(page.locator('#undock')).toBeHidden();
   await expect(page.locator('#objective')).toHaveText('Build cargo racks');

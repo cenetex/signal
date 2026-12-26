@@ -1,6 +1,7 @@
 // One build order reserves real finished parts. Foundry tools come from
 // the same two output cradles that the pilot emptied at launch.
-import { craft, unload } from './yards.mjs'
+import { feed, processing } from './factory.mjs'
+import { craft, inventory } from './yards.mjs'
 import { queueMine, advanceFreight } from './sim.mjs'
 
 const orders=[
@@ -25,13 +26,13 @@ export function minePlan(g,w){
   // their own clock, so raw ore in the bin gives a different hint.
   let mineral='',reason=''
   if((y?.frame||0)<frames){
-    if(y?.ferrite || y?.plate>=2) reason='Pressing a frame'
+    if(y?.ferrite || y?.plate>=2 || processing(s,'ferrite') || processing(s,'plate')) reason='Pressing a frame'
     else mineral='ferrite'
   }else if((y.coil||0)<copper){
-    if(y.copper) reason='Winding copper'
+    if(y.copper || processing(s,'copper')) reason='Winding copper'
     else mineral='copper'
   }else if((y.wafer||0)<boards){
-    if(y.silica) reason='Cutting wafers'
+    if(y.silica || processing(s,'silica')) reason='Cutting wafers'
     else mineral='silica'
   }else if(g.tug.bay?.lines.some(l=>!l.stock)) reason='Assembling mining tools'
   return {...plan,reason,mineral,ready:!mineral && !reason}
@@ -52,5 +53,17 @@ export function commissionMine(g,w,p){
 // Use the same overflow queue as pilot deliveries if a bin fills in flight.
 export function runSupply(g,w){
   const s=g.stars[0]
-  return advanceFreight(w,s.yard,key=>unload(g,s,key))
+  const line=w.line
+  let bins=s.yard
+  if(line.phase==='waiting' && line.ticks>=299 && s.infeed?.length){
+    bins={...bins}
+    for(const lot of s.infeed) bins[lot.input]++
+  }
+  return advanceFreight(w,bins,key=>{
+    inventory(g,s)
+    if(!feed(s,key,{...line.origin,r:10,angle:0,id:'load-'+line.loads})){
+      s.overflow??={}
+      s.overflow[key]=(s.overflow[key]||0)+1
+    }
+  })
 }

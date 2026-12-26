@@ -10,7 +10,8 @@ import { configureGeology, mineralName, mineralColor, lockHint } from './geology
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { runWorks, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
+import { operation } from './factory.mjs';
+import { runWorks, receiveTow, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
@@ -432,7 +433,7 @@ function events(w) {
       const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'build',mail:'rescue',rescue:'rescue'}[e.type];
       if(kind && e.playerId===id){
         const service=deed(realm,kind);
-        const news=deliver(realm,kind,1,e.mineral||'ferrite');
+        const news=e.type==='sell'?receiveTow(realm,e):deliver(realm,kind,1,e.mineral||'ferrite');
         if(world.geology?.level!==levelOf(realm)) surveyBelt();
         if(!realm.rigFlown && realm.stars[realm.location].rigId) until=0;
         else announce(news||service,2200);
@@ -875,6 +876,8 @@ function guidance() {
     return {goal,verb:field()?'Hold':'Mine',title:'Dock · '+goal.name,
       hint:'Fly to the mint bay. '+(touch.matches?'Tap again':'Press E again')+' to cancel.'};
   }
+  const local=cruising() && realm.stars[realm.location];
+  const work=local?.flow, operationName=operation(work,realm?.clock);
   if(field()){
     const f=field(), ship=f.ship;
     if(f.warning) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
@@ -883,6 +886,7 @@ function guidance() {
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
         return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
+      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.text,verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -911,6 +915,11 @@ function guidance() {
       'Hold '+(touch.matches?'Cut':'Space')+' to cut the tow lines.':'Fly within '+REACH+' m of the raiders to intercept.','Cut');
   }
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if(operationName && !cargo && !pilot.beam && dist(pilot,world.stations[0])<235 &&
+     (local.yard?.job?.starter || work.source?.towed || work.towed)){
+    return choice(null,operationName,work.kind==='frame'?'Fitting the refinery frame':
+      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers','Mine');
+  }
   if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
     const rig=dock(realm);
     return choice(rig,'Refinery online',inReach(pilot,rig)?(touch.matches?'Tap Dock to take command':'E · Take command'):'Fly into the refinery ring','Mine');
@@ -1388,6 +1397,18 @@ function frame(now) {
     }
     view.clock=realm.clock;
     view.due=realm.dragon.due-realm.turn;
+  }
+  // Bring the working deck into frame only while watching a handoff.
+  // Free flight, manual thrust and distant automated loads keep their camera.
+  const watching=!v && !f && !refit && !pilot.tow && !subject && !pilot.thrust &&
+    (view.flow?.towed || view.star?.yard?.job?.starter && view.flow?.input) &&
+    dist(pilot,world.stations[0])<130 && Math.hypot(pilot.vx,pilot.vy)<85;
+  camera.watch=(camera.watch||0)+((watching?1:0)-(camera.watch||0))*(1-Math.exp(-elapsed*5));
+  if(!f && !v && !refit && camera.watch>.001){
+    const focus=camera.watch;
+    view.x+=(-12-view.x)*focus;
+    view.y+=(20-view.y)*focus;
+    view.zoom+=(Math.max(view.zoom,Math.min(w/310,h/245))-view.zoom)*focus;
   }
   if(berth){
     view.x+=(v.x-view.x)*zoomOut;
