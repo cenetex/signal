@@ -41,7 +41,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_shipping_linux_runner_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "deploy-fly.yml", "replay.yml", "release.yml"):
-            for runner in ("ubuntu-latest", "ubuntu-26.04"):
+            for runner in ("ubuntu-latest", "ubuntu-26.04", "ubuntu-slim"):
                 with self.subTest(workflow=workflow, runner=runner):
                     failures = self.failures(
                         workflow=workflow,
@@ -52,6 +52,15 @@ class WorkflowContractTests(unittest.TestCase):
                         "Linux runner must be pinned to ubuntu-24.04" in failure
                         for failure in failures
                     ), failures)
+
+    def test_aggregate_uses_slim_runner_and_exact_revision(self) -> None:
+        for before, after, reason in (
+            ("runs-on: ubuntu-slim", "runs-on: ubuntu-24.04", "must use ubuntu-slim"),
+            ('test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"', "true", "must verify the workflow revision"),
+        ):
+            with self.subTest(before=before):
+                failures = self.failures(workflow="ci.yml", before=before, after=after)
+                self.assertTrue(any(reason in failure for failure in failures), failures)
 
     def test_shipping_linux_matrix_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "release.yml"):
