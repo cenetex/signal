@@ -339,8 +339,17 @@ def contract_failures(
     failures.extend(
         exact_aggregate_env_failures(aggregate, policy_lanes)
     )
-    if "if: always()" not in aggregate:
-        failures.append("ci.yml: ci-required must run with if: always()")
+    events = "opened, synchronize, reopened, converted_to_draft, ready_for_review"
+    if f"  pull_request:\n    types: [{events}]\n" not in ci:
+        failures.append("ci.yml: cover every PR update and transition to ready")
+    guard = "github.event.pull_request.draft != true"
+    if f"\n    if: {guard}\n" not in classify:
+        failures.append("ci.yml: only drafts may defer classification")
+    if f"\n    if: always() && {guard}\n" not in aggregate:
+        failures.append("ci.yml: always require the aggregate on non-drafts")
+    name = "github.event.pull_request.draft && 'Draft (awaiting review)' || 'ci-required'"
+    if "    name: ${{ " + name + " }}\n" not in aggregate:
+        failures.append("ci.yml: a skipped draft must not advertise ci-required")
     if "python3 scripts/check_ci_required.py" not in aggregate:
         failures.append(
             "ci.yml: ci-required must execute its checked aggregate"
