@@ -1,5 +1,7 @@
 import { adjacent } from './hex.mjs'
 
+export const filterOrder=['ferrite','silica','copper']
+export const filterNames=['Iron','Silica','Copper']
 const bin=24
 const stages=[
   ['plate',2,'frame',1,'Frame pressed'],
@@ -7,6 +9,40 @@ const stages=[
   ['copper',1,'coil',2,'2 copper coils'],
   ['silica',1,'wafer',2,'2 silicon wafers']
 ]
+
+// Each crusher has three successive gates. The order follows the physical
+// chain from the intake. In a triangle prefer the earlier fitted gate.
+function bank(layout,head){
+  const gates=layout.filter(p=>p.kind==='sorter')
+  let best=[]
+  function walk(tile,path){
+    if(path.length>best.length) best=path
+    if(path.length===filterOrder.length) return
+    for(const gate of gates) if(!path.includes(gate) && adjacent(tile,gate)) walk(gate,[...path,gate])
+  }
+  walk(head,[])
+  return best
+}
+
+// Every rock contains a rich seam, two traces and inert gangue. Two
+// retained grains make one product. An odd grain waits in its own bin.
+export function sortBatch(input,filters,grit={}){
+  const [a,b]=filterOrder.filter(key=>key!==input)
+  const mix=[input,a,input,'slag',input,b,input,'slag']
+  const recovered={},dumped={},outputs={},rest={...grit}
+  const enabled=filterOrder.slice(0,filters.length)
+  for(const key of mix){
+    const bin=enabled.includes(key)?recovered:dumped
+    bin[key]=(bin[key]||0)+1
+  }
+  for(const [key,n] of Object.entries(recovered)){
+    const count=n+(grit[key]||0)
+    const product=stages.find(row=>row[0]===key)[2]
+    if(count>=2) outputs[product]=Math.floor(count/2)
+    rest[key]=count%2
+  }
+  return {mix,filters:filters.map(({x,y})=>({x,y})),recovered,dumped,outputs,rest}
+}
 
 // Power crosses any joint. Freight needs an open face or a continuous
 // run of structural frames and cargo holds between the two machines.
@@ -36,7 +72,15 @@ export function factoryLine(layout){
       continue
     }
     const press=route(layout,machine,['workshop'])
-    if(press) return {intake:intake.reverse(),press,reason:''}
+    if(press){
+      intake.reverse()
+      const filters=bank(layout,intake[0])
+      if(filters.length!==layout.filter(p=>p.kind==='sorter').length){
+        reason='Connect sorters in a row from the crusher'
+        continue
+      }
+      return {intake,press,filters,reason:''}
+    }
     reason='Link smelter to press'
   }
   return {reason}
