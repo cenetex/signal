@@ -95,6 +95,39 @@ function unit(raw,kind){
       v.box(x-2,y-3,1,x+2,y+3,3,x*d>0?'copper':'gold')
       for(const i of sides) v.box(x-2,y+2*i,4,x+2,y+2*i,4,'steel')
     }
+  }else if(kind==='laser'){
+    // A hot cutting rail between two tapered banks of cooling fins.
+    v.box(-8,-5,1,4,7,2,'slate')
+    for(const d of sides){
+      for(let x=-8;x<=3;x++){
+        const y=1+d*(x<0?6:5-Math.floor(x/2))
+        v.box(x,Math.min(y,1+3*d),3,x,Math.max(y,1+3*d),4,'copper')
+        if(x<0 && x%2) v.set(x,1+4*d,5,'gold')
+      }
+      v.box(-8,1+2*d,4,3,1+2*d,5,'ink')
+      v.box(-6,1+2*d,6,-4,1+2*d,6,'hull')
+    }
+    v.box(-8,0,3,7,2,5,'copper')
+    v.box(-6,1,6,7,1,6,'fire')
+    v.box(3,-2,2,5,4,5,'steel')
+    v.box(4,-2,6,4,4,6,'ink')
+    v.box(6,0,6,7,2,6,'fire')
+    v.set(7,1,7,'ice')
+  }else if(kind==='tractor'){
+    // A horseshoe of induction coils cradles a bright suspended core.
+    for(let x=-9;x<=5;x++) for(let y=-7;y<=9;y++){
+      const d=Math.hypot(x+1,y-1)
+      if(d<4.5 || d>8.5 || (x>0 && Math.abs(y-1)<4)) continue
+      v.box(x,y,1,x,y,3,'blue')
+      v.set(x,y,4,x>=3?'hull':d<6?'mint':'teal')
+      if(x>=4) v.set(x,y,5,'mint')
+    }
+    for(let x=-2;x<=2;x++) for(let y=-2;y<=2;y++){
+      const d=Math.abs(x)+Math.abs(y)
+      if(d>3) continue
+      v.box(x,y+1,1,x,y+1,4,'blue')
+      v.set(x,y+1,5,d>1?'mint':'ice')
+    }
   }else if(kind==='mining'){
     for(const d of sides){
       const y=d*5
@@ -210,6 +243,7 @@ function sheet(w,h){
 // hatch until a matching neighbour supplies the lock and its power line.
 const rim=['#7b92ad','#465b74','#344765','#576c89','#d5e7ec','#a8bcd1']
 const stripe={drive:'#41cfff','drive+':'#bd83ff',hangar:'#ffbb3b',cargo:'#ffe077',
+  laser:'#ff8d26',tractor:'#64fff1',
   bridge:'#74ffdf',mining:'#4dd3be',battery:'#ff5775',refinery:'#ff8139',
   reactor:'#c48cff',anchor:'#ffc15c',hub:'#7ff6ff',workshop:'#f77746',drill:'#ffaa43',slipway:'#54a9ff'}
 function hex(c,a,tone){
@@ -327,6 +361,18 @@ export function assembly(layout,color='#83eee3'){
   if(plans.size>=9) plans.delete(plans.keys().next().value)
   plans.set(key,result)
   return result
+}
+
+// Use the same centred plan, rotation and clearance as the flight sprite.
+// Unmodified tugs and NPCs still emit from the middle of the ship.
+export function toolOrigin(ship,kind){
+  if(!ship.layout?.length) return ship
+  const plan=assembly(ship.layout,'#ffb45f')
+  const cell=plan.cells.find(p=>p.kind===kind)
+  if(!cell) return ship
+  const scale=29*ship.r/13/Math.max(plan.w,plan.h)
+  const ca=Math.cos(ship.angle),sa=Math.sin(ship.angle)
+  return {x:ship.x+(cell.x*ca-cell.y*sa)*scale,y:ship.y+(cell.x*sa+cell.y*ca)*scale}
 }
 
 // Local lights follow the cell they belong to. No animation allocates a
