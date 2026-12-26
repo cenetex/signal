@@ -275,7 +275,7 @@ def linux_runner_pin_failures(sources: dict[str, str]) -> list[str]:
         for lineno, line in enumerate(sources.get(name, "").splitlines(), start=1):
             if header := re.fullmatch(r"  ([\w-]+):\s*(?:#.*)?", line):
                 job = header.group(1)
-            if (name == "ci.yml" and job in {"classify", "ci-required"}
+            if (name == "ci.yml" and job == "ci-required"
                     and line == "    runs-on: ubuntu-slim"):
                 continue
             match = re.fullmatch(
@@ -324,9 +324,10 @@ def contract_failures(
 
     classify = job_block(ci, "classify")
     aggregate = job_block(ci, "ci-required")
-    for job, block in (("classify", classify), ("ci-required", aggregate)):
-        if "    runs-on: ubuntu-slim" not in block.splitlines():
-            failures.append(f"ci.yml: {job} must use ubuntu-slim")
+    if "    runs-on: ubuntu-slim" not in aggregate.splitlines():
+        failures.append("ci.yml: ci-required must use ubuntu-slim")
+    if 'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"' not in aggregate:
+        failures.append("ci.yml: ci-required must verify the workflow revision")
     for lane in sorted(policy_lanes):
         output = (
             f"{lane}: "

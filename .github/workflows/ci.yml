@@ -21,7 +21,7 @@ jobs:
   classify:
     name: Classify changed paths
     if: github.event.pull_request.draft != true
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-24.04
     outputs:
       policy: ${{ steps.paths.outputs.policy }}
       native: ${{ steps.paths.outputs.native }}
@@ -489,6 +489,14 @@ jobs:
       CI_SELECTED_PROGRAMS: ${{ needs.classify.outputs.programs }}
       CI_SELECTED_DEPLOYMENT: ${{ needs.classify.outputs.deployment }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Read the checked gate at the workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q
+          git -c credential.helper='!gh auth git-credential' fetch --quiet --depth=1 --no-tags \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD -- .github/ci-paths.json scripts/classify_ci_paths.py scripts/check_ci_required.py
       - name: Require every selected lane
         run: python3 scripts/check_ci_required.py

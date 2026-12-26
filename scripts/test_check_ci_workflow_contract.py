@@ -53,19 +53,14 @@ class WorkflowContractTests(unittest.TestCase):
                         for failure in failures
                     ), failures)
 
-    def test_orchestration_jobs_use_slim_runners(self) -> None:
-        for job in ("classify", "ci-required"):
-            with self.subTest(job=job):
-                block = contract.job_block(self.sources["ci.yml"], job)
-                failures = self.failures(
-                    workflow="ci.yml",
-                    before=block,
-                    after=block.replace("ubuntu-slim", "ubuntu-24.04"),
-                )
-                self.assertTrue(any(
-                    f"{job} must use ubuntu-slim" in failure
-                    for failure in failures
-                ), failures)
+    def test_aggregate_uses_slim_runner_and_exact_revision(self) -> None:
+        for before, after, reason in (
+            ("runs-on: ubuntu-slim", "runs-on: ubuntu-24.04", "must use ubuntu-slim"),
+            ('test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"', "true", "must verify the workflow revision"),
+        ):
+            with self.subTest(before=before):
+                failures = self.failures(workflow="ci.yml", before=before, after=after)
+                self.assertTrue(any(reason in failure for failure in failures), failures)
 
     def test_shipping_linux_matrix_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "release.yml"):
