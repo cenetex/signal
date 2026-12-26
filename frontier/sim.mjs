@@ -582,7 +582,9 @@ function handoff(w, p) {
   p.tow = null
   p.credits += 12
   w.delivered++
-  event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1, { mineral:item.mineral||'ferrite' })
+  const {id,x,y,r,angle}=item
+  event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1,
+    { mineral:item.mineral||'ferrite', source:{id,x:x-home.x,y:y-home.y,r,angle} })
   // The shared sector runs on pooled ore. Campaigns use physical stock
   // in Prospect's yard, so a sale can never also fund a free installation.
   if(w.need && !w.line?.industrial){
