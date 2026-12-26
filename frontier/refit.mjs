@@ -10,15 +10,12 @@ export function fittingSite(g){
   return {target:ship.rig?'station':null,layout:ship.layout,parts:ship.rig?stationComponents:components}
 }
 
-// Retain the existing yard restrictions and validate the current layout
-// again on click. Detached buttons can never repeat an earlier purchase.
+// Recheck the current hull on click. A stale joint cannot spend stock twice.
 export function attach(g,site,kind,x,y){
   const current=fittingSite(g)
   if(current.layout!==site.layout || current.target!==site.target) return 'Hull changed'
   const layout=[...site.layout,{kind,x,y}]
-  const {reason}=assess(g,layout,site.target)
-  if(reason) return reason
-  const result=commitLayout(g,layout,site.target)
+  const result=commitLayout(g,layout,site.target,true)
   return fittingSite(g).layout===site.layout?result:''
 }
 
@@ -70,6 +67,11 @@ export function openRefit(g,ship,save,exit){
     const ca=Math.abs(Math.cos(ship.angle)),sa=Math.abs(Math.sin(ship.angle))
     const halfX=Math.max((plan.w*ca+plan.h*sa)/(2*pitch),...open.map(p=>Math.abs(p.dx)+.58))
     const halfY=Math.max((plan.h*ca+plan.w*sa)/(2*pitch),...open.map(p=>Math.abs(p.dy)+.58))
+    const yard=g.stars[g.location].yard
+    const frames=yard?.frame||0
+    const price=kind==='frame' && (frames || target==='tug')?frames+' ready':
+      Object.entries(cost).map(([k,n])=>n+' '+k).join(' · ')
+    detail.textContent=name+' · '+price
     const top=finish.getBoundingClientRect().bottom+8
     const bottom=detail.getBoundingClientRect().top-12
     const spacing=Math.min(88,(innerWidth-28)/(2*halfX),Math.max(100,bottom-top)/(2*halfY))
@@ -81,7 +83,7 @@ export function openRefit(g,ship,save,exit){
     joints.replaceChildren()
     let firstError='',allowed=false
     for(const {x,y,dx,dy} of open){
-      const {reason}=assess(g,[...layout,{kind,x,y}],target)
+      const {reason}=assess(g,[...layout,{kind,x,y}],target,true)
       const b=document.createElement('button')
       b.dataset.joint=x+','+y
       b.style.left=dx*spacing+'px'
@@ -101,9 +103,8 @@ export function openRefit(g,ship,save,exit){
       }
       joints.append(b)
     }
-    const price=Object.entries(cost).map(([k,n])=>n+' '+k).join(' · ')
-    detail.textContent=name+'  ·  '+price
-    const reason=firstError==='Press a frame first'?'Tow ferrite to a refinery':firstError
+    const reason=firstError==='Press a frame first'?
+      (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
     status.textContent=success || (!open.length?'Hull full':allowed?'Tap + to attach':reason)
     status.classList.toggle('missing',!success && !allowed)
   }

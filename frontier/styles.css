@@ -216,6 +216,7 @@ button:disabled{opacity:.55;cursor:default}
 
 /* Build on the hull. Keep the same camera, with only exposed joints lit. */
 #buildShip[hidden],#refit[hidden],body.fitting :is(header,.orders,#hatches,#route,#touch,#controls,#transmission){display:none}
+#hatches:has(#undock[hidden]+#latch[hidden]){min-width:0}
 #refit{position:fixed;inset:0;z-index:3;--hex:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
 #finishFit{position:absolute;right:var(--pad);top:max(12px,env(safe-area-inset-top));background:#102739;color:var(--ice);border-color:#87e6c478;min-width:82px}
 #joints{position:absolute;left:50%;width:0;height:0}
@@ -231,7 +232,7 @@ button:disabled{opacity:.55;cursor:default}
 #joints button:is(:enabled:hover,:focus-visible) canvas{opacity:.92}
 #tray{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));width:max-content;max-width:calc(100% - 24px);left:50%;transform:translateX(-50%);text-align:center;text-shadow:0 1px 6px #030a10}
 #partDetail{font-size:15px;color:#efffff}
-#fitStatus{display:block;color:var(--ice);margin:6px 0 12px}
+#fitStatus{display:block;min-height:1.3em;color:var(--ice);margin:6px 0 12px}
 #fitStatus.missing{color:var(--amber)}
 #parts{display:flex;justify-content:center;flex-wrap:wrap;gap:5px;padding:6px;border-radius:12px;border:1px solid #acc5db40;background:#07121ff0;box-shadow:0 5px 22px #020c17aa}
 #parts button{width:48px;height:48px;padding:4px;background:transparent;border:1px solid transparent;border-radius:7px}

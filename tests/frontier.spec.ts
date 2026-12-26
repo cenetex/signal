@@ -402,3 +402,33 @@ test('the station designer keeps the hub fixed and saves moved drills', async ({
   await page.locator('[data-yard] [data-station]').click();
   await expect(page.locator('[data-snap="0,-1"]')).toHaveAttribute('data-part','drill');
 });
+
+test('a pilot snaps a hex directly onto a tug without opening the map', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(url);
+  await page.keyboard.press('b');
+  await expect(page.locator('[data-joint]')).toHaveCount(6);
+  await expect(page.locator('[data-joint="-1,0"]')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.down('Space');
+  await expect(page.locator('#objective')).toHaveText('Tow the ore home',{timeout:15000});
+  await page.keyboard.up('Space');
+  await page.keyboard.down('s');
+  await expect(page.locator('#credits')).toHaveText('12',{timeout:12000});
+  await page.keyboard.up('s');
+  await page.keyboard.press('e');
+  await expect(page.locator('#objective')).toHaveText('Frame ready',{timeout:10000});
+  await page.keyboard.press('q');
+  await expect(page.locator('#undock')).toBeHidden();
+  await expect(page.locator('#objective')).toHaveText('Fit your first frame');
+  await page.locator('#buildShip').click();
+  await expect(page.locator('#starmap')).toBeHidden();
+  await page.locator('[data-joint="-1,0"]').click();
+  await expect(page.locator('#fitStatus')).toHaveText('Frame attached');
+  await page.reload();
+  await page.keyboard.press('b');
+  await expect(page.locator('[data-joint="-1,0"]')).toHaveCount(0);
+  await expect(page.locator('[data-joint="-2,0"]')).toBeVisible();
+  await page.locator('#finishFit').click();
+  await expect(page.locator('#refit')).toBeHidden();
+});

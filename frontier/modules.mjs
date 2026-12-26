@@ -5,10 +5,15 @@ import { craft, unload } from './yards.mjs'
 
 export { blueprint, components, stationComponents, tugComponents, tugPerformance }
 
-function helm(g){
+function helm(g,extension){
   const field=g.helms?.at(-1), ship=field?.ship
   const hull=ship?.id && g.ships?.find(h=>h.id===ship.id)
   if(!hull) return {reason:'Board your own ship'}
+  // A single exterior addition never moves a fitted part or shrinks a
+  // loaded hold. Only full rebuilds require the exchange and empty cargo.
+  if(extension?.length===hull.layout?.length+1 && hull.layout.every(({kind,x,y},i)=>
+    extension[i]?.kind===kind && extension[i].x===x && extension[i].y===y))
+    return {ship,hull,reason:''}
   const port=field.ports?.[0]
   const away=port && Math.hypot(ship.x-port.x,ship.y-port.y)>port.r+245
   return {ship,hull,reason:away?'Return to exchange':field.cargo?'Unload first':''}
@@ -16,11 +21,11 @@ function helm(g){
 
 // Orders can wait for deliveries. Rebuilding at the exchange requires all
 // new pieces now. The yard never credits salvage before the work is paid.
-export function assess(g,layout,order=null){
+export function assess(g,layout,order=null,append=false){
   const s=g.stars[g.location], station=order==='station'
   const current=g.helms?.at(-1)?.ship
   if(!order && current?.rig) return assess(g,layout,'station')
-  const {hull,reason}=order?{}:helm(g)
+  const {hull,reason}=order?{}:helm(g,append?layout:null)
   const tug=order==='tug'
   let error=checkLayout(layout,tug?'tug':station)
   if(!error && station){
@@ -45,12 +50,12 @@ export function assess(g,layout,order=null){
   return {...stats,...bill,reason:failure||''}
 }
 
-export function commitLayout(g,layout,target=null){
+export function commitLayout(g,layout,target=null,append=false){
   const current=g.helms?.at(-1)?.ship
   if(target===null && current?.rig) target='station'
   if(target!==null && target!=='station' && target!=='tug') return 'Unknown build site'
   const s=g.stars[g.location]
-  const {reason,cost,salvage,capacity}=assess(g,layout,target)
+  const {reason,cost,salvage,capacity}=assess(g,layout,target,append)
   if(reason) return reason
   const failure=craft(g,s,cost)
   if(failure) return failure
