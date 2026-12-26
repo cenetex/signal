@@ -1,4 +1,4 @@
-import { assembly, drawStation, stamp } from './assembly.mjs';
+import { assembly, drawStation, stamp, shadeField } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
 import { capital, dockHull } from './capital.mjs';
@@ -922,12 +922,16 @@ export function paint(ctx, world, player, camera, now) {
   if(v) flotilla(ctx,v,player,now,camera.clock);
   else neighbours(ctx,camera,now,player);
   for (const ship of ships)
-    if (!locked && !ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
+    if (!(camera.refit && ship===player) && !locked && !ship.respawn && visible(ship,60)) tug(ctx,ship,ship.id===player?.id,now);
   for (const e of world.events)
     if (visible(e,180)) burst(ctx,e,(world.tick-e.tick)/60,world.sites);
+  if(camera.refit){
+    shadeField(ctx,camera);
+    tug(ctx,player,true,now);
+  }
   ctx.restore();
 
-  if(v) return;
+  if(v || camera.refit) return;
   // Constant screen-space captions, including at the smallest touch zoom.
   ctx.save();
   ctx.font = '600 ' + (width < 580 ? 10 : 11) + 'px ui-monospace, monospace';

@@ -7,7 +7,17 @@ const sides=[-1,1]
 // Every skin uses the same six planar facets. Step the cubic walls inward
 // towards the vertices. Limit raised details at the deck edge so the
 // camera tilt never projects a loose voxel into an adjacent module.
-const root3=Math.sqrt(3), pitch=24, radius=pitch/root3
+export const pitch=24
+export const vesselWidth=ship=>ship.level===1?200:224
+const root3=Math.sqrt(3), radius=pitch/root3
+
+export function shadeField(c,view){
+  const w=view.width/view.zoom,h=view.height/view.zoom
+  c.save()
+  c.fillStyle='#020b1ac4'
+  c.fillRect(view.x-w/2,view.y-h/2,w,h)
+  c.restore()
+}
 const facets=[0,1,2,3,4,5]
 const inset=(x,y)=>Math.max(Math.abs(x),Math.abs(x)/2+Math.abs(y)*root3/2)
 function unit(raw,kind){

@@ -213,3 +213,35 @@ button:disabled{opacity:.55;cursor:default}
   .quiet:not(.relay) #hatches{bottom:var(--pad)}
   .quiet .orders{bottom:var(--pad)}
 }
+
+/* Build on the hull. Keep the same camera, with only exposed joints lit. */
+#buildShip[hidden],#refit[hidden],body.fitting :is(header,.orders,#hatches,#route,#touch,#controls,#transmission){display:none}
+#refit{position:fixed;inset:0;z-index:3;--hex:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+#finishFit{position:absolute;right:var(--pad);top:max(12px,env(safe-area-inset-top));background:#102739;color:var(--ice);border-color:#87e6c478;min-width:82px}
+#joints{position:absolute;left:50%;width:0;height:0}
+#joints button{
+  position:absolute;transform:translate(-50%,-50%) rotate(var(--angle));width:calc(var(--size) - 3px);aspect-ratio:.8660254;
+  padding:0;min-height:0;background:#89fcdcbb;clip-path:var(--hex);color:var(--ice);border:0;
+}
+#joints button:before{content:'';position:absolute;inset:1.5px;clip-path:var(--hex);background:#112f39ed}
+#joints button span{transform:rotate(calc(-1 * var(--angle)));font:300 clamp(15px,calc(var(--size)*.36),32px) var(--mono)}
+#joints button canvas{position:absolute;height:100%;opacity:0;pointer-events:none}
+#joints button:disabled{background:#98b5c0;opacity:.55;color:#c3d7de;cursor:default}
+#joints button:is(:enabled:hover,:focus-visible){background:white}
+#joints button:is(:enabled:hover,:focus-visible) canvas{opacity:.92}
+#tray{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));width:max-content;max-width:calc(100% - 24px);left:50%;transform:translateX(-50%);text-align:center;text-shadow:0 1px 6px #030a10}
+#partDetail{font-size:15px;color:#efffff}
+#fitStatus{display:block;color:var(--ice);margin:6px 0 12px}
+#fitStatus.missing{color:var(--amber)}
+#parts{display:flex;justify-content:center;flex-wrap:wrap;gap:5px;padding:6px;border-radius:12px;border:1px solid #acc5db40;background:#07121ff0;box-shadow:0 5px 22px #020c17aa}
+#parts button{width:48px;height:48px;padding:4px;background:transparent;border:1px solid transparent;border-radius:7px}
+#parts canvas{height:100%}
+#parts button:is(:hover,:focus-visible){background:#1b3444}
+#parts button[aria-pressed=true]{border-color:var(--ice);background:#224843}
+@media(max-width:780px),(max-height:520px){
+  #parts{gap:2px;padding:4px}
+  #parts button{width:42px;height:42px}
+  #tray{bottom:max(8px,env(safe-area-inset-bottom))}
+  #fitStatus{margin:4px 0 6px}
+  #finishFit{top:8px}
+}

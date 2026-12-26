@@ -1,3 +1,4 @@
+import { openRefit } from './refit.mjs';
 import { depot, levelOf } from './materials.mjs';
 import { tugPerformance, commitLayout } from './modules.mjs';
 import { stationPlan } from './station.mjs';
@@ -65,6 +66,7 @@ function size() {
   $('space').height = Math.round(innerHeight*dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);
   measureHud();
+  refit?.resize();
 }
 function announce(message,ms=2400) {
   notice = message;
@@ -78,7 +80,26 @@ const voyage=()=>cruising()?realm?.voyage:null;
 const aboard=()=>voyage() && voyage().phase!=='waiting';
 const field=()=>cruising()?active(realm):null;
 const helm=()=>field()?.ship??pilot;
-let seeking=false, transfer=null;
+let seeking=false, transfer=null, refit=null;
+const canRefit=()=>ready && cruising() && !transfer && !voyage() && !pilot.respawn &&
+  (!field() || realm.ships?.some(s=>s.id===field().ship.id));
+function finishFit(){
+  refit.close();
+  refit=null;
+  release();
+  frameTime=performance.now();
+  redrawAt=0;
+}
+function buildShip(){
+  if(refit || !canRefit() || starMap.open || panel.open) return;
+  release();
+  sound.engine(null);
+  refit=openRefit(realm,helm(),target=>{
+    if(target==='tug') fitTug();
+    save();
+  },finishFit);
+}
+$('buildShip').onclick=buildShip;
 
 function hatch(out=false) {
   if(!cruising() || panel.open || starMap.open || voyage() || transfer) return;
@@ -119,7 +140,7 @@ function saveRealm(){
     announce('Storage unavailable · Keep this tab open',4000);
 }
 function plot(){
-  if (!cruising() || panel.open || starMap.open || transfer) return;
+  if (!cruising() || panel.open || starMap.open || transfer || refit) return;
   release();
   sound.engine(null);
   save();
@@ -619,6 +640,13 @@ $('reset').onclick = () => {
 panel.onclose = () => { release(); resetAt = 0; };
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if(refit){
+    if(e.code==='Escape' || e.code==='KeyB'){
+      e.preventDefault();
+      if(!e.repeat) finishFit();
+    }
+    return;
+  }
   if(starMap.open) {
     if(e.code==='KeyX' && !e.repeat && e.target.tagName!=='INPUT') starMap.close();
     return;
@@ -628,6 +656,7 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
     return;
   }
+  if(e.code==='KeyB' && !e.repeat){buildShip();return;}
   if(cruising() && (e.code==='KeyE' || e.code==='KeyQ')){
     if(!e.repeat) hatch(e.code==='KeyQ');
     return;
@@ -660,16 +689,24 @@ addEventListener('resize',size);
 // Independent pointers let one thumb steer while the other runs the engines.
 const surface = $('space');
 surface.onpointerdown = e => {
-  if (stick || e.button!==0) return;
+  if (refit || stick || e.button!==0) return;
   surface.setPointerCapture(e.pointerId);
-  stick={id:e.pointerId,x:e.clientX,y:e.clientY};
+  const p=helm();
+  const dx=e.clientX-camera.width/2-(p.x-camera.x)*camera.zoom;
+  const dy=e.clientY-camera.height/2-(p.y-camera.y)*camera.zoom;
+  const onHull=canRefit() && Math.hypot(dx,dy)<=Math.max(23,p.r*camera.zoom);
+  stick={id:e.pointerId,x:e.clientX,y:e.clientY,onHull};
 };
 surface.onpointermove = e => {
   if (stick?.id!==e.pointerId) return;
   const x=e.clientX-stick.x, y=e.clientY-stick.y;
+  if(Math.hypot(x,y)>8) stick.onHull=false;
   stick.turn=Math.sign(x)*clamp((Math.abs(x)-9)/58,0,1);
   stick.thrust=clamp((-y-9)/52,0,1);
   stick.brake=y>22;
+};
+surface.onpointerup=e=>{
+  if(stick?.id===e.pointerId && stick.onHull && Math.hypot(e.clientX-stick.x,e.clientY-stick.y)<=8) buildShip();
 };
 surface.onlostpointercapture = e => { if (stick?.id===e.pointerId) stick=null; };
 for (const button of $('touch').querySelectorAll('button')) {
@@ -786,7 +823,7 @@ function guidance() {
   }
   if(cruising() && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
       realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
-    return choice(null,'Fit your first frame',touch.matches?'Map → Build':'X · Build','Mine');
+    return choice(null,'Fit your first frame',touch.matches?'Tap your tug':'B · Build on your tug','Mine');
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
     if(hint) return choice(contact,mineralName(contact),hint,'Mine');
@@ -846,6 +883,7 @@ function hud(now,guide) {
   document.body.classList.toggle('working',!!(f?.cargo||f?.core||f?.convoy));
   $('hatches').hidden=!cruising() || !!voyage() || !!transfer;
   $('undock').hidden=!f;
+  $('buildShip').hidden=!canRefit();
   if(cruising() && !voyage()){
     const b=dock(realm);
     $('latch').hidden=!!b.building;
@@ -1153,7 +1191,7 @@ function frame(now) {
   if(starMap.open) {frameTime=now;requestAnimationFrame(frame);return;}
   const elapsed = clamp((now-frameTime)/1000,0,.1);
   frameTime = now;
-  accumulator += elapsed;
+  if(!refit) accumulator += elapsed;
   while (accumulator >= DT) { tick(); accumulator-=DT; }
   const {width:w,height:h} = camera;
   const f=field(), ship=helm();
@@ -1166,7 +1204,7 @@ function frame(now) {
   const zoomOut=berth?(locked?1:clamp(1-(dist(pilot,v)-245)/265,0,1)):0;
   const zoom=base*(close?1.31:1)*(1-zoomOut)+Math.min(w/2190,h/1360)*zoomOut;
   camera.zoom = camera.reset ? zoom : camera.zoom + (zoom-camera.zoom)*(1-Math.exp(-elapsed*4));
-  follow(camera,ship,elapsed,touch.matches);
+  if(!refit) follow(camera,ship,elapsed,touch.matches);
   const view = {...camera};
   if(cruising()){
     view.star=realm.stars[realm.location];
@@ -1212,7 +1250,9 @@ function frame(now) {
       view.x+=d*Math.cos(impulse.angle);view.y+=d*Math.sin(impulse.angle);
     }
   }
+  refit?.frame(view);
   if(!transfer || !changeFrame(now,view)) paint(ctx,world,pilot,view,now/1000);
+  if(refit){requestAnimationFrame(frame);return;}
   const guide = guidance();
   if(!transfer && !aboard()) cues(guide.goal,view);
   if (now >= redrawAt) {

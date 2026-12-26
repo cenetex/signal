@@ -4,7 +4,7 @@ import { fleetLayout } from './leviathan.mjs'
 import { model, project } from './cel.mjs'
 import { tug } from './hulls.mjs'
 import { voxel } from './voxel.mjs'
-import { assembly, drawAssembly, drawStation } from './assembly.mjs'
+import { assembly, drawAssembly, drawStation, vesselWidth, shadeField } from './assembly.mjs'
 
 const tau=Math.PI*2, sides=[-1,1]
 const ink='#060d1d', slate='#263651', steel='#647e98', silver='#b1c4cf', shell='#efeada'
@@ -302,7 +302,7 @@ export function capital(ctx,camera,now,field){
     voxel(ctx,'capital:'+seed%12,seed%12,a.r,0)
     ctx.restore()
   }
-  const width=ship.level===1?200:224
+  const width=vesselWidth(ship)
   if(ship.anchored && field.anchorRock){
     const anchor=field.anchorRock
     const rock=anchor.id==null?anchor:field.rocks.find(a=>a.id===anchor.id)
@@ -322,6 +322,7 @@ export function capital(ctx,camera,now,field){
     ctx.stroke()
     light(ctx,shot.x,shot.y,10,amber)
   }
+  if(camera.refit) shadeField(ctx,camera)
   vessel(ctx,ship,now,width,false,field.cargo,field.refined,field.mineral,camera)
   if(field.core) light(ctx,ship.x,ship.y,8,amber)
   ctx.restore()

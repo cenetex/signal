@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine. E to dock into the next vessel. Q to undock."></canvas>
+<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine. E to dock into the next vessel. Q to undock. B to build on your ship."></canvas>
 <header>
   <div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 2 36 11V29L20 38 4 29V11Z" opacity=".5"/><path d="M11 16V24M17 11V29M23 11V29M29 16V24" stroke-width="3.5" transform="rotate(25 20 20)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
   <div id="instruments">
@@ -34,6 +34,7 @@
 </section>
 <button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
 <div id="hatches" hidden>
+  <button id="buildShip" hidden><kbd>B</kbd>Build</button>
   <button id="undock" hidden><kbd>Q</kbd><span>↑ Undock</span><span id="surfaceClass"></span></button>
   <button id="latch"><kbd>E</kbd><span id="bayLabel">Dock</span></button>
 </div>
@@ -46,6 +47,15 @@
   <div class="engines">
     <button id="boost">Boost</button><button id="ahead">Thrust</button>
     <button id="stop">Brake</button><button id="tool">Mine</button>
+  </div>
+</div>
+<div id="refit" hidden>
+  <button id="finishFit">Done</button>
+  <div id="joints" role="group" aria-label="Open hex joints"></div>
+  <div id="tray">
+    <strong id="partDetail"></strong>
+    <span id="fitStatus" role="status"></span>
+    <div id="parts" role="group" aria-label="Ship components"></div>
   </div>
 </div>
 <dialog id="starmap" aria-label="Star map"></dialog>
@@ -81,7 +91,7 @@
   <h2 id="briefing">Bring the corridor back.</h2>
   <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
-  <p>In solo flight, <b>E</b> targets the next ship. Fly into its lit bay to take command. <b>Q</b> undocks the smaller craft. Brake near rock to anchor. Thrust releases the line. Press <b>X</b> then Build to snap parts onto your craft.</p>
+  <p>In solo flight, <b>E</b> targets the next ship. Fly into its lit bay to take command. <b>Q</b> undocks the smaller craft. Brake near rock to anchor. Thrust releases the line. Tap your ship or press <b>B</b> to snap on a part. Each placement spends stock immediately. Use the map for full redesigns.</p>
   <p>Press X for the star map. Book a carrier, then press Space near the port to board. At a hostile drop, aim left or right with A or D. Hold Space to fire. The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
   <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
   <p id="info"></p>
