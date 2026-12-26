@@ -114,8 +114,8 @@ class WorkflowContractTests(unittest.TestCase):
     def test_browser_lane_cannot_drop_chromium_smoke(self) -> None:
         failures = self.failures(
             workflow="ci.yml",
-            before="        run: npm run smoke -- --fully-parallel\n",
-            after="        run: npm run optional-browser-demo -- --fully-parallel\n",
+            before="        run: npm run smoke\n",
+            after="        run: npm run optional-browser-demo\n",
         )
         self.assertTrue(any(
             "Chromium smoke suite" in failure for failure in failures
