@@ -49,6 +49,7 @@ function unpack(field){
     if(!changes) continue
     field[key]=base[key].map((item,i)=>({...item,...changes[i]}))
   }
+  if(field.anchorRock) field.anchorRock=field.rocks.find(r=>r.id===field.anchorRock.id)??null
   delete field.changes
   baselines.set(field,base)
   return field

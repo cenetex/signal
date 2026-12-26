@@ -49,7 +49,7 @@ test('workshops each transfer one real lot and cannot replay a watch',()=>{
 
 test('parallel workshops consume stock once and stop when a component bin fills',()=>{
   const {g,s,mine,y}=setup()
-  s.station=[...stationPlan(s),{kind:'workshop',x:1,y:1},{kind:'workshop',x:-1,y:1}]
+  s.station=[...stationPlan(s),{kind:'workshop',x:1,y:1},{kind:'workshop',x:1,y:-1}]
   automate(g,'mine')
   automate(g,'frame')
   mine.ferrite=5

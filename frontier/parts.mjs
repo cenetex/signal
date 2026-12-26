@@ -7,17 +7,25 @@ export const components=[
   {kind:'hangar',name:'Hangar',benefit:'+48 berths',cost:{frame:1,motor:1,controller:1},mass:.36},
   {kind:'mining',name:'Mining drones',benefit:'+1 local lot per watch',cost:{controller:1},mass:.06},
   {kind:'cargo',name:'Cargo racks',benefit:'+2 lots per load',cost:{frame:1},mass:.12},
-  {kind:'refinery',name:'Mobile forge',benefit:'Refine in flight',cost:{motor:1},mass:.18},
+  {kind:'refinery',name:'Smelter',benefit:'Ore → ingots',cost:{motor:1},mass:.18},
   {kind:'battery',name:'Twin battery',benefit:'Double fire · 440 m',cost:{motor:1,controller:1},mass:.09},
+  {kind:'reactor',name:'Reactor',benefit:'Power the line',cost:{motor:1,controller:1},mass:.22},
+  {kind:'anchor',name:'Anchor',benefit:'Moor to rock',cost:{frame:1},mass:.12},
+  {kind:'slipway',name:'Slipway',benefit:'Assemble hulls',cost:{frame:2,motor:1},mass:.21},
+  {kind:'drill',name:'Drill',benefit:'Mine at anchor',cost:{frame:1,motor:1},mass:.18},
+  {kind:'workshop',name:'Frame press',benefit:'2 ingots → frame',cost:{motor:1,controller:1},mass:.16},
   {kind:'drive+',name:'Crystal drive',benefit:'Boost thrust and turns',cost:{motor:1,gas:1,jewel:1},mass:.1}
 ]
 export const stationComponents=[
-  {kind:'hub',name:'Hub',benefit:'Station command',cost:{}},
-  components.find(c=>c.kind==='frame'),
-  {kind:'slipway',name:'Slipway',benefit:'+1 assembly per shift',cost:{frame:2,motor:1}},
-  {kind:'drill',name:'Drill',benefit:'+1 ore per watch',cost:{frame:1,motor:1}},
-  {kind:'workshop',name:'Workshop',benefit:'+1 shuttle cycle per watch',cost:{motor:1,controller:1}}
+  {...components[0],kind:'hub',name:'Control',cost:{}},...components.slice(1)
 ]
+export const tugComponents=[
+  {...components[0],name:'Control',benefit:'Jets + grapple'},
+  ...components.filter(p=>['frame','drive','drive+'].includes(p.kind)),
+  {...components.find(p=>p.kind==='cargo'),benefit:'Faster towing'},
+  {...components.find(p=>p.kind==='mining'),name:'Cutter',benefit:'Double cut rate'}
+]
+export const controlPod=()=>({name:'Tug',level:0,layout:[{kind:'bridge',x:0,y:0}]})
 const byKind=new Map([...components,...stationComponents].map(o=>[o.kind,o]))
 const repeat=new Set(['frame','drive','hangar','cargo'])
 export const copyLayout=parts=>parts.map(({kind,x,y})=>({kind,x,y}))
@@ -35,10 +43,11 @@ export function blueprint(ship){
   return parts
 }
 
-export function checkLayout(layout,station=false){
+export function checkLayout(layout,target=false){
+  const tug=target==='tug', station=!tug && !!target
   if(!Array.isArray(layout) || !layout.length || layout.length>35) return 'Use the 7 × 5 grid'
   const grid=new Set(), kinds=new Set()
-  const catalogue=station?stationComponents:components
+  const catalogue=tug?tugComponents:station?stationComponents:components
   const anchor=station?'hub':'bridge'
   const counts={}
   for(const cell of layout){
@@ -60,8 +69,9 @@ export function checkLayout(layout,station=false){
     if(adjacent(a,b) && grid.delete(b.x+10*b.y)) queue.push(b)
   }
   if(grid.size) return 'Connect every part edge to edge'
+  if(tug) return ''
   if(station){
-    for(const key of ['slipway','workshop','drill']) if(!kinds.has(key)) return 'Add a '+key
+    for(const key of ['drive','hangar','reactor','refinery','workshop','slipway','drill']) if(!kinds.has(key)) return 'Add a '+key
     return ''
   }
   if(!kinds.has('drive')) return 'Add a drive'
@@ -115,4 +125,15 @@ export function performanceOf(layout){
   const result={capacity,thrust:drives?pct(power/mass):0,turn:pct(boost*1.276/(mass+.2*moment))}
   cache.set(layout,result)
   return result
+}
+
+export function tugPerformance(layout){
+  // The control pod carries its own small manoeuvring jets.
+  const stats=performanceOf(layout)
+  const mass=layout.reduce((sum,p)=>sum+byKind.get(p.kind).mass,0)
+  const drive=layout.filter(p=>p.kind==='drive').length
+  const boost=layout.some(p=>p.kind==='drive+')?1.45:1
+  return {...stats,thrust:Math.min(180,Math.round(100*boost*(.34+.48*Math.sqrt(drive))/mass)),
+    turn:Math.min(130,Math.round(34*boost/mass)),cutter:layout.some(p=>p.kind==='mining'),
+    rack:layout.some(p=>p.kind==='cargo')}
 }

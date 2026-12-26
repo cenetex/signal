@@ -1,8 +1,9 @@
-import { blueprint, components, stationComponents, checkLayout, billOf, copyLayout, performanceOf } from './parts.mjs'
+import { blueprint, components, stationComponents, tugComponents, tugPerformance, checkLayout, billOf, copyLayout, performanceOf } from './parts.mjs'
 import { stationPlan, count } from './station.mjs'
+import { factoryStatus } from './factory.mjs'
 import { craft, unload } from './yards.mjs'
 
-export { blueprint, components, stationComponents }
+export { blueprint, components, stationComponents, tugComponents, tugPerformance }
 
 function helm(g){
   const field=g.helms?.at(-1), ship=field?.ship
@@ -17,39 +18,59 @@ function helm(g){
 // new pieces now. The yard never credits salvage before the work is paid.
 export function assess(g,layout,order=null){
   const s=g.stars[g.location], station=order==='station'
+  const current=g.helms?.at(-1)?.ship
+  if(!order && current?.rig) return assess(g,layout,'station')
   const {hull,reason}=order?{}:helm(g)
-  const error=checkLayout(layout,station)
+  const tug=order==='tug'
+  const error=checkLayout(layout,tug?'tug':station) || (station && factoryStatus(layout))
   const stats={cost:{},limit:35,reason:error,capacity:0,thrust:0,turn:0}
   if(!Array.isArray(layout)||layout.length>35||layout.some(t=>
-    !(station?stationComponents:components).some(c=>c.kind===t?.kind))) return stats
+    !(tug?tugComponents:station?stationComponents:components).some(c=>c.kind===t?.kind))) return stats
+  Object.assign(stats,tug?tugPerformance(layout):performanceOf(copyLayout(layout)))
   if(station){
     for(const key of ['drill','workshop','slipway']) stats[key+'s']=count({station:layout},key)
-  }else Object.assign(stats,performanceOf(copyLayout(layout)))
-  const previous=station?stationPlan(s):hull?blueprint(hull):[]
+  }
+  const previous=tug?g.tug.layout:station?(current?.rig?current.layout:stationPlan(s)):hull?blueprint(hull):[]
   const bill=billOf(layout,order?.level??hull?.level,previous)
   const failure=error || (g.voyage?'Finish passage first':!s.pop?'No port':reason) ||
-    (order&&!station?order.reason:craft(g,s,bill.cost,false))
+    (tug && (bill.cost.frame||0)>(s.yard?.frame||0)?'Press a frame first':
+      order&&!station&&!tug?order.reason:craft(g,s,bill.cost,false))
   return {...stats,...bill,reason:failure||''}
 }
 
 export function commitLayout(g,layout,target=null){
-  if(target!==null && target!=='station') return 'Unknown build site'
+  const current=g.helms?.at(-1)?.ship
+  if(target===null && current?.rig) target='station'
+  if(target!==null && target!=='station' && target!=='tug') return 'Unknown build site'
   const s=g.stars[g.location]
   const {reason,cost,salvage,capacity}=assess(g,layout,target)
   if(reason) return reason
   const failure=craft(g,s,cost)
   if(failure) return failure
   for(const [key,n] of Object.entries(salvage)) unload(g,s,key,n)
-  if(target==='station'){
-    s.station=copyLayout(layout)
-    return s.name+' · Station rebuilt'
+  if(target==='tug'){
+    g.tug.layout=copyLayout(layout)
+    return 'Tug refitted'
   }
-  const {hull,ship}=helm(g)
-  for(const vessel of [hull,ship]){
+  const station=target==='station'
+  const id=current?.rig?current.id:s.rigId
+  const hull=station?g.ships?.find(h=>h.id===id):helm(g).hull
+  if(station){
+    const base=hull?(g.archive?.['']??g).stars.find(port=>port.rigId===id):s
+    if(base) base.station=copyLayout(layout)
+    delete s.flow
+  }
+  const fields=[...(g.helms||[]),...Object.values(s.hangars||{})]
+  for(const field of fields) if(field.ship.id===hull?.id && !layout.some(p=>p.kind==='anchor')){
+    field.ship.anchored=false
+    field.anchorRock=null
+  }
+  for(const vessel of hull?[hull,...fields.map(f=>f.ship).filter(p=>p.id===hull.id)]:[]){
     vessel.layout=copyLayout(layout)
     vessel.modules=layout.map(p=>p.kind)
     vessel.capacity=capacity
     if(Number.isFinite(vessel.loaded)) vessel.loaded=Math.min(capacity,vessel.loaded)
   }
+  if(station) return s.name+' · Station rebuilt'
   return hull.name+' · Rebuilt · '+layout.length+' parts'
 }

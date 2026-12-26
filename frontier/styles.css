@@ -202,3 +202,14 @@ button:disabled{opacity:.55;cursor:default}
 @media(max-height:550px){
   #hatches,:is(.commanding,.expedition) #hatches{top:58px;left:auto;right:var(--pad)}
 }
+
+/* Keep flight clear. Reveal secondary instruments when they matter. */
+.quiet :is(#channel,#controls),.quiet:not(.working) #quote,
+.quiet:not(.relay) #route,.quiet:not(.damaged) .gauge,#latch[hidden]{display:none}
+.quiet .orders{filter:drop-shadow(0 2px 6px #020811)}
+.quiet #hint{margin:6px 0 0}
+.quiet #objective{font-size:clamp(16px,2vw,23px)}
+@media(min-width:861px) and (pointer:fine){
+  .quiet:not(.relay) #hatches{bottom:var(--pad)}
+  .quiet .orders{bottom:var(--pad)}
+}

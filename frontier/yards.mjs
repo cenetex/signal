@@ -1,6 +1,6 @@
 import { rank } from './classes.mjs'
 import { blueprint, billOf, copyLayout, performanceOf, checkLayout } from './parts.mjs'
-import { count } from './station.mjs'
+import { count, stationPlan } from './station.mjs'
 
 // A port owns all loose stock. Fitted parts travel with its one hull in the
 // slipway. Both pilot deliveries and automated watches use these recipes.
@@ -267,6 +267,10 @@ export function commission(g,s,p,owner=g.faction){
   const ship={id:'hull-'+serial,name:s.name+' '+p.name+' '+serial,
     level:p.level,capacity:performanceOf(layout).capacity,color:g.empires[owner].color,owner,
     layout,modules:layout.map(p=>p.kind)}
+  if(p.rig){
+    ship.rig=true
+    s.rigId=ship.id
+  }
   ships.push(ship)
   const text=ship.name+' launched. Ready to fly.'
   s.rumour=text
@@ -280,7 +284,10 @@ export function finishYard(g,s=home(g),canLaunch=()=>true){
   const y=inventory(g,s), job=y.job
   if(hullProgress(y).progress<1 || !canLaunch(s,job.level)) return ''
   y.job=null
-  return commission(g,s,project(job),job.owner)
+  const design=project(job)
+  // The first repair unlocks the port itself. All its existing machinery
+  // stays bolted in place, including edits made before the tow.
+  return commission(g,s,job.starter?{...design,layout:stationPlan(s),rig:true}:design,job.owner)
 }
 
 // The first tow completes the derelict immediately. Later hauls add one

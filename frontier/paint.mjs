@@ -280,7 +280,9 @@ function cargo(c, a, now) {
   c.restore();
 }
 
-function station(c, s, home, now, layout) {
+function station(c, s, home, now, camera) {
+  const rig=home && camera.dock?.rig;
+  const layout=camera.station;
   c.save();
   c.translate(s.x,s.y);
   const color = s.online ? mint : amber;
@@ -290,7 +292,7 @@ function station(c, s, home, now, layout) {
   arc(c,color+'77',0.75,intake);
   c.setLineDash([]);
   c.scale(s.r/60,s.r/60);
-  if(home && layout?.length) drawStation(c,layout,176,color,now);
+  if(home && layout?.length) drawStation(c,layout,rig?336:176,color,now,rig?camera:null);
   else {
     miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
     // Leave the throat clear for a tow. Relays light up six outer pods.
@@ -489,8 +491,13 @@ function tug(c, ship, local, now) {
   if (ship.distress) aura(c,0,0,42,color,0.4+Math.sin(now*5)*0.27);
   if (ship.grace > 0) arc(c, mint+'99',1,17);
   c.scale(ship.r/13,ship.r/13);
+  const plan=local && ship.layout?.length ? assembly(ship.layout,amber) : null;
+  const scale=plan ? 29/Math.max(plan.w,plan.h) : 1;
   if (!ship.distress) for (const sign of [-1,1]) {
-    jet(c,-12,6*sign,Math.PI,main,plume,now);
+    if(plan?.drives.length) {
+      for(const drive of plan.drives)
+        jet(c,(drive.x-10)*scale,(drive.y+4*sign)*scale,Math.PI,main,plume,now);
+    } else jet(c,-12,6*sign,Math.PI,main,plume,now);
     jet(c,10,6*sign,0,retro,'#86dcff',now);
     // Opposing jets turn the tug. Matched jets cancel lateral velocity.
     const power = 10*(1+pulse*0.12);
@@ -498,14 +505,14 @@ function tug(c, ship, local, now) {
     jet(c,-8,9*sign,sign*Math.PI/2,power*Math.min(1,sign*(across+turn)),'#86dcff',now);
   }
   if(local){
-    const image=tugSprite(ship.fit);
-    const w=26,h=w*image.height/image.width;
+    const image=plan?.image ?? tugSprite(ship.fit);
+    const w=plan ? plan.w*scale : 26, h=plan ? plan.h*scale : w*image.height/image.width;
     c.shadowColor='#010818';
     c.shadowBlur=7;
     c.drawImage(image,-w/2,-h/2,w,h);
     c.shadowBlur=0;
-    line(c,amber,1.3,9,0,14,0);
-    for(const side of [-1,1]) lamp(c,-12,side*9,1.1,amber);
+    line(c,amber,plan?2:1.3,Math.min(w/2,9),0,14,0);
+    for(const side of [-1,1]) lamp(c,plan?-w*.4:-12,side*(plan?Math.min(h*.34,8):9),1.1,amber);
   }else{
     c.rotate(-ship.angle);
     miniature(c,kind,v=>hull(v,kind),40,2,ship.angle,48);
@@ -869,7 +876,7 @@ export function paint(ctx, world, player, camera, now) {
     ctx.restore();
     return;
   }
-  if(camera.dock && !v && !(camera.dock.building && camera.yard?.level===1) && visible(camera.dock,360)){
+  if(camera.dock && !camera.dock.rig && !v && !(camera.dock.building && camera.yard?.level===1) && visible(camera.dock,360)){
     const b=camera.dock;
     ctx.save();
     ctx.translate(b.x,b.y);
@@ -884,10 +891,10 @@ export function paint(ctx, world, player, camera, now) {
     ctx.restore();
     return;
   }
-  if(!v && camera.yard && visible({x:90,y:-153},250)) slipway(ctx,camera.yard,now);
+  if(!v && camera.yard && !(camera.dock?.rig && camera.yard.level===1) && visible({x:90,y:-153},250)) slipway(ctx,camera.yard,now);
   express(ctx,world,now,visible);
   signal(ctx,world,now);
-  for (const s of world.stations) if (visible(s)) station(ctx,s,s===home,now,camera.station);
+  for (const s of world.stations) if (visible(s,s===home && camera.dock?.rig?175:125)) station(ctx,s,s===home,now,camera);
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
   for (const ship of ships) {
     const id = ship.tow || ship.beam;
@@ -933,7 +940,7 @@ export function paint(ctx, world, player, camera, now) {
     ctx.strokeText(caption,left,top,180);
     ctx.fillText(caption,left,top,180);
   }
-  for (const s of world.stations)
+  for (const s of world.stations) if(s!==home || !camera.dock?.rig)
     label(s,s.name.toUpperCase(),s.online ? mint : amber,92);
   for (const s of world.sites ?? [])
     if (s.discovered) label(s,s.name.toUpperCase(),s.online ? mint : lilac,92);

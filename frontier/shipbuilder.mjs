@@ -1,11 +1,11 @@
 import { hexPoint, adjacent } from './hex.mjs';
 import { stationPlan } from './station.mjs';
-import { blueprint, components, stationComponents, assess } from './modules.mjs';
+import { blueprint, components, tugComponents, stationComponents, assess } from './modules.mjs';
 import { drawAssembly, stamp } from './assembly.mjs';
 
 const tones={
   bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
-  hub:'#8cecd0',drill:'#ffc680',slipway:'#85cfff',workshop:'#ff9774',
+  reactor:'#eb99ec',anchor:'#b6c5d7',hub:'#8cecd0',drill:'#ffc680',slipway:'#85cfff',workshop:'#ff9774',
   drive:'#85cfff','drive+':'#daafff',mining:'#ffc680',cargo:'#b9df94',
   refinery:'#ff9774',battery:'#ff90a1'
 };
@@ -22,29 +22,28 @@ const button=(label,onclick)=>Object.assign(el('button','',label),{type:'button'
 
 // Edits are local snapshots. Only Apply touches the port ledger or the ship.
 export function openBuilder(map,realm,order,commit){
-  const station=order==='station', building=order && !station;
+  const station=order==='station', tug=order==='tug', building=order && !station && !tug;
   const anchor=station?'hub':'bridge';
-  const parts=station?stationComponents:components;
+  const parts=station?stationComponents:tug?tugComponents:components;
   const byKind=new Map(parts.map(c=>[c.kind,c]));
-  const subject=station?realm.stars[realm.location]:order||realm.helms.at(-1).ship;
-  const start=structuredClone(station?stationPlan(subject):blueprint(subject));
-  let layout=start, selected=station?'drill':'drive', moving=null;
+  const subject=station?realm.stars[realm.location]:tug?realm.tug:order||realm.helms.at(-1).ship;
+  const start=structuredClone(station?(realm.helms?.at(-1)?.ship.rig?realm.helms.at(-1).ship.layout:stationPlan(subject)):tug?subject.layout:blueprint(subject));
+  let layout=start, selected=tug?'frame':station?'drill':'drive', moving=null;
   const history=[];
   const dialog=el('dialog','designer');
   dialog.setAttribute('aria-label',station?'Station designer':'Ship designer');
   const header=el('div','draft-title');
   const cancel=button('Cancel',()=>dialog.close());
-  header.append(el('h2','',(station?'Station · ':building?'Design · ':'Rebuild · ')+subject.name),cancel);
+  header.append(el('h2','',station?subject.name+' rig':subject.name),cancel);
   const palette=el('div','palette');
   const tools=el('div','tools');
   const board=el('div','blueprint');
   const hint=el('div','detail');
   const drawing=el('div','drawing');
   const undo=button('Undo',()=>{if(history.length){layout=history.pop();moving=null;render();}});
-  const reset=button('Reset',()=>edit(start));
   const clear=button(station?'Hub only':'Bridge only',()=>edit(layout.filter(p=>p.kind===anchor)));
   const remove=button('Remove',()=>edit(layout.filter(p=>p!==moving)));
-  tools.append(undo,reset,clear,remove);
+  tools.append(undo,clear,remove);
   drawing.append(tools,board,hint);
   const preview=el('div','preview');
   const canvas=el('canvas','model');
@@ -143,27 +142,30 @@ export function openBuilder(map,realm,order,commit){
       b.title=(tile?byKind.get(tile.kind).name:open?'Place '+part.name:'Empty')+' · '+x+', '+y;
       b.setAttribute('aria-label',b.title);
     }
-    remove.disabled=!moving;
+    remove.hidden=!moving;
     clear.disabled=layout.length===1;
     undo.disabled=!history.length;
-    reset.disabled=layout===start;
     hint.replaceChildren(el('b','clear',part.name+' · '),document.createTextNode(moving?
-      'Choose + to move this part for free, or remove it.':
-      part.benefit+' · '+price(part.cost)),el('div','',moving?'Tap again to deselect.':'Tap + to snap. Select a part to move it.'+(station?'':' Bow →')));
+      'Tap + to move':part.benefit+' · '+price(part.cost)));
     ctx.save();
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.translate(canvas.width/2,canvas.height/2);
     drawAssembly(ctx,layout,540,subject.color??realm.empires[realm.faction].color);
     ctx.restore();
-    const readings=station?[['Drills',drills],['Workshops',workshops],['Slipways',slipways]]:
-      [['Berths',capacity],['Thrust',thrust+'%'],['Turn',turn+'%']];
+    const flight=[['Thrust',thrust+'%'],['Turn',turn+'%']];
+    const readings=station?[['Drills',drills],...flight]:
+      tug?flight:[['Berths',capacity],...flight];
     stats.replaceChildren(...[['Parts',layout.length+' / '+limit],...readings].map(([key,value])=>{
       const row=el('div','',key);
       row.append(el('b','',value));
       return row;
     }));
-    quote.replaceChildren(el('b','',price(cost)||'No parts needed'),el('div',reason?'caution':'',reason||
-      (building?'The yard can start with partial stock.':price(salvage)?'Recover '+price(salvage):'Move existing parts for free.')));
+    quote.replaceChildren();
+    const refund=price(salvage||{});
+    if(price(cost)) quote.append(el('b','',price(cost)));
+    if(reason) quote.append(el('div','caution',reason));
+    else if(refund) quote.append(el('div','','Recover '+refund));
+    else if(!building && layout!==start && !price(cost)) quote.append(el('b','','Free'));
     apply.disabled=!!reason || (!building && layout===start);
   }
   render();
@@ -189,6 +191,7 @@ const rules=`
 #starmap .draft-title button{padding-inline:12px}
 #starmap .drawing{grid-area:drawing;display:grid;gap:10px}
 #starmap .tools button{flex:auto}
+#starmap .tools button[hidden]{display:none}
 #starmap .tools button:last-child:not(:disabled){color:#ffabb4}
 #starmap .blueprint{
   width:100%;position:relative;isolation:isolate;container-type:inline-size;
@@ -220,7 +223,7 @@ const rules=`
   #starmap .blueprint [data-open]:hover span{opacity:0}
   #starmap .blueprint [data-part]:enabled:hover{filter:brightness(1.32)}
 }
-#starmap .drawing .detail{min-height:4.5em}
+#starmap .drawing .detail{min-height:3em}
 #starmap .palette{grid-area:palette;display:grid;gap:6px}
 #starmap .palette button{color:var(--tone);background:linear-gradient(105deg,color-mix(in srgb,var(--tone) 13%,#081725),#0a1727)}
 #starmap .palette [aria-pressed=true]{background:var(--tone);color:var(--ink)}
@@ -242,7 +245,7 @@ const rules=`
   #starmap .palette{grid-template-columns:repeat(3,1fr);gap:4px}
   #starmap .palette button{font-size:11px;padding:2px;gap:2px;justify-content:center}
   #starmap .palette .part{width:20px;height:20px}
-  #starmap .drawing .detail{min-height:4.5em;font-size:11px}
+  #starmap .drawing .detail{min-height:3em;font-size:11px}
   #starmap .estimate{padding-top:6px}
 }
 `;

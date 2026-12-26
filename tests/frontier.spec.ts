@@ -210,6 +210,7 @@ test('a commission survives reload and the cockpit shows the next yard shift', a
   await page.goto(url+'#map');
   const yard=page.locator('[data-yard]');
   await expect(yard.locator('[data-build="warship"]')).toBeDisabled();
+  await yard.locator('[data-section="build"] summary').click();
   await yard.locator('[data-build="carrier"]').click();
   await expect(yard).toContainText('Carrier · Needs ferrite');
   await page.reload();
@@ -253,6 +254,7 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
   await expect(page.locator('#undock')).toBeVisible();
   await page.keyboard.press('x');
   await expect(chart.locator('[data-command]')).toHaveValue(/Warship/);
+  await chart.locator('[data-section="fleet"] summary').click();
   await chart.locator('[data-freight]').click();
   await expect(chart.locator('[data-freight]')).toHaveAttribute('aria-pressed','true');
   await chart.locator('[data-berth="4"]').click();
@@ -265,7 +267,7 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
 
 test('reloading the carrier preserves command until the tug undocks', async ({page}) => {
   await page.goto(url);
-  await expect(page.locator('#latch')).toContainText('0/1 ferrite');
+  await expect(page.locator('#latch')).toBeHidden();
   await page.keyboard.press('e');
   await expect(page.locator('#undock')).toBeHidden();
   await page.keyboard.down('Space');
@@ -313,6 +315,7 @@ test('a warship sees the same freight assignment after a reload', async ({page})
   await page.goto(url+'#map');
   const line=page.locator('#starmap [data-route="5"]');
   await expect(line).toContainText('Assign');
+  await page.locator('[data-section="freight"] summary').click();
   const captain=(await line.innerText()).replace('Assign ','');
   await line.click();
   await expect(line).toHaveText('Stand down');
@@ -362,6 +365,7 @@ test('a carrier can build a shuttle and snap a forge to the bridge', async ({pag
 test('mobile yard can commission a twin-drive ship starting with the bridge', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   await startCarrier(page);
+  await page.locator('[data-section="build"] summary').click();
   await page.getByLabel('Vessel class').selectOption('warship');
   await page.locator('[data-design]').click();
   await page.getByRole('button',{name:'Bridge only'}).click();
@@ -387,12 +391,14 @@ test('mobile yard can commission a twin-drive ship starting with the bridge', as
 
 test('the station designer keeps the hub fixed and saves moved drills', async ({page}) => {
   await page.goto(url+'#map');
+  await page.locator('[data-section="build"] summary').click();
   await page.locator('[data-yard] [data-station]').click();
   await expect(page.locator('[data-snap="0,0"]')).toBeDisabled();
   await page.locator('[data-part="drill"]').click();
   await page.locator('[data-snap="0,-1"]').click();
   await page.locator('[data-apply]').click();
   await page.reload();
+  await page.locator('[data-section="build"] summary').click();
   await page.locator('[data-yard] [data-station]').click();
   await expect(page.locator('[data-snap="0,-1"]')).toHaveAttribute('data-part','drill');
 });

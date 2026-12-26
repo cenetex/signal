@@ -238,7 +238,7 @@ function tool(w, p, down) {
   p.beam = item.id
   item.cut ??= bearing(item, p)
   item.cutPose ??= item.angle
-  item.hp -= 0.45 + p.signal * 0.55
+  item.hp -= (0.45 + p.signal * 0.55) * (p.handling?.cutter ? 2 : 1)
   if (item.hp <= 0) {
     split(w, item, p)
     latch(w, p, w.rocks.at(-2))
@@ -274,7 +274,7 @@ export const BRAKE = 180
 const REVERSE_STOP = 300 * 1.6
 function helm(p, input, speed) {
   p.turn = input.park ? 0 : limit((input.turn || 0) + 1, 2) - 1
-  p.angle += p.turn * TURN_RATE * DT
+  p.angle += p.turn * TURN_RATE * DT * ((p.handling?.turn ?? 100) / 100)
   if (p.angle > Math.PI) p.angle -= TAU
   if (p.angle < -Math.PI) p.angle += TAU
 
@@ -303,7 +303,7 @@ function helm(p, input, speed) {
     }
   } else if (throttle || p.reverse) {
     const boost = p.boost ? 1.6 + 0.4 * Math.exp(-3 * p.boostTime) : 1
-    const accel = p.reverse ? -BRAKE : throttle * 300 * boost * (0.55 + 0.45 * p.signal)
+    const accel = p.reverse ? -BRAKE : throttle * 3 * (p.handling?.thrust ?? 100) * boost * (0.55 + 0.45 * p.signal)
     p.vx += Math.cos(p.angle) * accel * DT
     p.vy += Math.sin(p.angle) * accel * DT
   } else if (speed < 0.5) {
@@ -350,7 +350,7 @@ function fly(w, p, input) {
     p.vy += (home.y - p.y) * pull
   }
   // Come off boost by coasting rather than clipping momentum in a tick.
-  const cruise = express(w, p) ? 300 : p.tow ? 214 : 255
+  const cruise = express(w, p) ? 300 : p.tow && !p.handling?.rack ? 214 : 255
   const max = npc ? cruise : Math.max(speed, cruise * (p.boost ? 1.35 : 1))
   const damping = npc ? (p.thrust ? 0.98 : 0.965) : 1 / (1 + (p.tow ? 0.6 : 0.45) * DT)
   const drag = Math.min(damping, max / Math.max(1, Math.hypot(p.vx, p.vy)))

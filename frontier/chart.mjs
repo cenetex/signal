@@ -50,7 +50,7 @@ const risk=s=>s.stale?el('span','caution','Stale report'):
   s.known===1?el('span','caution',s.hint):el('span',s.danger>35?'hazard':s.danger?'caution':'clear',s.danger?s.danger+'% ambush':'Clear');
 const time=n=>Math.ceil(n)+'s';
 
-export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,next,project,routes,linked,dispatch,commitLayout,automate}) {
+export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers,trade,yard,order,depth=0,project,routes,linked,dispatch,commitLayout,automate}) {
   const voyage=realm.voyage;
   const routeLevel=Math.max(1,depth);
   let g,home,level,ships,helm,freight,mineral,expanded='';
@@ -77,7 +77,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   watch.title='Flight time pauses on the map.';
   const status=el('div','identity');
   mast.append(el('h2','','Star map'),back,sizes,watch,status,resume);
-  const guide=el('div','caption','Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.');
+  const guide=el('div','caption');
   left.append(host,key,guide);
   const report=el('div','report');
   report.setAttribute('role','status');
@@ -112,13 +112,13 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   function manifest(route) {
     return route.name+' · '+route.loaded+' / '+route.capacity+' '+g.passengerName;
   }
-  function pick(selected,feedback='',freightOrder=false) {
+  function pick(selected,feedback='',target='') {
     if(feedback) refresh();
     const s=g.stars[selected], local=selected===home.id, e=g.empires[s.owner];
     const path=plot(g,selected);
     const shipments=level===1?(realm.routes||[]).filter(r=>r.cargo):[];
     drawAtlas(host,g,selected,path,pick,shipments);
-    guide.textContent=shipments.length?'Freighters show direction. Mint carries freight. Red signals trouble.':'Dotted lanes need a survey. Dashes mark patrol gaps. Solid lanes have escorts.';
+    guide.textContent=shipments.length?'Mint · Freight    Red · Threat':'Dotted · Rumour    Dashed · Unpatrolled    Solid · Escorted';
     const f=realm.empires[realm.faction];
     status.replaceChildren(flag(f,(realm.leader?'Command · ':'')+f.name),note('Trust '+f.trust));
     const title=el('div','port');
@@ -154,94 +154,77 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
         g.empires[f.owner].name+' '+f.kind+' from '+g.stars[f.from].name+' next watch.'));
     }
     if(!voyage && local && level===routeLevel){
-      const job=project();
-      rail.append(cap('Build '+job.label),note(job.hint));
-      if(job.level===2 && !localPort().feeder && localPort().mine?.ferrite>=2 &&
-        localPort().mine.copper && localPort().mine.silica)
-        rail.append(el('div','clear','Mine depot · Enough ore for an automatic shuttle.'));
-      if(job.requires && job.requires!==job.hint) rail.append(el('div','caution',job.requires));
-      if(job.line && !job.line.includes(job.requires || '—')) rail.append(note(job.line));
-      if(depth+1<job.level && !job.hint.startsWith('Dock into')) rail.append(note('E · Dock into '+next+' to take command.'));
-      if(depth) rail.append(note('Q · Undock to pilot your '+rank(depth-1)+'.'));
       rail.append(shipyard());
     }
-    if(!voyage && local && level===routeLevel && realm.ships?.length) rail.append(lines());
-    if(!voyage && level===routeLevel && ships.length) rail.append(bridge(selected));
     if(voyage) {
       const waiting=voyage.phase==='waiting';
       rail.append(cap((waiting?'Reserved':'In transit')+' · '+g.stars[voyage.to].name),note(manifest(voyage)));
       if(waiting) {
-        rail.append(words(voyage.owned?'Dock within 245 m. Hold Space to launch on your signal.':'Hold Space or Board within 245 m of the port. Missed berths roll over.'),button('Cancel reservation',()=>book(null,level)));
+        rail.append(note('Hold Space within 245 m of port.'),button('Cancel reservation',()=>book(null,level)));
       }
     } else if(level!==routeLevel) {
-      rail.append(cap('Chart preview'),words(level>routeLevel?
-        'Build your '+rank(depth+1)+' at the orbital yard. Press E at its bay to take command.':
-        'Press Q to undock into your '+rank(depth-1)+'.'));
+      rail.append(cap('Preview'),note(level>routeLevel?'E · Dock into your '+rank(depth+1):'Q · Undock to your '+rank(depth-1)));
     } else if(local) {
-      rail.append(cap('Departures · '+home.name));
+      rail.append(cap('Departures'));
       for(const id of s.links) rail.append(berth(id));
-      rail.append(note(depth?'Hold Space at the exchange to depart.':helm?'Choose a lane. Hold Space within 245 m of port to launch.':'Reserve a berth, then board at the port. Timetables pause here.'));
     } else if(path.length>1) {
       const next=path[1], ferry=sailing(next,level,command());
-      rail.append(cap(path.length>2?'First leg · transfer at each stop':'Next departure'));
+      rail.append(cap(path.length>2?'First leg':'Next departure'));
       if(path.length>2) rail.append(words(path.map(i=>g.stars[i].name).join(' → ')));
       if(level===1) rail.append(words(manifest(ferry)));
-      rail.append(berth(next),
-        note('Hold Space or Board within 245 m of '+realm.stars[realm.location].name+' to embark.'));
+      rail.append(berth(next));
     }
-    report.textContent=feedback;
-    if(freightOrder) rail.querySelector('.lines').append(report);
-    else if(expanded==='redesign') rail.querySelector('.redesign').after(report);
-    else if(expanded && rail.querySelector('[data-section="'+expanded+'"]')) rail.querySelector('[data-section="'+expanded+'"]').append(report);
-    else rail.append(report);
-
     if(!voyage && level===routeLevel) {
+      if(ships.length) {
+        const fleet=section('fleet','Fleet · '+(helm?.name||'Public passage')+(freight?' · '+mineral:''));
+        fleet.append(bridge(selected));
+        rail.append(fleet);
+      }
+      if(local && realm.ships?.length) {
+        const freight=section('freight','Freight · '+linked()+' linked ports');
+        freight.append(lines());
+        rail.append(freight);
+      }
       const orders=offers(level).filter(o=>local?o.kind==='sell':o.id===selected);
-      rail.append(cap('Survey exchange · '+credits()+' CR'));
+      const exchange=local?section('exchange','Surveys · '+credits()+' CR'):rail;
+      if(!local) rail.append(cap('Surveys · '+credits()+' CR'));
       for(const {kind,id,price} of orders) {
         const buy=kind==='buy';
         const label=buy?'Buy '+g.stars[id].name+' survey':'Sell '+g.stars[id].name+' copy';
         const b=button(label+' · '+(buy?'−':'+')+price+' CR',()=>pick(selected,trade(level,kind,id)));
         b.dataset[kind]=String(id);
         b.disabled=buy && credits()<price;
-        rail.append(b);
+        exchange.append(b);
       }
-      if(local) rail.append(note('Select a tip to buy a survey. Fly the route yourself to sell a copy to another flag. Prices fall each watch.'));
-      else if(orders.some(o=>o.kind==='buy')) rail.append(note('Includes patrols, ambush risk and onward lanes. You can fly on a tip for free.'));
-      else if(!s.firsthand) rail.append(note(s.known===1?'Buy a survey at a neighbouring port.':'Visit to collect a survey you can sell.'));
-      else if(!orders.length) rail.append(note(s.age>=6?'Too old to sell. Visit again for a new survey.':'No bid from '+g.empires[home.owner].name+'.'));
-    }
-    if(level>1 || !local || level!==routeLevel) {
-      if(level>1) {
-        rail.append(cap(g.scaleName),words('Each hangar carries 48 '+g.passengerName+'. Dock to take command. Undock to return.'));
-      }
-      if(!local) rail.append(button('▷  Return to '+home.name+' on map',()=>pick(home.id),'back'));
-      if(!local || level!==routeLevel || voyage) {
-        rail.scrollTop=0;
-        return;
+      if(local) {
+        if(!orders.length) exchange.append(note('Visit another flag to sell your data.'));
+        const port=localPort();
+        const log=section('log',g.empires[port.owner].name+' · Radio');
+        contacts(port,log);
+        rail.append(exchange,log);
+      } else if(!orders.length) {
+        rail.append(note(!s.firsthand?(s.known===1?'Buy at a neighbouring port.':'Visit to survey.'):
+          s.age>=6?'Visit to refresh survey.':'No local bid.'));
       }
     }
-    // The marker on a sector chart is its hub. Issue orders to the real
-    // underlying port, even if the pilot is currently away from the hub.
-    contacts(realm.stars[realm.location]);
-    if(feedback) report.scrollIntoView({block:'nearest'});
-    else rail.scrollTop=0;
+    if(feedback) {
+      report.textContent=feedback;
+      const destination=rail.querySelector(target || '[data-section][open]');
+      (destination||rail).append(report);
+      report.scrollIntoView({block:'nearest'});
+    } else rail.scrollTop=0;
   }
   function lines(){
     const box=el('section','lines');
     const local=realm.stars[realm.location];
     const rows=routes();
-    const title=el('div','lane-state');
-    const count=linked();
-    title.append(el('strong','','Freight · '+local.name),el('span','',count===1?'1 port':count+' linked ports'));
-    box.append(title);
     for(const {to,name,reason,route} of rows){
       if(!route && reason) continue;
       const live=route?.active;
       const order=choose('Freight to '+name,['auto',...goods.filter(k=>available(local,k)||deposits(local).includes(k)&&unlock(k)<=levelOf(realm)||parts.includes(k))],
         key=>key==='auto'?'Auto · Fill shortages':key+' · '+available(local,key)+' ready');
       const b=button(live?'Stand down':route?.cargo?'In transit':'Assign '+local.captain,
-        ()=>pick(home.id,dispatch(to,order.value),true),live?'stop-line':'');
+        ()=>pick(home.id,dispatch(to,order.value),'.lines'),live?'stop-line':'');
       b.dataset.route=String(to);
       b.disabled=!!reason;
       const lane=el('div','lane-state');
@@ -265,8 +248,8 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(rows.some(row=>row.route?.cargo)) box.append(note('Escort by warship · '+time(40-realm.clock%2400/60)+' to arrival · Map paused'));
     return box;
   }
-  function contacts(s) {
-    const e=realm.empires[s.owner], f=realm.empires[realm.faction];
+  function contacts(s,rail) {
+    const e=realm.empires[s.owner];
     if(!voyage) {
       const options=actions(realm,s.id);
       if(options.length) {
@@ -298,7 +281,6 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       rail.append(cap('Radio traffic'));
       for(const item of local.slice(0,3)) rail.append(words(item.text));
     }
-    rail.append(note(watch.textContent+' · '+f.name+' · Trust '+f.trust));
     if(!voyage && level===1) rail.append(rechart());
   }
   function bridge(selected) {
@@ -314,7 +296,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       freight=false;
       pick(selected);
     };
-    box.append(cap('Your fleet · '+g.scaleName),select);
+    box.append(select);
     if(helm) {
       const keys=goods.filter(k=>available(localPort(),k));
       if(!keys.includes(mineral)) mineral=keys[0]||'ferrite';
@@ -349,6 +331,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
   function section(id,label){
     const view=el('details','work');
     view.dataset.section=id;
+    view.name='port-work';
     view.open=expanded===id;
     view.append(el('summary','',label));
     view.ontoggle=()=>{
@@ -362,18 +345,36 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     const y=yard();
     const box=el('section','yard');
     box.dataset.yard='';
+    const s=localPort(), active=realm.helms?.at(-1)?.ship;
+    const job=project();
     const head=el('div','lane-state');
-    head.append(el('strong','','Orbital yard'),el('span','',y.stage));
-    box.append(head);
+    const pilot=active?.name||realm.tug?.name||'Tug';
+    const edit=target=>openBuilder(dialog,realm,target,layout=>{
+      pick(home.id,commitLayout(layout,target),target==='station' && !active?.rig?'[data-section="build"]':'.pilot');
+    });
+    const build=button('Build',()=>edit(!active?'tug':active.rig?'station':null),'redesign');
+    build.dataset.redesign='';
+    head.append(el('strong','',pilot),build);
+    const panel=el('div','pilot');
+    panel.append(head);
     if(y.level) {
       const bar=el('progress');
       bar.value=y.progress;
       bar.max=1;
       bar.setAttribute('aria-label','Ship construction');
-      box.append(bar);
+      panel.append(bar,note(y.lines[0]));
     }
-    const s=localPort();
-    if(y.level) box.append(note(y.lines[0]));
+    if(y.weld) {
+      const weld=button(y.weld.label,()=>pick(home.id,order('weld'),'.pilot'));
+      weld.dataset.weld='';
+      weld.disabled=!!y.weld.reason;
+      panel.append(weld);
+      if(y.weld.reason) panel.append(note(y.weld.reason));
+    } else {
+      panel.append(note(job.requires||job.line||job.hint));
+    }
+    box.append(panel);
+    const detail=section('build','Yard'+(y.level?' · '+y.stage:''));
     const bins=el('div','bins');
     for(const mineral of raw){
       if(unlock(mineral)>levelOf(realm) && unlock(mineral)>1 && !s.yard?.[mineral]) continue;
@@ -382,19 +383,12 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       tile.append(el('b','',String(s.yard?.[mineral]||0)),el('span','',mineral));
       bins.append(tile);
     }
-    box.append(bins);
-    const active=realm.helms?.at(-1)?.ship;
-    function redesign(label,target){
-      const b=button(label,()=>openBuilder(dialog,realm,target,layout=>{
-        expanded='redesign';
-        pick(home.id,commitLayout(layout,target));
-        expanded='';
-      }),'redesign');
-      b.dataset[target||'redesign']='';
-      box.append(b);
+    detail.append(bins);
+    if(s.pop && !active?.rig) {
+      const station=button('Edit '+s.name+' rig',()=>edit('station'));
+      station.dataset.station='';
+      detail.append(station);
     }
-    if(active && realm.ships?.some(h=>h.id===active.id)) redesign('Rebuild '+active.name,null);
-    if(s.pop) redesign('Design station · '+s.name,'station');
     const plans=y.orders.filter(o=>!o.starter && !o.reason && o.kind!=='cancel' && (depth || o.kind!=='warship'));
     if(plans.length){
       const custom=el('div','custom');
@@ -406,12 +400,10 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       }));
       design.dataset.design='';
       custom.append(select,design);
-      box.append(custom);
+      detail.append(custom);
     }
-    const detail=section('build',y.level?'Parts and build order':'Quick builds · Recipes');
-    detail.open=expanded==='build'||(!realm.ships?.length && !expanded);
     for(const line of y.lines.slice(y.level?2:1)) detail.append(note(line));
-    if(y.level) box.append(note('Resume flight for the next shift · '+time(40-realm.clock%2400/60)));
+    if(y.level) detail.append(note('Next shift · '+time(40-realm.clock%2400/60)));
     const controls=el('div','orders-here');
     for(const {kind,label,reason} of y.orders) {
       if(kind==='warship' && !depth && !reason) {
@@ -456,8 +448,6 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       }
       box.append(line);
     }
-    if(realm.ships?.some(ship=>ship.level===2) && level===1)
-      box.append(button('Warship routes ↓',()=>zoom(2),'back'));
     return box;
   }
   function berth(id) {
@@ -467,7 +457,6 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     b.disabled=!!route.reason;
     b.title=route.reason || manifest(route);
     b.append(flag(g.empires[s.owner],s.name),risk(s),el('b','',helm?'Launch':'Book · '+time(route.seconds)));
-    b.append(note(manifest(route)));
     if(route.reason) b.append(note(route.reason));
     return b;
   }
@@ -543,19 +532,17 @@ const rules=`
 #starmap .wide [data-atlas] button[data-star] span{letter-spacing:0;font-size:clamp(9px,1.32cqw,13px)}
 #starmap .wide [data-atlas] button[data-star]:is(:focus-visible,:hover,[aria-pressed=true]) span{max-width:none;z-index:3}
 #starmap .legend{display:flex;gap:6px 18px;justify-content:center;align-items:center;flex-wrap:wrap;padding:8px 10px 4px;border-top:1px solid var(--rule)}
-#starmap .caption{color:var(--text);padding:4px 10px 10px;text-align:center;font-size:11px}
+#starmap .caption{white-space:pre-wrap;color:var(--text);padding:4px 10px 10px;text-align:center;font-size:11px}
 #starmap .rail{border-left:1px solid var(--rule);background:linear-gradient(152deg,#16334a,#0b1626 44%);padding:17px;display:flex;flex-direction:column;gap:9px}
 #starmap .rail>*{flex-shrink:0}
 #starmap .port,#starmap .lane-state{display:flex;align-items:center;justify-content:space-between}
 #starmap .lines{display:grid;gap:7px;border:1px solid #82eacd38;background:linear-gradient(110deg,#12393688,#0b1928);padding:12px;border-radius:8px}
-#starmap .lines strong{color:var(--ice);font:bold 13px var(--mono)}
 #starmap .lines .lane-state{gap:6px}
-#starmap .lines .lane-state span{color:var(--text);font-size:11px}
 #starmap .lines button{background:#154342;color:var(--ice);min-height:33px}
 #starmap .lines .stop-line{background:transparent;color:var(--amber)}
 #starmap .port h2{font-size:28px;margin:3px 0 4px}
 #starmap .port-globe{
-  width:84px;height:84px;display:block;clip-path:var(--hex);background:radial-gradient(#19324b,#071321);
+  width:68px;height:68px;display:block;clip-path:var(--hex);background:radial-gradient(#19324b,#071321);
 }
 #starmap .pennant{font-weight:700;letter-spacing:.3px}
 #starmap .bearing{font:bold 11px/1.5 var(--mono);letter-spacing:1.3px;text-transform:uppercase;color:#8fc3dc;border-top:1px solid var(--rule);padding-top:13px;margin-top:4px}
@@ -565,19 +552,23 @@ const rules=`
 #starmap .caution{color:#ffc48a}
 #starmap .clear{color:var(--ice)}
 #starmap .berth{
-  min-height:47px;display:grid;grid-template-columns:1fr auto auto;gap:3px 8px;text-align:left;
-  background:#0a1626;padding:7px 9px;font-size:11px;letter-spacing:0
+  min-height:40px;display:grid;grid-template-columns:1fr auto auto;gap:3px 7px;text-align:left;
+  background:#0a1626;padding:4px 7px;font-size:11px;letter-spacing:0
 }
 #starmap .berth .pennant{font-size:12px;letter-spacing:0}
 #starmap .berth b{color:#a6ffe0;background:#17423e;border-radius:4px;padding:7px}
 #starmap .berth .detail{grid-column:1/-1}
 #starmap .berth:hover{background:#132d36}
 #starmap .berth:hover b{background:var(--ice);color:var(--ink)}
-#starmap .yard,#starmap .bridge{display:grid;gap:6px;padding:11px;border-radius:8px;border:1px solid #67caaf59;background:linear-gradient(115deg,#103039,#0b1a2c)}
+#starmap .pilot,#starmap .bridge{display:grid;gap:6px;padding:11px;border-radius:8px;border:1px solid #67caaf59;background:linear-gradient(115deg,#103039,#0b1a2c)}
+#starmap .pilot{margin-bottom:8px}
+#starmap .pilot .redesign{background:var(--ice);color:var(--ink);padding:8px 22px}
+#starmap .pilot .redesign:hover{background:white}
+#starmap .pilot button{white-space:normal}
+#starmap .work[open]>:last-child{margin-bottom:10px}
 #starmap .yard strong{font:700 12px var(--mono);text-transform:uppercase;color:var(--ice);letter-spacing:1px}
 #starmap .yard .lane-state{color:var(--amber);font:12px var(--mono);gap:6px}
 #starmap .yard progress{width:100%;accent-color:var(--ice);height:9px}
-#starmap .bridge .bearing{border:0;margin:0;padding:0}
 #starmap .geology{display:flex;flex-wrap:wrap;gap:6px 13px;font:600 11px var(--mono);text-transform:uppercase}
 #starmap .geology span:before{content:'';display:inline-block;width:9px;height:10px;background:currentColor;clip-path:var(--hex);margin-right:4px}
 #starmap .bins{display:grid;grid-template-columns:repeat(auto-fit,minmax(46px,1fr));gap:4px}
@@ -586,12 +577,12 @@ const rules=`
 #starmap .bins span{font:11px var(--mono);color:#cbdfeb}
 #starmap .bins .wanted{outline:1px solid var(--mineral)}
 #starmap .work{border-top:1px solid #7497a744;min-width:0}
-#starmap .work summary{padding:7px 0;color:var(--ice);font:bold 12px var(--mono)}
+#starmap .work summary{padding:10px 0;color:var(--ice);font:bold 12px var(--mono)}
 #starmap .work>button{display:block;width:100%;margin:4px 0;white-space:normal;font:12px/1.5 var(--mono);padding:8px}
 #starmap .work .orders-here{margin-top:7px}
 #starmap .custom{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
-#starmap .redesign,#starmap .custom button{background:#154342;color:var(--ice);font-weight:bold}
-#starmap .redesign:hover,#starmap .custom button:hover{background:#285058}
+#starmap .custom button{background:#154342;color:var(--ice);font-weight:bold}
+#starmap .custom button:hover{background:#285058}
 #starmap .custom select,#starmap .work select,#starmap .lines select,#starmap .bridge select{width:100%;min-width:0;font:600 13px var(--mono);padding:8px;color:var(--ice);background:#102338;border:1px solid var(--rule);border-radius:4px}
 #starmap .bridge button[aria-pressed=true]{background:var(--ice);color:#071927}
 #starmap .yard .orders-here button:last-child:nth-child(odd){grid-column:1/-1}

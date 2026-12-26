@@ -1,6 +1,7 @@
 import { rank, migrateName } from './classes.mjs'
 import { hullProgress, inventory, shortage } from './yards.mjs'
-import { blueprint } from './parts.mjs'
+import { stationPlan } from './station.mjs'
+import { blueprint, controlPod } from './parts.mjs'
 import { levelOf } from './materials.mjs'
 import { foundation } from './ports.mjs'
 
@@ -16,6 +17,7 @@ const seedAt=(g,n)=>(g.seed^Math.imul(g.location+1,1619)^Math.imul(n,104729))>>>
 
 // Save the hulls a pilot already commanded before flight contracts existed.
 export function registerFleet(g){
+  g.tug??=controlPod()
   const oldProject=g.construction
   g.construction??={}
   const local=star(g)
@@ -88,23 +90,22 @@ export function projectView(g){
 
 function vessel(g,n) {
   const local=star(g), own=g.ships?.findLast(h=>h.level===n)
+  const rig=!!own?.rig
   const waiting=local.hangars?.[n]?.ship
   if(waiting && (!own || own.id===waiting.id)){
     const {level,id,owned,name,flag,color,capacity,loaded}=waiting
     const label={name}
     migrateName(label)
-    return {level,id,owned,name:label.name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules,layout:own?.layout??waiting.layout}
+    return {rig,level,id,owned,name:label.name,flag,color,capacity:own?.capacity??capacity,loaded,modules:own?.modules??waiting.modules,layout:own?.layout??waiting.layout}
   }
   const flag=own?.owner??local.owner
   const capacity=own?.capacity??(n===1?48:96)
-  return {level:n,id:own?.id??'duty-'+n,owned:own?.id,
+  return {rig,level:n,id:own?.id??'duty-'+n,owned:own?.id,
     name:own?.name??local.name+' '+rank(n),flag,color:g.empires[flag].color,
     capacity,modules:own?.modules,layout:own?.layout,loaded:Math.round(capacity*.65)}
 }
 
-// Before the first delivery this is the same four modules the tug will
-// restore, not the silhouette of a passing public liner.
-const wreck=blueprint({capacity:48})
+// The tug flies in the local frame of its parent dock.
 export function dock(g) {
   const field=active(g), level=layer(g)+1
   const point=field?bay(field):{x:230,y:star(g).yard?.job?128:-122}
@@ -112,10 +113,13 @@ export function dock(g) {
   if(!ship.owned) {
     ship.building=true
     const y=star(g).yard
-    if(y?.job?.level===level) ship.layout=y.job.layout
-    else if(level===1 && !g.address && !g.location) ship.layout=wreck
+    if(level===1 && !g.address && !g.location && (!y?.job || y.job.starter)){
+      ship.rig=true
+      ship.layout=stationPlan(star(g))
+    }else if(y?.job?.level===level) ship.layout=y.job.layout
     ship.progress=y?.job?.level===level?hullProgress(y).progress:level===1&&!g.address&&!g.location?6/7:0
   }
+  if(ship.rig && !field) return {...ship,x:0,y:0,angle:0,r:245,kind:'dock'}
   return {...ship,...point,angle:0,r:field?120:150,kind:'dock'}
 }
 
@@ -139,6 +143,7 @@ function board(g,ship){
     field.ship.capacity=ship.capacity
     field.ship.loaded=Math.min(field.ship.loaded,ship.capacity)
   }
+  field.ship.rig=ship.rig
   park(field.ship)
   ;(g.helms??=[]).push(field)
   return field
@@ -150,6 +155,7 @@ export function latch(g,pilot) {
   if(g.voyage || b.building || p.tow || p.respawn || p.beam || !inReach(p,b)) return false
   park(p)
   board(g,vessel(g,layer(g)+1))
+  if(b.rig) g.rigFlown=true
   return true
 }
 

@@ -102,7 +102,7 @@ test('advanced drive costs gas and jewel, changes acceleration and turning',()=>
 test('extra cargo stacks while specialist machines are unique',()=>{
   const {field:f,g,hull,yard}=setup()
   assert.match(add(g,'refinery'),/Rebuilt/)
-  assert.match(add(g,'refinery',0,-1),/One Mobile/)
+  assert.match(add(g,'refinery',0,-1),/One Smelter/)
   assert.equal(yard.motor,1)
   assert.match(add(g,'cargo',1,1),/Rebuilt/)
   assert.match(add(g,'cargo',1,-1),/Rebuilt/)

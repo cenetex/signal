@@ -1,11 +1,11 @@
 import { depot, levelOf } from './materials.mjs';
-import { commitLayout } from './modules.mjs';
+import { tugPerformance, commitLayout } from './modules.mjs';
 import { stationPlan } from './station.mjs';
 import { configureGeology, mineralName, mineralColor, lockHint } from './geology.mjs';
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
+import { runWorks, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
@@ -132,6 +132,7 @@ function plot(){
     linked:()=>network(realm).length,
     commitLayout:(layout,target)=>{
       const news=commitLayout(realm,layout,target);
+      if(target==='tug') fitTug();
       saveRealm();
       return news;
     },
@@ -218,6 +219,7 @@ function crossing(input){
   const boarding=field()?approach(field()):pilot;
   if(v?.phase==='waiting' && !dockable(boarding)) input.action=false;
   const effect=passage(g,boarding,input);
+  if(!v) runWorks(g);
   if(g.clock%WATCH===0){
     const news=pulse(g);
     const yardNews=industry(g);
@@ -293,12 +295,20 @@ function surveyBelt(){
   if(s.yard) inventory(realm,s);
   if(levelOf(realm)) depot(s);
 }
+function fitTug(){
+  // Local belts share the campaign's control pod. Never save a second copy.
+  Object.defineProperties(pilot,{
+    layout:{value:realm.tug.layout,configurable:true,enumerable:false},
+    handling:{value:tugPerformance(realm.tug.layout),configurable:true,enumerable:false}
+  });
+}
 function sync(next,pid) {
   world = ensureFrontier(next);
   surveyBelt();
   route = read(routeKey()) || '';
   id = pid;
   pilot = world.players.find(p => p.id === id);
+  if(cruising()) fitTug();
   cursor = world.serial;
   camera.reset = true;
   impulse = null;
@@ -354,7 +364,8 @@ function events(w) {
         const service=deed(realm,kind);
         const news=deliver(realm,kind,1,e.mineral||'ferrite');
         if(world.geology?.level!==levelOf(realm)) surveyBelt();
-        announce(news?news+' · '+service:service,3500);
+        if(!realm.rigFlown && realm.stars[realm.location].rigId) until=0;
+        else announce(news||service,2200);
         save();
       }
     }
@@ -398,6 +409,7 @@ function connect(attempt=0) {
       queue = queue.filter(input => input.seq > msg.ack);
       for (const input of queue) predict(input);
       pilot = world.players.find(p => p.id === id);
+  if(cruising()) fitTug();
     }
     text('mode','CREW '+world.players.length);
   };
@@ -737,7 +749,16 @@ function guidance() {
       hint:'Fly to the mint bay. '+(touch.matches?'Tap again':'Press E again')+' to cancel.'};
   }
   if(field()){
-    const guide=fieldGuide(field());
+    const f=field(), ship=f.ship;
+    if(f.warning) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
+    if(ship.anchored) {
+      const y=realm.stars[realm.location].yard, rock=f.rocks.find(r=>r.id===f.anchorRock?.id);
+      const status=rock?.ore===0?'Seam empty':ship.modules.includes('drill')?'Drilling · '+(y?.frame||0)+' frames':'Anchored';
+      return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
+    }
+    if(ship.modules?.includes('anchor') && !ship.thrust && !f.cargo && f.rocks.some(r=>!r.drifter && dist(ship,r)<ship.r+r.r+80))
+      return {goal:null,title:'Anchor in reach',hint:touch.matches?'Brake to anchor':'S · Brake to anchor',verb:'Hold'};
+    const guide=fieldGuide(f);
     if(!touch.matches) guide.hint=guide.hint.replace(/^Hold fire/,'Hold Space').replace(/^Press (Load|Refine)/,'Press Space').replace(/^Unload /,'Space · Unload ');
     return guide;
   }
@@ -756,6 +777,10 @@ function guidance() {
       'Hold '+(touch.matches?'Cut':'Space')+' to cut the tow lines.':'Fly within '+REACH+' m of the raiders to intercept.','Cut');
   }
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
+    const rig=dock(realm);
+    return choice(rig,'Take command',inReach(pilot,rig)?(touch.matches?'Tap Dock':'E · Dock with the refinery'):'Fly into the refinery ring','Mine');
+  }
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
     if(hint) return choice(contact,mineralName(contact),hint,'Mine');
@@ -809,10 +834,15 @@ function guidance() {
 function hud(now,guide) {
   const f=field(), ship=helm();
   document.body.classList.toggle('commanding',!!f);
+  document.body.classList.toggle('quiet',cruising() && !guide.radio && !route && !voyage());
+  document.body.classList.toggle('relay',!!world.stage && !f && !world.tint);
+  document.body.classList.toggle('damaged',pilot.hull<100 || pilot.signal<.95);
+  document.body.classList.toggle('working',!!(f?.cargo||f?.core||f?.convoy));
   $('hatches').hidden=!cruising() || !!voyage() || !!transfer;
   $('undock').hidden=!f;
   if(cruising() && !voyage()){
     const b=dock(realm);
+    $('latch').hidden=!!b.building;
     const label=seeking?'Cancel':inReach(ship,b)?'↓ Dock':'↓ Target';
     const job=b.building?projectView(realm):null;
     const build=job && (job.progress>0||job.need?job.label:'Build · '+job.name);
@@ -861,7 +891,7 @@ function hud(now,guide) {
   text('objective',guide.title);
   text('hint',!f && express(world,pilot)?'Express lane · '+guide.hint:guide.hint);
   const speed=Math.hypot(ship.vx,ship.vy);
-  const engine=ship.reverse?'REV':ship.braking?(speed>0?'BRAKE':'HOLD'):ship.boost?'BOOST':
+  const engine=ship.anchored?'MOORED':ship.reverse?'REV':ship.braking?(speed>0?'BRAKE':'HOLD'):ship.boost?'BOOST':
     ship.thrust?'THRUST':speed>0?'DRIFT':ship.turn?'TURN':'IDLE';
   text('speed',aboard()?voyage().loaded+' '+passengers(voyage().level):Math.round(speed)+' m/s');
   text('drive',aboard()?voyage().phase.toUpperCase():engine);
@@ -1133,6 +1163,7 @@ function frame(now) {
   if(cruising()){
     view.star=realm.stars[realm.location];
     if(view.star.pop) view.station=stationPlan(view.star);
+    view.flow=view.star.flow;
     view.region=district(realm);
     if(f && !v){
       const s=view.star, y=s.yard, need=y?.job?shortage(realm,s):'';
@@ -1148,6 +1179,7 @@ function frame(now) {
     view.field=f;
     if(!v) {
       view.dock=dock(realm);
+      if(view.dock.rig) view.station=view.dock.layout;
       if(!f) view.yard=slipway(realm);
     }
     view.clock=realm.clock;

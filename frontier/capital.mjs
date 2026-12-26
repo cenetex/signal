@@ -63,10 +63,10 @@ const facilities={
     {x:0,y:-1,kind:'workshop'},{x:-1,y:1,kind:'workshop'},
     {x:-1,y:-1,kind:'cargo'},{x:0,y:1,kind:'cargo'}]
 }
-function port(c,p,t,level,tick,camera){
+function port(c,p,t,level,tick,camera,rig){
   const color=p.color||mint
   const exchange=p.kind==='station'
-  const plan=exchange&&camera.station?.length?camera.station:facilities[p.kind]
+  const plan=exchange&&!rig&&camera.station?.length?camera.station:facilities[p.kind]
   c.save()
   c.translate(p.x,p.y)
   c.scale(p.r/200,p.r/200)
@@ -166,7 +166,7 @@ function jet(c,x,y,len,w,t){
 }
 // Draw the same hull through an approach, latch and change of frame.
 // Construction reveals the very same plan the captain takes into flight.
-function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
+function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral,camera){
   const layout=fleetLayout(s)
   c.save()
   c.translate(s.x,s.y)
@@ -178,7 +178,7 @@ function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral){
     c.restore()
     return
   }
-  drawAssembly(c,layout,width,s.color,s,t)
+  drawAssembly(c,layout,width,s.color,s,t,s.rig?camera:null)
   if(!docking){
     for(let i=0;i<cargo;i++){
       const x=(i-(cargo-1)/2)*7
@@ -239,6 +239,28 @@ function traffic(c,n,t){
   c.restore()
 }
 
+// The chain runs from the actual winch, even on an asymmetric hull.
+function mooring(c,ship,rock,width){
+  const plan=assembly(fleetLayout(ship),ship.color)
+  const winch=plan.cells.find(p=>p.kind==='anchor')
+  if(!winch) return
+  const size=width/Math.max(plan.w,plan.h/.72)
+  const a=ship.angle||0
+  const x=ship.x+size*(winch.x*Math.cos(a)-winch.y*Math.sin(a))
+  const y=ship.y+size*(winch.y*Math.cos(a)+winch.x*Math.sin(a))
+  const dx=rock.x-x,dy=rock.y-y
+  const length=Math.hypot(dx,dy)-rock.r*.72
+  if(length<=0) return
+  c.save()
+  c.translate(x,y)
+  c.rotate(Math.atan2(dy,dx))
+  block(c,length/2,0,length,6,ink)
+  block(c,length/2,0,length,2,silver)
+  for(let i=8;i<length;i+=15) block(c,i,0,6,4,steel)
+  plate(c,length,0,8,13,amber,2)
+  c.restore()
+}
+
 export function capital(ctx,camera,now,field){
   const {ship,parent,level,shot}=field
   const dx=camera.width/(2*camera.zoom),dy=camera.height/(2*camera.zoom)
@@ -263,7 +285,7 @@ export function capital(ctx,camera,now,field){
     }
     ctx.restore()
   }
-  for(const p of field.ports) if(visible(p,p.r*1.1)) port(ctx,p,now,level,field.tick,camera)
+  for(const p of field.ports) if(visible(p,p.r*1.1)) port(ctx,p,now,level,field.tick,camera,ship.rig)
   if(parent && parent.level===level+1 && visible(parent,510)) dockHull(ctx,parent,now)
   for(let i=0;i<field.rocks.length;i++){
     const a=field.rocks[i]
@@ -280,6 +302,12 @@ export function capital(ctx,camera,now,field){
     voxel(ctx,'capital:'+seed%12,seed%12,a.r,0)
     ctx.restore()
   }
+  const width=ship.level===1?200:224
+  if(ship.rig && ship.anchored && field.anchorRock){
+    const anchor=field.anchorRock
+    const rock=anchor.id==null?anchor:field.rocks.find(a=>a.id===anchor.id)
+    if(rock) mooring(ctx,ship,rock,width)
+  }
   for(const n of field.traffic) if(visible(n,60)) traffic(ctx,n,now)
   if(field.convoy) drawShipment(ctx,field,camera,now,visible)
   if(shot && shot.life>0){
@@ -294,7 +322,7 @@ export function capital(ctx,camera,now,field){
     ctx.stroke()
     light(ctx,shot.x,shot.y,10,amber)
   }
-  vessel(ctx,ship,now,ship.level===1?200:224,false,field.cargo,field.refined,field.mineral)
+  vessel(ctx,ship,now,width,false,field.cargo,field.refined,field.mineral,camera)
   if(field.core) light(ctx,ship.x,ship.y,8,amber)
   ctx.restore()
 }

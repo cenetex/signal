@@ -119,9 +119,10 @@ test('mobile refining creates real coils, fitting spends them and cannot repeat'
   assert.equal(s.yard.coil,2)
   assert.equal(s.yard.copper,0)
   deposit(g,s,'ferrite')
-  const layout=[...active(g).ship.layout,{kind:'refinery',x:0,y:1}]
-  assert.match(commitLayout(g,layout),/Rebuilt/)
-  assert.match(commitLayout(g,[...layout,{kind:'refinery',x:0,y:-1}]),/One Mobile/)
+  const layout=[...active(g).ship.layout,{kind:'refinery',x:0,y:-1}]
+  assert.match(commitLayout(g,layout,'station'),/rebuilt/)
+  assert.match(commitLayout(g,[...layout,{kind:'refinery',x:1,y:-1},{kind:'drive',x:2,y:0}],'station'),/Need/)
+  assert.deepEqual(s.station,active(g).ship.layout)
   assert.equal(s.yard.plate,1)
   assert.equal(s.yard.coil,1)
   const copy=decodeRealm(encodeRealm(g))

@@ -53,7 +53,7 @@ test('class names determine the adjacent command, independent of module count',(
 
 test('the derelict keeps its shape when repaired and boarded',()=>{
   const g=universe(),before=dock(g)
-  assert.equal(before.layout.length,4)
+  assert.ok(before.layout.some(t=>t.kind==='refinery'))
   deliver(g,'ore')
   assert.deepEqual(dock(g).layout,before.layout)
   assert.ok(latch(g,before))

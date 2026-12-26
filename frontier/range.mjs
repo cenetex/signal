@@ -78,11 +78,20 @@ export function makeField(seed,ship){
   const field={seed,level,ports,traffic,rocks,radius,berthX,layout:2,tick:0,shot:null,cargo:0,refined:false,
     runs:0,raid:0,nextRaid:0,ship:{...ship,x:0,y:0,angle:0,vx:0,vy:0,r:65,turn:0,
       thrust:false,boost:false,braking:false,reverse:false,stopping:false,backHeld:false}}
+  if(ship.rig){
+    // The claim sits off the launch lane. A crossing rock passes the
+    // mooring after 24 seconds, leaving the route to the bay clear.
+    rocks.push({id:'claim',x:0,y:-190,r:62},
+      {id:'drifter',drifter:true,r:45,...crossing})
+    field.warning=''
+    moor(field,ship.anchored!==false)
+  }
   prepareMission(field)
   if(field.mission==='patrol') launchRaid(field)
   return field
 }
 const shipOrigin={x:0,y:0}
+const crossing={x:-1728,y:1008,vx:72,vy:-42}
 
 // Keep the tug's brake latch: only a new press from zero engages reverse.
 // Heavier ships respond more slowly and retain their transverse velocity.
@@ -122,11 +131,47 @@ function helm(p,input){
   p.vy*=drag
 }
 
+function moor(field,attach){
+  const p=field.ship
+  let nearest=null,limit=80
+  if(attach){
+    for(const rock of field.rocks){
+      if(rock.drifter) continue
+      const gap=distance(rock,p)-rock.r-p.r
+      if(gap>limit) continue
+      limit=gap
+      nearest=rock
+    }
+  }
+  field.anchorRock=nearest
+  p.anchored=!!nearest
+}
+
+// First contact of the two circles at their current relative velocity.
+function warning(p,rock,dx,dy,gap){
+  const vx=p.vx-rock.vx,vy=p.vy-rock.vy
+  const closing=-(vx*dx+vy*dy), speed2=vx*vx+vy*vy
+  const disc=closing*closing-speed2*(dx*dx+dy*dy-gap*gap)
+  if(closing<=0 || disc<0) return ''
+  const seconds=(closing-Math.sqrt(disc))/speed2
+  return seconds>0 && seconds<=12?'Impact in '+Math.ceil(seconds)+'s':''
+}
+
 function drift(field,input){
   const p=field.ship
-  helm(p,input)
+  const brake=input.brake && !input.park && !input.thrust
+  const anchor=(p.anchored || brake) && (p.layout?.some(m=>m.kind==='anchor') ?? p.modules?.includes('anchor') ?? p.rig)
+  if(p.anchored && (!anchor || (!input.park && input.thrust>0))) moor(field,false)
+  if(anchor && brake && !p.anchored && !p.vx && !p.vy) moor(field,true)
+  if(p.anchored){
+    p.vx=p.vy=0
+    helm(p,{turn:input.turn,park:input.park})
+  }else{
+    helm(p,input)
+    if(anchor && brake && !p.vx && !p.vy) moor(field,true)
+  }
   const d=Math.hypot(p.x,p.y)
-  if(d>field.radius){
+  if(!p.anchored && d>field.radius){
     const pull=Math.min(990,2.5*(d-field.radius))*dt/d
     p.vx-=pull*p.x
     p.vy-=pull*p.y
@@ -134,15 +179,29 @@ function drift(field,input){
   p.x+=p.vx*dt
   p.y+=p.vy*dt
   for(const rock of field.rocks){
+    if(rock.drifter){
+      rock.x+=rock.vx*dt
+      rock.y+=rock.vy*dt
+      if(Math.hypot(rock.x,rock.y)>field.radius+300) Object.assign(rock,crossing)
+    }
     const dx=p.x-rock.x,dy=p.y-rock.y,gap=p.r+rock.r
+    if(rock.drifter) field.warning=warning(p,rock,dx,dy,gap)
     if(dx*dx+dy*dy>=gap*gap) continue
     const length=Math.hypot(dx,dy)
     const nx=length?dx/length:1, ny=length?dy/length:0
     p.x=rock.x+nx*gap
     p.y=rock.y+ny*gap
-    const normal=Math.min(0,p.vx*nx+p.vy*ny)
-    p.vx-=1.24*normal*nx
-    p.vy-=1.24*normal*ny
+    if(p.anchored) moor(field,false)
+    const normal=Math.min(0,(p.vx-(rock.vx||0))*nx+(p.vy-(rock.vy||0))*ny)
+    // The drifting rock has half the hull's mass. Both recoil, so the
+    // rock cannot keep pushing a stationary pilot across the sector.
+    const impulse=(rock.drifter ? .6 : 1.24)*normal
+    p.vx-=impulse*nx
+    p.vy-=impulse*ny
+    if(rock.drifter){
+      rock.vx+=2*impulse*nx
+      rock.vy+=2*impulse*ny
+    }
     rock.hit=12
   }
 }

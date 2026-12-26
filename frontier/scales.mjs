@@ -1,3 +1,4 @@
+import { controlPod } from './parts.mjs'
 import { fleetName, domain } from './classes.mjs'
 // Base-32 addresses, least significant sector first. Omit the unbounded
 // chain of leading zeroes. Looking at a parent never constructs its children.
@@ -33,7 +34,7 @@ function hub(seed,address) {
   return {...habitatAt(climate,specialty),name,owner,patrol,danger:patrol?0:owner===4?100:30}
 }
 export function universe(seed=7) {
-  return {...society(seed),clock:0,belts:{},routes:[],voyage:null,address:'',root:seed,archive:{},
+  return {...society(seed),tug:controlPod(),clock:0,belts:{},routes:[],voyage:null,address:'',root:seed,archive:{},
     level:1,scaleName:scaleName(1),areaName:'Prospect Reach',passengerName:passengers(1)}
 }
 export function scale(g,level) {

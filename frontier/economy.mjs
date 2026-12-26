@@ -1,4 +1,5 @@
-import { count } from './station.mjs'
+import { stepFactory } from './factory.mjs'
+import { count, stationPlan } from './station.mjs'
 import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
 import { establish } from './ports.mjs'
@@ -149,4 +150,28 @@ export function resolveWork(g,p,work){
     return [work.text,jewel?'Recovered 1 jewel':'',collect(g,p)].filter(Boolean).join(' · ')
   }
   return work.text
+}
+
+// The rig draws a finite seam while moored. Only the local field owns
+// the rock, even when the pilot surfaces into the tug.
+export function runWorks(g){
+  const s=g.stars[g.location]
+  if(!s.pop || g.voyage) return
+  const field=g.helms?.[0]??s.hangars?.[1]
+  const ship=field?.ship
+  if(ship?.anchored && ship.modules?.includes('drill')){
+    const rock=field.rocks.find(a=>a.id===field.anchorRock?.id)
+    if(rock){
+      rock.ore??=Math.max(3,Math.floor(rock.r/8))
+      const drills=ship.modules.filter(k=>k==='drill').length
+      if(rock.ore && g.clock>=(field.nextCut??0)){
+        if(deposit(g,s,'ferrite')) rock.ore--
+        field.nextCut=g.clock+Math.ceil(360/drills)
+      }
+    }
+  }
+  if(!s.yard || s.yard.job || g.clock%10) return
+  inventory(g,s)
+  const layout=ship?.rig?ship.layout:stationPlan(s)
+  return stepFactory(s,layout,g.clock)
 }

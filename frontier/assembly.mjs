@@ -144,6 +144,26 @@ function unit(raw,kind){
     v.box(-7,-1,1,5,1,2,'slate')
     for(let x=-7;x<=6;x+=3) v.box(x,-4,2,x,4,3,'hull')
     v.set(-4,0,6,'ice')
+  }else if(kind==='reactor'){
+    // Shielding fins surround a recessed violet plasma chamber.
+    for(let x=-8;x<=8;x++) for(let y=-9;y<=9;y++){
+      const d=inset(x,y)
+      if(d>8) continue
+      v.box(x,y,1,x,y,3,d>6?'steel':'violet')
+      if(d>6 && (x+y)%3) v.set(x,y,4,'hull')
+      if(d<5) v.set(x,y,4,d>3?'ink':d>2?'mint':'ice')
+    }
+  }else if(kind==='anchor'){
+    // Paired toothed jaws, with a high visibility cable drum between.
+    for(const d of sides){
+      const y=d*5
+      v.box(-6,y-1,1,6,y+1,3,'steel')
+      for(let x=-6;x<7;x++) v.set(x,y,4,(x+6)%4<2?'gold':'ink')
+      for(const i of sides) v.box(i*6-1,Math.min(y,3*d),3,i*6+1,Math.max(y,3*d),5,'hull')
+    }
+    v.box(-3,-6,2,3,6,4,'slate')
+    v.box(-2,-4,5,2,4,5,'copper')
+    for(let y=-3;y<=3;y+=2) v.box(-2,y,6,2,y,6,'gold')
   }else if(kind==='battery'){
     v.box(-7,-7,1,0,7,3,'steel')
     for(const d of sides){
@@ -181,7 +201,7 @@ function sheet(w,h){
 const rim=['#7b92ad','#465b74','#344765','#576c89','#d5e7ec','#a8bcd1']
 const stripe={drive:'#41cfff','drive+':'#bd83ff',hangar:'#ffbb3b',cargo:'#ffe077',
   bridge:'#74ffdf',mining:'#4dd3be',battery:'#ff5775',refinery:'#ff8139',
-  hub:'#7ff6ff',workshop:'#f77746',drill:'#ffaa43',slipway:'#54a9ff'}
+  reactor:'#c48cff',anchor:'#ffc15c',hub:'#7ff6ff',workshop:'#f77746',drill:'#ffaa43',slipway:'#54a9ff'}
 function hex(c,a,tone){
   c.fillStyle=tone
   c.beginPath()
@@ -293,7 +313,7 @@ export function assembly(layout,color='#83eee3'){
     collar(c,x,y,Math.atan2(b.y-a.y,b.x-a.x),color)
     links.push({x,y})
   }
-  const result={image:c.canvas,w,h,drives,decks,lights,links,hub:cells.find(p=>p.kind==='hub')}
+  const result={image:c.canvas,w,h,drives,decks,lights,links,cells,hub:cells.find(p=>p.kind==='hub')}
   if(plans.size>=9) plans.delete(plans.keys().next().value)
   plans.set(key,result)
   return result
@@ -308,6 +328,8 @@ function runningLights(c,plan,t){
     const size=.72+.25*Math.sin(phase)
     if(kind==='refinery'||kind==='workshop'){
       bar(c,x+4*Math.cos(phase),y,2.5,.7,'#fff7b5')
+    }else if(kind==='reactor'){
+      bar(c,x+1,y-1,4*size,4*size,'#dcffff')
     }else if(kind==='slipway'){
       bar(c,x-2.3,y-2+Math.sin(phase)*5,1.5,1.5,'#ceffff')
     }else if(kind==='drill'){
@@ -321,14 +343,36 @@ function runningLights(c,plan,t){
   }
 }
 
-export function drawAssembly(c,layout,width,color,ship,t=0){
+// Freight follows the same joints as the simulation. A refit can remove
+// the active link before this transfer ends.
+function freight(c,plan,layout,{flow,clock}){
+  if(!(clock>=flow.start && clock<flow.end)) return
+  const path=flow.path || [flow.from,flow.to]
+  const progress=(clock-flow.start)/(flow.end-flow.start)*(path.length-1)
+  const i=Math.floor(progress), f=progress-i
+  const find=p=>plan.cells[layout.findIndex(cell=>cell.x===p.x && cell.y===p.y)]
+  if(!path[i+1] || !adjacent(path[i],path[i+1])) return
+  const a=find(path[i]), b=find(path[i+1])
+  if(!a || !b) return
+  const tone=flow.kind==='wafer'?'#6adaff':flow.kind==='coil'?'#ff8e39':'#ffe080'
+  c.save()
+  c.translate(a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f)
+  c.rotate(Math.atan2(b.y-a.y,b.x-a.x))
+  bar(c,0,0,8,6,'#09122b')
+  bar(c,0,0,6.5,4.5,tone)
+  bar(c,0,-1.6,6,.9,'#fffce6')
+  if(flow.kind==='frame') bar(c,0,0,4,2,'#172039')
+  c.restore()
+}
+
+export function drawAssembly(c,layout,width,color,ship,t=0,camera){
   if(!layout?.length) return
   const plan=assembly(layout,color)
   const {image,w,h,drives,decks}=plan
   const size=width/Math.max(w,h/.72)
   c.save()
   c.scale(size,size)
-  if(ship){
+  if(ship && !(ship.rig && ship.anchored)){
     const boost=ship.boost || ship.phase==='warp'
     const reverse=ship.braking || ship.reverse
     for(const {x,y,kind} of drives) for(const d of sides){
@@ -344,6 +388,7 @@ export function drawAssembly(c,layout,width,color,ship,t=0){
   }
   c.drawImage(image,-w/2,-h/2,w,h)
   if(ship) runningLights(c,plan,t)
+  if(camera?.flow) freight(c,plan,layout,camera)
   if(ship && decks.length){
     const cols=Math.ceil(Math.sqrt(ship.capacity*2/decks.length))
     const rows=Math.ceil(ship.capacity/cols/decks.length)
@@ -360,7 +405,7 @@ export function drawAssembly(c,layout,width,color,ship,t=0){
 
 // The intake, rather than the centre of the bounding box, is the point a
 // pilot flies through. Even a one-sided arm leaves the beacon on the hub.
-export function drawStation(c,layout,span,color,t=0){
+export function drawStation(c,layout,span,color,t=0,camera){
   const plan=assembly(layout,color)
   const {image,w,h,hub}=plan
   const x=hub?.x??0, y=hub?.y??0
@@ -370,5 +415,6 @@ export function drawStation(c,layout,span,color,t=0){
   c.translate(-x,-y)
   c.drawImage(image,-w/2,-h/2,w,h)
   runningLights(c,plan,t)
+  if(camera?.flow) freight(c,plan,layout,camera)
   c.restore()
 }
