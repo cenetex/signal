@@ -753,6 +753,8 @@ function guidance() {
     if(ship.anchored) {
       const y=realm.stars[realm.location].yard, rock=f.rocks.find(r=>r.id===f.anchorRock?.id);
       const frames=y?.frame||0;
+      if(frames && ship.rig && !realm.tug.refitted)
+        return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to refit':'Q · Undock to refit',verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -782,6 +784,9 @@ function guidance() {
     const rig=dock(realm);
     return choice(rig,'Refinery online',inReach(pilot,rig)?(touch.matches?'Tap Dock to take command':'E · Take command'):'Fly into the refinery ring','Mine');
   }
+  if(cruising() && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
+      realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
+    return choice(null,'Fit your first frame',touch.matches?'Map → Build':'X · Build','Mine');
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
     if(hint) return choice(contact,mineralName(contact),hint,'Mine');
@@ -916,7 +921,9 @@ function hud(now,guide) {
   const warning = f?null:hazard(world,pilot);
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
-  if(!f && !world.tint && !voyage() && $('route').offsetWidth) chart($('chart'),false);
+  if(!f && !world.tint && !voyage()){
+    if(world.stage || guide.radio || route || !cruising()) chart($('chart'),false);
+  }
   else { text('routeLabel','STAR MAP'); text('progress','W'+realm.turn); }
   document.body.classList.toggle('passenger',!!voyage());
   if(f && !voyage()){

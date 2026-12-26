@@ -22,7 +22,14 @@ export function assess(g,layout,order=null){
   if(!order && current?.rig) return assess(g,layout,'station')
   const {hull,reason}=order?{}:helm(g)
   const tug=order==='tug'
-  const error=checkLayout(layout,tug?'tug':station) || (station && factoryStatus(layout))
+  let error=checkLayout(layout,tug?'tug':station)
+  if(!error && station){
+    // Before the first repair the yard must still be able to make its
+    // own replacement frame. After launch the pilot can strip it down.
+    if(!s.rigId && !current?.rig) error=factoryStatus(layout)
+    else if(layout.some(p=>p.kind==='workshop')) error=factoryStatus(layout)
+    if(!error && s.yard?.job && !layout.some(p=>p.kind==='slipway')) error='Finish the hull first'
+  }
   const stats={cost:{},limit:35,reason:error,capacity:0,thrust:0,turn:0}
   if(!Array.isArray(layout)||layout.length>35||layout.some(t=>
     !(tug?tugComponents:station?stationComponents:components).some(c=>c.kind===t?.kind))) return stats
@@ -50,6 +57,7 @@ export function commitLayout(g,layout,target=null){
   for(const [key,n] of Object.entries(salvage)) unload(g,s,key,n)
   if(target==='tug'){
     g.tug.layout=copyLayout(layout)
+    g.tug.refitted=true
     return 'Tug refitted'
   }
   const station=target==='station'
@@ -57,7 +65,11 @@ export function commitLayout(g,layout,target=null){
   const hull=station?g.ships?.find(h=>h.id===id):helm(g).hull
   if(station){
     const base=hull?(g.archive?.['']??g).stars.find(port=>port.rigId===id):s
-    if(base) base.station=copyLayout(layout)
+    if(base){
+      base.station=copyLayout(layout)
+      // An archived region is cached by identity when saving.
+      if(g.archive?.[''] && hull) g.archive['']={...g.archive['']}
+    }
     delete s.flow
   }
   const fields=[...(g.helms||[]),...Object.values(s.hangars||{})]

@@ -174,6 +174,6 @@ export function runWorks(g){
   inventory(g,s)
   // A fitted mobile line takes precedence over the local works.
   const mobile=ship?.modules?.includes('workshop') && !factoryStatus(ship.layout)
-  const layout=mobile?ship.layout:stationPlan(s)
+  const layout=mobile||ship?.rig?ship.layout:stationPlan(s)
   return stepFactory(s,layout,g.clock)
 }

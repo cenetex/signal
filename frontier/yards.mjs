@@ -13,7 +13,12 @@ const goods=[...ore,...products,...fitting]
 const recipes={frame:{plate:2},motor:{plate:1,coil:1},controller:{coil:1,wafer:1}}
 const bin=24
 const home=g=>g.stars[g.location]
-const rate=(g,s)=>count(s,'slipway')+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel)
+function rate(g,s){
+  const yards=count(s,'slipway')
+  const ship=s===home(g) && !g.voyage && g.helms?.at(-1)?.ship
+  const extra=ship && ship.id!==s.rigId?ship.modules?.filter(k=>k==='slipway').length||0:0
+  return yards+extra?yards+extra+s.development+Number(g.empires[s.owner].tech>=2)+Number(!!s.citadel):0
+}
 const kindFor=n=>n===1?'carrier':n===2?'warship':'tier-'+n
 const nextLevel=g=>1+(g.ships||[]).reduce((n,s)=>Math.max(n,s.level),0)
 const derelict=(g,s)=>!g.address && s.id===0 && !g.ships?.length
@@ -160,6 +165,7 @@ export function hullProgress(y){
 
 function begin(g,s,kind,layout){
   if(!s.pop) return 'Found a port first.'
+  if(!rate(g,s)) return 'Fit a slipway first'
   const y=inventory(g,s)
   if(y.job) return 'Slipway occupied.'
   const {name,level,layout:design}=plan(kind,layout)
@@ -213,7 +219,7 @@ export function yardView(g){
       const bill={...p.bill}
       if(s.frames?.[p.level-1]) delete bill.frame
       const label=(starter?'Restore ':'Build ')+p.name+' · '+(starter?'1 ferrite':describe(bill))
-      orders.push({kind,label,level:p.level,capacity:p.capacity,name:p.name,starter,reason:p.level>top?'Build a carrier first':''})
+      orders.push({kind,label,level:p.level,capacity:p.capacity,name:p.name,starter,reason:p.level>top?'Build a carrier first':!rate(g,s)?'Fit a slipway first':''})
     }
     lines.push('Each ore makes two parts. Frame = 2 plates. Motor = plate + coil. Controller = coil + wafer.')
     return {stage:'Ready',progress:0,lines,orders,weld:weldQuote(g,s,y)}

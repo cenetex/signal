@@ -78,3 +78,28 @@ test('welded structure fits once and cancellation returns the same class of fram
   yardOrder(g,'weld')
   assert.deepEqual(s.frames,{1:0,2:1})
 })
+
+test('a refinery can shed its industry, fly as a carrier, then fit its machinery again',()=>{
+  const g=universe(), s=g.stars[0]
+  deliver(g,'ore')
+  latch(g,{x:192,y:0})
+  const f=g.helms[0], full=f.ship.layout
+  const bare=[{x:0,y:0,kind:'hub'},{x:-1,y:0,kind:'drive'},{x:1,y:0,kind:'hangar'}]
+  const speed=assess(g,full).thrust
+  assert.ok(assess(g,bare).thrust>speed)
+  assert.match(commitLayout(g,bare),/rebuilt/)
+  assert.equal(f.ship.anchored,false)
+  assert.equal(f.anchorRock,null)
+  assert.deepEqual(f.ship.layout,s.station)
+  assert.deepEqual(f.ship.layout,g.ships[0].layout)
+  assert.match(yardOrder(g,'warship'),/slipway/)
+  deposit(g,s,'ferrite')
+  assert.equal(runWorks(g),undefined)
+  assert.equal(s.yard.ferrite,1)
+  Object.assign(s.yard,{frame:4,motor:6,controller:2})
+  assert.match(commitLayout(g,full),/rebuilt/)
+  // Salvaged ingots reach the newly fitted press before fresh ore.
+  assert.equal(runWorks(g).kind,'frame')
+  g.clock+=50
+  assert.equal(runWorks(g).kind,'plate')
+})

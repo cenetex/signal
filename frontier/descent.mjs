@@ -202,7 +202,7 @@ export function takeWatch(g,v){
   while(layer(g)<Math.max(1,depth)){
     const n=layer(g)+1
     const ship=vessel(g,n)
-    if(n===v.level) Object.assign(ship,{id:v.owned||'duty-'+n,owned:v.owned,
+    if(n===v.level) Object.assign(ship,{rig:!!v.owned && !!g.ships?.find(h=>h.id===v.owned)?.rig,id:v.owned||'duty-'+n,owned:v.owned,
       layout:v.layout??ship.layout,modules:v.modules??ship.modules,name:v.name,flag:v.flag,color:v.color,loaded:v.loaded,capacity:v.capacity})
     const field=board(g,ship)
     Object.assign(field.ship,ship,{x:0,y:0,angle:0})

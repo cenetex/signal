@@ -70,10 +70,6 @@ export function checkLayout(layout,target=false){
   }
   if(grid.size) return 'Connect every part edge to edge'
   if(tug) return ''
-  if(station){
-    for(const key of ['drive','hangar','reactor','refinery','workshop','slipway','drill']) if(!kinds.has(key)) return 'Add a '+key
-    return ''
-  }
   if(!kinds.has('drive')) return 'Add a drive'
   if(!counts.hangar) return 'Add a hangar'
   return ''

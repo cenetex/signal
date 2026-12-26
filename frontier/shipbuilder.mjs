@@ -43,7 +43,8 @@ export function openBuilder(map,realm,order,commit){
   const undo=button('Undo',()=>{if(history.length){layout=history.pop();moving=null;render();}});
   const clear=button(station?'Hub only':'Bridge only',()=>edit(layout.filter(p=>p.kind===anchor)));
   const remove=button('Remove',()=>edit(layout.filter(p=>p!==moving)));
-  tools.append(undo,clear,remove);
+  if(building) tools.append(clear);
+  tools.append(undo,remove);
   drawing.append(tools,board,hint);
   const stats=el('div','readings');
   drawing.append(stats);
@@ -180,7 +181,7 @@ const rules=`
 #starmap .designer button{font:600 12px var(--mono);letter-spacing:0;padding:5px}
 #starmap .draft-title button{padding-inline:12px}
 #starmap .drawing{grid-area:drawing;display:grid;gap:10px}
-#starmap .tools button{flex:auto}
+#starmap .tools button{padding:5px 16px}
 #starmap .tools button[hidden]{display:none}
 #starmap .tools button:last-child:not(:disabled){color:#ffabb4}
 #starmap .blueprint{
