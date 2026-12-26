@@ -100,6 +100,9 @@ function machine(c,x,kind,turn){
     hex(c,0,0,17,ink)
     hex(c,0,0,12,steel)
     hex(c,0,0,11,slate)
+    hex(c,0,0,7.5,ink)
+    hex(c,0,0,6,steel)
+    hex(c,0,0,4,ink)
     for(let i=0;i<6;i++){
       box(c,15,0,10,4,'#0d1d32')
       box(c,16,0,7,3,light)
@@ -113,7 +116,7 @@ function machine(c,x,kind,turn){
 // Trusses and open space behind the line, with paired docking jaws
 // bracketing the stock hex. Keep the central 24 units completely clear.
 function frame(c,{color}){
-  for(let x=-124;x<120;x+=24){
+  for(let x=-120;x<120;x+=24){
     segment(c,x,-99,x+12,-80,4,slate)
     segment(c,x+12,-80,x+24,-99,4,steel)
   }
@@ -138,6 +141,9 @@ function frame(c,{color}){
   segment(c,-47,-42,28,-42,10,ink)
   segment(c,-47,-42,28,-42,4,steel)
   segment(c,-47,-42,28,-42,1,color)
+  segment(c,-29,-42,-29,-22,7,ink)
+  segment(c,-29,-42,-29,-22,4,steel)
+  segment(c,-29,-42,-29,-22,2,slate)
   for(const s of [-1,1]){
     segment(c,s*16,-29,s*32,-20,4,slate)
     segment(c,s*16,-29,s*32,-20,.75,color)
@@ -164,6 +170,8 @@ function tray(c,kind,stock,t){
   c.translate(-40,-42)
   c.rotate(turn)
   box(c,0,0,63,15,ink)
+  box(c,0,-7,63,.7,steel)
+  box(c,0,7,63,.7,slate)
   box(c,-31,0,1.3,13,color)
   c.fillStyle=stock?color:light
   c.font='bold 8px monospace'
@@ -265,6 +273,8 @@ export function drawFoundry(c,t,production){
     }
     const pulse=Math.sin(3*t+line.turn)
     glow(c,-42,-76,17+pulse*2,'#ff9322')
+    glow(c,111,-76,9+pulse*2,line.color)
+    box(c,111,-76,3,2,'#f2ffff')
     for(const x of [-80,-4,73]){
       const y=-100
       glow(c,x,y,7+pulse,line.color)

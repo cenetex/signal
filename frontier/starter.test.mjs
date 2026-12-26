@@ -1,10 +1,12 @@
 import test from 'node:test'
+import { runBay } from './bay.mjs'
+import { deposit, inventory } from './yards.mjs'
 import assert from 'node:assert/strict'
 import { addPlayer, createWorld, step, target } from './sim.mjs'
 import { universe } from './scales.mjs'
 import { attach, fittingSite } from './refit.mjs'
 import { billOf, missingTools, tugPerformance } from './parts.mjs'
-import { commitLayout } from './modules.mjs'
+import { commitLayout, partsGuide } from './modules.mjs'
 import { encodeRealm, decodeRealm } from './storage.mjs'
 import { deliver, runWorks } from './economy.mjs'
 import { latch, undock } from './descent.mjs'
@@ -66,4 +68,52 @@ test('the kit can be fitted in either order, then a real cut powers the first ra
   assert.equal(attach(g,fittingSite(g),'cargo',-1,0),'')
   assert.equal(g.stars[0].yard.frame,0)
   assert.ok(g.tug.refitted && tugPerformance(g.tug.layout).rack)
+})
+
+
+test('finished stock is exclusive, both chains resume at the exact shift after a save',()=>{
+  const g=universe(), bay=g.tug.bay
+  const stock=b=>b.lines.map(l=>l.stock)
+  assert.deepEqual(stock(bay),[1,1])
+  assert.equal(attach(g,fittingSite(g),'tractor',-1,0),'')
+  assert.deepEqual(stock(bay),[1,0])
+  assert.equal(attach(g,fittingSite(g),'laser',1,0),'')
+  runBay(bay,360)
+  assert.deepEqual(stock(bay),[0,0])
+  bay.launched=true
+  runBay(bay,120)
+  assert.equal(bay.lines[0].bin.wafer,3)
+  assert.equal(bay.lines[1].bin.plate,3)
+  const copy=decodeRealm(encodeRealm(g)).tug.bay
+  runBay(copy,120)
+  assert.equal(copy.lines[0].bin.controller,1)
+  assert.equal(copy.lines[1].bin.motor,1)
+  runBay(copy,119)
+  assert.deepEqual(stock(copy),[0,0])
+  runBay(copy)
+  assert.deepEqual(stock(copy),[1,1])
+  runBay(bay,240)
+  assert.deepEqual(copy,bay)
+  runBay(copy,3600)
+  assert.deepEqual(copy,bay)
+  for(const line of copy.lines) assert.ok(line.bin.copper===0 && !line.active)
+})
+
+test('a drive can use a pressed frame and a real coil. The next recipe tracks the missing ore',()=>{
+  const g=universe(), s=g.stars[0], y=inventory(g)
+  deposit(g,s,'frame')
+  assert.equal(partsGuide(g,'drive').mineral,'copper')
+  assert.match(attach(g,fittingSite(g),'drive',-1,0),/copper/)
+  assert.equal(y.frame,1)
+  deposit(g,s,'copper')
+  assert.equal(attach(g,fittingSite(g),'drive',-1,0),'')
+  assert.deepEqual([y.plate,y.frame,y.coil,y.copper],[1,0,1,0])
+  g.tug.tracking='mining'
+  assert.equal(partsGuide(g).mineral,'silica')
+  deposit(g,s,'silica')
+  assert.equal(partsGuide(g).mineral,'')
+  assert.equal(attach(g,fittingSite(g),'mining',0,1),'')
+  assert.equal(g.tug.tracking,undefined)
+  assert.equal(tugPerformance(g.tug.layout).cutter,true)
+  assert.deepEqual([y.wafer,y.coil],[1,0])
 })

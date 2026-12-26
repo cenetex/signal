@@ -44,6 +44,13 @@ async function fitStarter(page:Page, reload=false) {
   await expect(page.locator('#fitStatus')).toContainText('Mining laser');
   await expect(page.locator('#parts button').first()).toContainText('×1');
   await expect(page.locator('[data-joint]')).toHaveCount(6);
+  if (reload) {
+    await page.getByRole('button',{name:'Tractor',exact:true}).click();
+    await page.locator('[data-joint="0,1"]').click();
+    await page.getByRole('button',{name:'Undo'}).click();
+    await expect(page.locator('#parts button').last()).toContainText('×1');
+    await page.getByRole('button',{name:'Mining laser',exact:true}).click();
+  }
   await page.locator('[data-joint="1,0"]').click();
   if (reload) await page.reload();
   await expect(page.locator('#fitStatus')).toContainText('Tractor');
@@ -449,6 +456,8 @@ test('a pilot snaps a hex directly onto a tug without opening the map', async ({
   await page.keyboard.press('b');
   await expect(page.locator('[data-joint="-1,0"]')).toHaveCount(0);
   await expect(page.locator('[data-joint="-2,0"]')).toBeVisible();
-  await page.locator('#finishFit').click();
+  await page.getByRole('button',{name:'Laser amplifier',exact:true}).click();
+  await page.getByRole('button',{name:'Find copper'}).click();
   await expect(page.locator('#refit')).toBeHidden();
+  await expect(page.locator('#objective')).toHaveText('Copper for laser amplifier');
 });

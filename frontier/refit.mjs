@@ -96,9 +96,9 @@ export function openRefit(g,ship,save,exit){
     const ready=kit && !remaining.length
     launch.hidden=!ready
     undo.hidden=!kit || bay.launched || !isTool(layout.at(-1).kind)
-    if(kit) title.querySelector('span').textContent=ready?'Your tools are fitted.':'Choose a part, then tap a + on your control pod.'
+    if(kit) title.querySelector('span').textContent=ready?'Launch when you like the layout.':'Choose a part, then tap a + on your control pod.'
     for(const [i,b] of Array.from(strip.children).entries()){
-      b.setAttribute('aria-pressed',choices[i]===selected)
+      b.setAttribute('aria-pressed',!ready && choices[i]===selected)
       if(kit){
         const {stock}=bay.lines.find(l=>l.kind===choices[i].kind)
         b.disabled=!stock
@@ -121,7 +121,7 @@ export function openRefit(g,ship,save,exit){
     const halfY=Math.max((plan.h*ca+plan.w*sa)/(2*pitch),...open.map(p=>Math.abs(p.dy)+.58))
     const yard=g.stars[g.location].yard
     const frames=yard?.frame||0
-    const guide=tug && partsGuide(g,kind)
+    const guide=tug?partsGuide(g,kind):null
     const tracking=tug && g.tug.tracking===kind
     track.hidden=!tracking && !(guide?.mineral && g.rigFlown && g.stars[g.location].pop &&
       !(kind==='mining' && layout.some(p=>p.kind===kind)))
@@ -167,7 +167,7 @@ export function openRefit(g,ship,save,exit){
     }
     const reason=firstError==='Press a frame first'?
       (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
-    status.textContent=ready?'Mining laser and tractor installed':
+    status.textContent=ready?'Mining laser + tractor fitted':
       success || (!open.length?'Hull full':!allowed?reason:
         kit?name+' · '+benefit:'Tap + to attach · '+benefit)
     status.classList.toggle('missing',!ready && !success && !allowed)

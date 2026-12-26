@@ -371,9 +371,9 @@ function solo(fresh=false) {
   if (!fresh) {
     try { state = JSON.parse(read(saveKey())); } catch { /* New flight */ }
   }
-  const resumed=!!state?.players?.length;
-  if (!state || !Array.isArray(state.players) || state.players[0]?.id !== 'local'
-      || !state.stations?.length || !state.rocks || !state.npcs || !state.events) {
+  const resumed=Array.isArray(state?.players) && state.players[0]?.id==='local' &&
+    state.stations?.length && state.rocks && state.npcs && state.events;
+  if (!resumed) {
     state = shortFlight ? postalWorld() : createWorld();
     if (!shortFlight) addPlayer(state,'local','Kestrel');
   }
@@ -383,7 +383,7 @@ function solo(fresh=false) {
     if(!realm?.belts || realm.stars?.length!==32) {
       realm=universe();
       // Pre-campaign saves already fly a pod with both tools inside.
-      if(resumed) realm.tug.bay=false;
+      if(resumed) realm.tug.bay=null;
     }
     registerFleet(realm);
   }
@@ -871,7 +871,7 @@ function guidance() {
     const rig=dock(realm);
     return choice(rig,'Refinery online',inReach(pilot,rig)?(touch.matches?'Tap Dock to take command':'E · Take command'):'Fly into the refinery ring','Mine');
   }
-  if(cruising() && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
+  if(cruising() && !realm.tug.tracking && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
       realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
     return choice(null,'Build cargo racks',touch.matches?'Tap your tug · Tow faster':'B · Spend 1 frame to tow faster','Mine');
   if(cruising() && realm.tug.tracking && !cargo && !pilot.beam){
@@ -886,6 +886,11 @@ function guidance() {
         close?(loose?'Tap '+(touch.matches?'Tow':'Space'):'Hold '+key+' to cut'):
           move+' within '+REACH+' m.',loose?'Tow':'Mine');
     }
+  }
+  if(cruising() && pilot.beam){
+    const cutting=world.rocks.find(a=>a.id===pilot.beam);
+    if(cutting) return choice(cutting,'Cutting '+mineralName(cutting).toLowerCase(),
+      pilot.handling.tractor?'Hold '+key+' until the tractor catches.':'Hold '+key+' · Fit the tractor to tow.','Mine');
   }
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
