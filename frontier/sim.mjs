@@ -49,12 +49,12 @@ function relay(name, x, y, online = false) {
 
 // Keep the original relay list stable. A beacon can transmit and its dock
 // can repair hulls before the site is a commissioned station.
-export function ensureFrontier(w) {
+export function ensureFrontier(w,industrial=false) {
   // Convert a saved relay tow into one prepaid construction order. Ore
   // stock in old solo campaigns was already credited to their yard.
-  if(!w.line && w.stations.length===4 && w.need){
+  if(!w.line && w.stations.length===4 && (w.need || industrial)){
     const legacy=w.rocks.filter(r=>r.kind==='coil')
-    w.line={origin:{x:192,y:0},target:w.stage+1,phase:'waiting',progress:0,loads:0,ticks:0}
+    w.line={origin:{x:192,y:0},target:Math.min(3,w.stage+1),phase:'waiting',progress:0,loads:0,ticks:0,industrial}
     if(legacy.length){
       const pilot=w.players.find(p=>legacy.some(r=>r.id===p.tow)) || w.players[0]
       for(const ship of [...w.players,...w.npcs]) if(legacy.some(r=>r.id===ship.tow)) ship.tow=null
@@ -62,6 +62,7 @@ export function ensureFrontier(w) {
       if(w.need && pilot) queueMine(w,pilot)
     }
   }
+  if(industrial && w.line) w.line.industrial=true
   w.history ??= []
   w.chronicleVersion ??= 0
   w.sites ??= [

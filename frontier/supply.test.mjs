@@ -97,8 +97,8 @@ test('a saved tow becomes a prepaid order without moving the ship or duplicating
   delete w.line
   p.tow='legacy'
   w.rocks.push({kind:'coil',id:p.tow,x:p.x,y:p.y})
-  ensureFrontier(w)
-  w.line.industrial=true
+  ensureFrontier(w,true)
+  assert.equal(w.line.duration,120)
   assert.equal(p.tow,null)
   assert.equal(target(w,p).kind,'rock')
   tick(g,w,300)
@@ -130,4 +130,16 @@ test('a bin filled during flight takes overflow without stranding the builder',(
   assert.ok(commissionMine(g,w,w.players[0]))
   tick(g,w,690)
   assert.equal(s.yard.silica,1)
+})
+
+test('pilots who finished the old corridor inherit all three working mines',()=>{
+  const {g,w}=factory()
+  delete w.line
+  w.stage=3
+  w.need=0
+  for(const site of w.stations) site.online=true
+  ensureFrontier(w,true)
+  tick(g,w,3000)
+  assert.ok(w.line.loads>=3)
+  assert.equal(w.players[0].credits,0)
 })

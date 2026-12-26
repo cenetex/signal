@@ -1,6 +1,6 @@
 import { commissionMine, minePlan, runSupply } from './supply.mjs';
 import { lineShip } from './lineart.mjs';
-import { runBay } from './bay.mjs';
+import { constructionBay, runBay } from './bay.mjs';
 import { missingTools } from './parts.mjs';
 import { openRefit } from './refit.mjs';
 import { depot, levelOf } from './materials.mjs';
@@ -359,15 +359,12 @@ function fitTug(){
   });
 }
 function sync(next,pid) {
-  world = ensureFrontier(next);
+  world = ensureFrontier(next,cruising() && !next.tint);
   surveyBelt();
   route = read(routeKey()) || '';
   id = pid;
   pilot = world.players.find(p => p.id === id);
-  if(cruising()){
-    fitTug();
-    if(world.line) world.line.industrial=true;
-  }
+  if(cruising()) fitTug();
   cursor = world.serial;
   camera.reset = true;
   impulse = null;
@@ -400,6 +397,13 @@ function solo(fresh=false) {
       if(resumed) realm.tug.bay=null;
     }
     registerFleet(realm);
+  }
+  // A restarted sector has three fresh mine sites. Reset their dedicated
+  // tool bins too, while keeping the pilot's fittings and main yard.
+  if(fresh && !shortFlight && !realm.address && !realm.location && realm.tug.bay?.launched){
+    realm.tug.bay=constructionBay();
+    realm.tug.bay.launched=true;
+    for(const line of realm.tug.bay.lines) line.stock--;
   }
   sync(shortFlight ? state : realm.belts[realm.location] || state,'local');
   document.body.classList.toggle('expedition',!!world.tint);
@@ -519,7 +523,7 @@ function track(value) {
   route=value;
   store(routeKey(),value);
   panel.close();
-  announce(value==='mail' ? 'Tracking the post' : value==='relay' ? 'Tracking the relay chain' : 'Following the founder’s signal');
+  announce(value==='mail' ? 'Tracking the post' : value==='relay' ? (world.line?.industrial?'Tracking the next mine':'Tracking the relay chain') : 'Following the founder’s signal');
 }
 function page(name) {
   tab=name;
@@ -839,7 +843,7 @@ function tick() {
 const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
 function guidedMine(){
   if(!cruising() || !world.line || field() || realm.tug.tracking || (route && route!=='relay')) return null;
-  if(!realm.rigFlown || (!realm.tug.refitted && !world.stage && !route)) return null;
+  if(!world.stage && !route && (!realm.rigFlown || !realm.tug.refitted)) return null;
   return minePlan(realm,world);
 }
 function canDispatch(){
@@ -1010,7 +1014,7 @@ function hud(now,guide) {
   const f=field(), ship=helm();
   document.body.classList.toggle('commanding',!!f);
   document.body.classList.toggle('quiet',cruising() && !guide.radio && !route && !voyage());
-  document.body.classList.toggle('relay',!!world.stage && !f && !world.tint);
+  document.body.classList.toggle('relay',!!(world.stage || world.line?.order) && !f && !world.tint);
   document.body.classList.toggle('damaged',pilot.hull<100 || pilot.signal<.95);
   document.body.classList.toggle('working',!!(f?.cargo||f?.core||f?.convoy));
   $('hatches').hidden=!cruising() || !!voyage() || !!transfer;
@@ -1080,7 +1084,14 @@ function hud(now,guide) {
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');
-  text('routeLabel',guide.radio ? 'CORRIDOR POST' : site?.discovered ? site.name.toUpperCase() : 'RELAY CHAIN');
+  const line=world.line;
+  let freight='RELAY CHAIN';
+  if(line?.industrial){
+    freight=line.phase==='return'?line.freight.toUpperCase()+' INBOUND':
+      line.phase==='outbound'?'→ '+world.stations[line.target].name.toUpperCase():
+      line.phase==='assembly'?'ASSEMBLY':line.phase==='install'?'INSTALLING':'MINES ONLINE';
+  }
+  text('routeLabel',guide.radio ? 'CORRIDOR POST' : site?.discovered ? site.name.toUpperCase() : freight);
   text('credits',pilot.credits);
   const available = world.stage && !pilot.fit && pilot.credits>=FIT_COST &&
     [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE);
@@ -1095,7 +1106,7 @@ function hud(now,guide) {
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
   if(!f && !world.tint && !voyage()){
-    if(world.stage || guide.radio || route || !cruising()) chart($('chart'),false);
+    if(world.stage || world.line?.order || guide.radio || route || !cruising()) chart($('chart'),false);
   }
   else { text('routeLabel','STAR MAP'); text('progress','W'+realm.turn); }
   document.body.classList.toggle('passenger',!!voyage());
@@ -1169,6 +1180,12 @@ function chart(canvas,big) {
     disc(s,big?11:6,color);
     label(s,s.discovered ? s.name.toUpperCase() : 'ECHO',color,s.y<0 ? -30 : 46);
   }
+  const drone=lineShip(world);
+  if(drone){
+    const l=world.line, tone=l.phase==='return'?mineralColor({mineral:l.freight}):gold;
+    disc(drone,big?12:8,'#061224');
+    disc(drone,big?9:6,tone);
+  }
   for (const p of [...world.npcs,...world.players]) {
     if (p !== pilot) disc(p,big?7:4,p.distress?red:'#93bcde');
   }
@@ -1177,7 +1194,8 @@ function chart(canvas,big) {
   g.rotate(pilot.angle);g.fillStyle='#fff';
   const r = big?17:10;
   g.beginPath();g.moveTo(r,0);g.lineTo(-r,r*.7);g.lineTo(-r,-r*.7);g.fill();g.restore();
-  if (big) text('log',world.stage+(world.stage===1 ? ' relay' : ' relays')+' online · '+world.delivered+
+  const unit=world.line?.industrial?' mine':' relay';
+  if (big) text('log',world.stage+unit+(world.stage===1?'':'s')+' online · '+world.delivered+
     (world.delivered===1 ? ' load' : ' loads')+' refined · '+pilot.credits+' CR');
 }
 function cues(goal,view,pilot=helm()) {
