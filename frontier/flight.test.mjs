@@ -85,7 +85,7 @@ test('the camera stays put on short burns, follows a run, then resets on respawn
   }
 })
 
-test('releasing reverse stops the first delivery within reach of the coil',()=>{
+test('releasing reverse stops the first delivery as the constructor departs',()=>{
   const w=createWorld(), p=addPlayer(w,'test','Pilot')
   const run=(n,input)=>{ for(let i=0;i<n;i++) step(w,{test:input}) }
   run(80,{action:true})
@@ -104,8 +104,8 @@ test('releasing reverse stops the first delivery within reach of the coil',()=>{
   const stopped=p.x
   run(60,{})
   assert.equal(p.x,stopped)
-  run(1,{action:true})
-  assert.equal(p.tow,w.rocks.find(a=>a.kind==='coil').id)
+  assert.equal(w.line.phase,'outbound')
+  assert.equal(p.tow,null)
 })
 
 test('a reverse tap settles, while a new thrust command takes over immediately',()=>{

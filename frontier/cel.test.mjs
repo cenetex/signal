@@ -27,7 +27,7 @@ test('flight models keep their silhouette inside the atlas through full turns',(
     assert.ok(extent>0 && extent<radius,'extent '+extent+' in '+radius);
   }
   for(const key of ['pilot','finch','gull','crew']) fits(v=>tug(v,key),10,48);
-  for(const key of ['frame','coil','mail','buoy'])
+  for(const key of ['frame','mail','buoy'])
     fits(v=>cargo(v,key),key==='buoy'?3.5:key==='frame'?10:9,key==='mail'?1:24);
   for(const haven of [true,false]){
     for(let level=0;level<=3;level++) fits(v=>outpost(v,level,haven),18);

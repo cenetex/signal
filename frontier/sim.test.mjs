@@ -18,9 +18,12 @@ function sector() {
     assert.equal(p.tow, null)
   }
   function install(stage, ...waypoints) {
-    assert.equal(w.stock, stage)
-    assert.equal(target(w, p)?.kind, 'coil')
-    run(1, { action: true })
+    // A faster unloaded return can leave GULL-7 on final approach.
+    for(let i=0;i<400 && w.stage<stage && !w.line.order;i++) run(1)
+    assert.ok(w.stage===stage || w.line.order?.target===stage)
+    assert.ok(!w.rocks.some(r=>r.kind==='coil'))
+    for(let i=0;i<300 && w.stage<stage;i++) run(1)
+    assert.equal(w.stage,stage)
     for (const point of waypoints) flyTo(point)
     flyTo(w.stations[stage])
     assert.equal(w.stage, stage)
@@ -40,7 +43,7 @@ test('restore all relays then found Farwatch with FINCH using flight controls al
   install(1)
   assert.equal(w.npcs[0].distress, false)
   assert.ok(w.events.some(e => e.type === 'rescue'))
-  assert.ok(w.tick < 600, 'first link within ten seconds of uninterrupted play')
+  assert.ok(w.events.find(e=>e.type==='link').tick < 600, 'first link within ten seconds of uninterrupted play')
 
   flyTo(w.stations[0])
   run(350, { park: true })
@@ -107,18 +110,16 @@ test('a single fragment has one custodian even if both pilots mine simultaneousl
   assert.equal(target(w, w.players[0]).id, item)
 })
 
-test('a disconnected pilot cannot strand a relay coil', () => {
-  const { w, p, mine, run, flyTo } = sector()
+test('disconnecting the last supplier cannot strand a construction order', () => {
+  const { w, p, mine, run } = sector()
   mine()
-  run(1, { action: true })
-  flyTo({ x: 410, y: 0 })
-  const coil = w.rocks.find(r => r.id === p.tow)
-  assert.ok(coil.x > 250)
+  assert.ok(w.line.order)
   removePlayer(w, p.id)
   run(600)
-  assert.ok(Math.hypot(coil.x, coil.y) < 120)
-  assert.equal(w.rocks.filter(r => r.kind === 'coil').length, 1)
-  assert.equal(w.stage, 0)
+  assert.ok(w.stations[1].online)
+  assert.equal(w.events.filter(e=>e.type==='link').length,1)
+  assert.ok(!w.rocks.some(r=>r.kind==='coil'))
+  assert.equal(w.stage, 1)
 })
 
 test('held action cannot launch, fresh press throws, victim can see the threat then recover', () => {

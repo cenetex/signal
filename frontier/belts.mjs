@@ -7,6 +7,7 @@ export function belt(g,s){
   const seed=(g.seed+Math.imul(s.id,737))>>>0, random=rng(seed)
   const field=createWorld(seed)
   field.stations.length=1
+  delete field.line
   field.stations[0].name=s.name+' Anchorage'
   field.tint=s.color
   field.npcs=s.pop?[field.npcs[1]]:[]

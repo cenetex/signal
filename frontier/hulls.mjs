@@ -54,17 +54,7 @@ export function tug(v, kind) {
 }
 
 export function cargo(v, kind) {
-  if (kind === 'coil') {
-    // Windings sit above an open torus. Four steel clamps break the glow.
-    for (let x=-7; x<=7; x++) for (let y=-7; y<=7; y++) {
-      const r = x*x + y*y;
-      if (r < 13 || r > 52) continue;
-      const clamp = x*y === 0;
-      v.set(x,y,-1, 'slate');
-      v.set(x,y,0, clamp ? 'steel' : 'teal');
-      if (r <= 42) v.set(x,y,1, clamp ? 'hull' : r <= 22 ? 'ice' : 'mint');
-    }
-  } else if (kind === 'frame') {
+  if (kind === 'frame') {
     // Hollow truss with diagonal webbing and four raised couplers.
     for (let i=-3; i<=3; i++) {
       const x = 3-i;

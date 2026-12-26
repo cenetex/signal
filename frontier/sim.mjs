@@ -50,6 +50,18 @@ function relay(name, x, y, online = false) {
 // Keep the original relay list stable. A beacon can transmit and its dock
 // can repair hulls before the site is a commissioned station.
 export function ensureFrontier(w) {
+  // Convert a saved relay tow into one prepaid construction order. Ore
+  // stock in old solo campaigns was already credited to their yard.
+  if(!w.line && w.stations.length===4 && w.need){
+    const legacy=w.rocks.filter(r=>r.kind==='coil')
+    w.line={origin:{x:192,y:0},target:w.stage+1,phase:'waiting',progress:0,loads:0,ticks:0}
+    if(legacy.length){
+      const pilot=w.players.find(p=>legacy.some(r=>r.id===p.tow)) || w.players[0]
+      for(const ship of [...w.players,...w.npcs]) if(legacy.some(r=>r.id===ship.tow)) ship.tow=null
+      w.rocks=w.rocks.filter(r=>r.kind!=='coil')
+      if(w.need && pilot) queueMine(w,pilot)
+    }
+  }
   w.history ??= []
   w.chronicleVersion ??= 0
   w.sites ??= [
@@ -136,6 +148,7 @@ export function postalWorld() {
   const w = createWorld()
   w.stage = 3
   w.need = 0
+  delete w.line
   for (const s of w.stations) s.online = true
   for (const s of w.sites) {
     Object.assign(s, { online: true, discovered: true, built: 3 })
@@ -199,7 +212,7 @@ function split(w, rock, actor) {
 function latch(w, p, item) {
   p.tow = item.id
   p.beam = null
-  const label = item.kind === 'mail' ? 'Letter' : item.kind === 'frame' ? 'Frame' : item.kind === 'coil' ? 'Relay coil' : mineralName(item)
+  const label = item.kind === 'mail' ? 'Letter' : item.kind === 'frame' ? 'Frame' : mineralName(item)
   event(w, 'tow', item, label + ' locked', p)
 }
 
@@ -211,7 +224,7 @@ function release(w, p, item) {
   item.owner = p.id
   item.flight = ore ? 75 : 12
   p.tow = null
-  event(w, 'throw', item, ore ? mineralName(item)+' away' : item.kind === 'mail' ? 'Letter released' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
+  event(w, 'throw', item, ore ? mineralName(item)+' away' : item.kind === 'mail' ? 'Letter released' : 'Frame released', p, p.angle)
 }
 
 function tool(w, p, down, mineral) {
@@ -411,7 +424,7 @@ function autopilot(w, p) {
       }
     }
     // Keep GULL-7's original supply line running until the main chain is lit.
-    if (!goal && p.id === 'npc1' && w.need && w.stock < w.need) {
+    if (!goal && p.id === 'npc1' && !w.line?.industrial && w.need && w.stock < w.need) {
       goal = salvage(w, p, depot, 880, !!site)
       destination = depot
     }
@@ -472,7 +485,7 @@ function drift(w, r) {
     r.vy += (ship.y - r.y) * force - r.vy * 11 * DT
   } else if (r.flight) {
     if (--r.flight === 0) delete r.owner
-  } else if (r.kind === 'coil' || r.kind === 'frame' || r.kind === 'mail') {
+  } else if (r.kind === 'frame' || r.kind === 'mail') {
     // A wrecked tug never strands the only part on the far side of the sector.
     const home = r.kind === 'mail' ? w.sites.find(s => s.id === r.fromId)
       : w.stations[w.sites.find(s => s.id === r.siteId)?.parent ?? 0]
@@ -562,22 +575,87 @@ function handoff(w, p) {
     return
   }
   if (item.kind === 'frame' || item.kind === 'mail') return
-  const coil = item.kind === 'coil'
   const home = w.stations[0]
-  const station = coil ? w.stations[w.stage + 1] : home
-  if (!station || distance(item, station) > INTAKE) return
+  if (distance(item, home) > INTAKE) return
   w.rocks.splice(w.rocks.indexOf(item), 1)
   p.tow = null
-  if (!coil) {
-    p.credits += 12
-    w.delivered++
+  p.credits += 12
+  w.delivered++
+  event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1, { mineral:item.mineral||'ferrite' })
+  // The shared sector runs on pooled ore. Campaigns use physical stock
+  // in Prospect's yard, so a sale can never also fund a free installation.
+  if(w.need && !w.line?.industrial){
     w.stock = Math.min(w.stock + 1, w.need)
-    event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1, { mineral:item.mineral||'ferrite' })
-    if (w.need && w.stock === w.need && !w.rocks.some(r => r.kind === 'coil')) {
-      spawn(w, 'coil', 88, 0, 16)
+    if(w.players.includes(p)) w.line.sponsor=p.id
+    if(w.stock===w.need) queueMine(w,w.players.find(a=>a.id===w.line.sponsor) || p)
+  }
+}
+
+const exportsBySite=['','copper','silica','ferrite']
+function startLeg(line,phase,duration){
+  Object.assign(line,{phase,duration,ticks:0,progress:0})
+}
+
+export function queueMine(w,p){
+  const l=w.line
+  if(!l || !w.need || l.order || !w.stations[w.stage+1]) return false
+  // One constructor. A paid order may queue behind a regular pickup.
+  l.order={target:w.stage+1,id:p.id,name:p.name}
+  if(l.phase==='waiting') buildMine(l)
+  return true
+}
+
+function buildMine(l){
+  l.target=l.order.target
+  l.freight=exportsBySite[l.target]
+  startLeg(l,'assembly',l.industrial?120:36)
+}
+
+// The industrial clock also ticks at the refinery helm. The network
+// server advances its simpler shared orders from step() instead.
+export function advanceFreight(w,yard,unload){
+  const l=w.line
+  if(!l) return
+  if(l.phase==='waiting'){
+    if(l.order) return buildMine(l)
+    if(!yard || !w.stage || ++l.ticks<300) return
+    // Round robin. A full receiver does not starve the other mines.
+    for(let i=0;i<w.stage;i++){
+      const n=1+((l.last||0)+i)%w.stage
+      const key=exportsBySite[n]
+      if(yard[key]>=24) continue
+      l.target=n
+      l.freight=key
+      startLeg(l,'outbound',120+n*60)
+      break
     }
     return
   }
+  l.ticks=Math.min(l.duration,l.ticks+1)
+  l.progress=l.ticks/l.duration
+  if(l.ticks<l.duration) return
+  const travel=l.industrial?120+l.target*60:60+l.target*32
+  if(l.phase==='assembly') return startLeg(l,'outbound',travel)
+  if(l.phase==='outbound'){
+    if(l.target<=w.stage) return startLeg(l,'return',travel)
+    return startLeg(l,'install',l.industrial?90:36)
+  }
+  if(l.phase==='return'){
+    if(!unload) return
+    unload(l.freight)
+    delete l.first
+    l.loads++
+    l.last=l.target
+    startLeg(l,'waiting',0)
+    return l.freight
+  }
+  if(l.phase!=='install' || l.target!==w.stage+1 || l.order?.target!==l.target) return
+  const station=w.stations[l.target]
+  const p=w.players.find(p=>p.id===l.order.id) || {...l.order,credits:0}
+  delete l.order
+  delete l.sponsor
+  startLeg(l,l.industrial?'return':'waiting',l.industrial?travel:0)
+  if(l.industrial) l.first=true
   station.online = true
   w.stage++
   w.stock = 0
@@ -585,7 +663,7 @@ function handoff(w, p) {
   p.credits += 50
   event(w, 'link', station, station.name + ' online  +50', p)
   const gull = w.npcs[0]
-  if (gull.distress) {
+  if (gull?.distress) {
     gull.distress = false
     gull.job = 'Return to Prospect'
     event(w, 'rescue', gull, 'GULL-7  /  Signal restored. Heading home.', p)
@@ -715,6 +793,7 @@ function replenish(w, ships) {
 export function step(w, inputs = {}) {
   if (!w.sites || !w.post) ensureFrontier(w)
   w.tick++
+  if(w.line && !w.line.industrial) advanceFreight(w)
   for (const site of w.sites) {
     if (!site.online || !site.stock || w.tick < site.consumeAt) continue
     site.stock--

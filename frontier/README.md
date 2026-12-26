@@ -6,11 +6,11 @@ This is a clean implementation of a playable sector, isolated from production sa
 
 ## Design constraints
 
-- Keep the pilot in the world. Fly through the refinery to deliver, collect the actual coil, then carry it out to a dark ring. No menus in that path.
+- Keep the pilot in the world. Deliver ore at the refinery. Use the pressed frames to build mines. Watch the first shipment come home.
 - One tool changes meaning with custody. Hold to cut or grapple. Release to tow. Press again to cast off. Only physical objects can hit ships.
 - Make latency legible. Show the projected hit on approach, render motion immediately, let the authority decide the outcome.
 - Share one fixed-step model across solo play, network authority and automated tests. Keep presentation, persistence and network transport outside it.
-- Ship a separate entry point. A player can still fly the original sector. No deployment changes, save migrations or dependency upgrades.
+- Ship a separate entry point. A player can still fly the original sector. Old relay cargo converts to a prepaid construction order.
 
 ## Fly
 
@@ -21,8 +21,8 @@ Use Node 22 or newer with the repository dependencies installed. From the reposi
 - In a new solo campaign, pick a mining laser or tractor from **Crafted parts**. Snap each to a free face on the control pod. Undo returns a part to its bin. **Launch tug** reveals the construction bay. The upper line turns silica and copper into a laser controller. The lower line turns ferrite and copper into a tractor motor. Each has supplies to replace its tool in six seconds, then stops when its cradle is full.
 - Hold Space until the rock splits. Let go once the tractor catches the ore. Hold S from rest to reverse through Prospect. Press E to command the refinery. Its anchored drill feeds a smelter, then the press makes a frame. Press Q to undock. Use B to spend the frame on cargo racks for faster towing.
 - For a faster cut, choose the laser amplifier in Build. **Find copper** guides you to the missing ore. Bring it home, then follow the next marker to silica. The controller uses one copper coil plus one silicon wafer. A drive needs a motor. If the press has used every loose plate, the tug can split a frame for a motor and return the spare plate.
-- Pick up the relay coil near Prospect with Space. Carry it east to Cinder. Follow the edge marker to find the ring. Existing campaigns keep their installed equipment. Crew flight and Corridor Post start with built-in tools.
-- A second press while towing throws ore in the direction of the nose. The cutting beam cannot hurt a ship. A coil casts off gently. A single amber arc warns of damage. Two red arcs mean the current trajectory could be lethal.
+- Bring copper to Prospect. Press F to dispatch a builder once the yard has a frame, a copper winding and both replacement tools. Cinder ships copper home. Build Narrows with a frame plus a controller for silica, then Terminus with two of each for ferrite. The freighter cycles between active mines, skipping full bins. In crew flight the shared ore quota sends the builder automatically.
+- A second press while towing throws ore in the direction of the nose. The cutting beam cannot hurt a ship. A single amber arc warns of damage. Two red arcs mean the current trajectory could be lethal.
 - Check the route with M. After the first rescue, open your credit balance inside any active ring. The winch extends your reach from 175 to 265 metres. The shield halves impact damage, rounded up. Each installation costs 40 credits and replaces your current equipment.
 - Solo progress is saved in this browser. The flight deck pauses solo play. Use **Join crew** to enter a separate shared sector. Open a second browser context on the same server to fly together. The shared clock keeps running while anyone is connected.
 - The flight deck offers **Save offline flight** for a self-contained copy of the game. It starts an independent solo save. You can also run `node frontier/offline.mjs > Signal-Frontier.html`.
@@ -98,7 +98,7 @@ A Citadel needs an active line with a delivery between settled ports. It station
 
 ### Build a fleet
 
-Prospect contains all three base ores. One lot of ferrite yields two plates. Copper yields two coils. Silica yields two wafers. A frame uses two plates. A motor uses a plate plus a coil. A controller uses a coil plus a wafer. The yard refines, fabricates and fits parts on successive shifts. A tow speeds the work. Bins hold 24 units each. Stop a build to reclaim the parts you supplied.
+Prospect contains all three base ores. One lot of ferrite yields two plates. Copper yields two windings. Silica yields two wafers. A frame uses two plates. A motor uses a plate plus a coil. A controller uses a coil plus a wafer. The yard refines, fabricates and fits parts on successive shifts. A tow speeds the work. Bins hold 24 units each. Stop a build to reclaim the parts you supplied.
 
 | Hull | Frames | Motors | Controllers | Gas | Jewels |
 | --- | ---: | ---: | ---: | ---: | ---: |
