@@ -1,4 +1,6 @@
-import { runBay } from './bay.mjs';
+import { commissionMine, minePlan, runSupply } from './supply.mjs';
+import { lineShip } from './lineart.mjs';
+import { constructionBay, runBay } from './bay.mjs';
 import { missingTools } from './parts.mjs';
 import { openRefit } from './refit.mjs';
 import { depot, levelOf } from './materials.mjs';
@@ -263,7 +265,16 @@ function crossing(input){
   const boarding=field()?approach(field()):pilot;
   if(v?.phase==='waiting' && !dockable(boarding)) input.action=false;
   const effect=passage(g,boarding,input);
-  if(!v) runWorks(g);
+  if(!v){
+    runWorks(g);
+    if(world.line?.industrial){
+      const line=world.line;
+      const first=line.first;
+      const returned=runSupply(g,world);
+      if(returned && first) announce(world.stations[line.last].name+' → Prospect · +1 '+returned);
+      if(field() && world.serial>cursor) events(world);
+    }
+  }
   runBay(g.tug.bay);
   if(g.clock%WATCH===0){
     const news=pulse(g);
@@ -348,7 +359,7 @@ function fitTug(){
   });
 }
 function sync(next,pid) {
-  world = ensureFrontier(next);
+  world = ensureFrontier(next,cruising() && !next.tint);
   surveyBelt();
   route = read(routeKey()) || '';
   id = pid;
@@ -386,6 +397,13 @@ function solo(fresh=false) {
       if(resumed) realm.tug.bay=null;
     }
     registerFleet(realm);
+  }
+  // A restarted sector has three fresh mine sites. Reset their dedicated
+  // tool bins too, while keeping the pilot's fittings and main yard.
+  if(fresh && !shortFlight && !realm.address && !realm.location && realm.tug.bay?.launched){
+    realm.tug.bay=constructionBay();
+    realm.tug.bay.launched=true;
+    for(const line of realm.tug.bay.lines) line.stock--;
   }
   sync(shortFlight ? state : realm.belts[realm.location] || state,'local');
   document.body.classList.toggle('expedition',!!world.tint);
@@ -505,7 +523,7 @@ function track(value) {
   route=value;
   store(routeKey(),value);
   panel.close();
-  announce(value==='mail' ? 'Tracking the post' : value==='relay' ? 'Tracking the relay chain' : 'Following the founder’s signal');
+  announce(value==='mail' ? 'Tracking the post' : value==='relay' ? (world.line?.industrial?'Tracking the next mine':'Tracking the relay chain') : 'Following the founder’s signal');
 }
 function page(name) {
   tab=name;
@@ -544,8 +562,10 @@ function stations() {
     const chain=$('relayRoute');
     chain.setAttribute('aria-pressed',String(!selected));
     chain.disabled=!world.need;
-    chain.lastElementChild.textContent=world.need ?
-      world.stations[world.stage+1].name+'  ·  '+world.stock+'/'+world.need+' ore at Prospect' : 'All three relays online';
+    const plan=cruising() && minePlan(realm,world);
+    chain.lastElementChild.textContent=plan?plan.site.name+' · '+plan.recipe+' → '+plan.ore+' mine':
+      world.need?world.stations[world.stage+1].name+' · '+world.stock+'/'+world.need+' loads at Prospect':
+      'All three mines online';
     for (const site of world.sites) {
       const pilotName = world.npcs.find(n=>n.id===site.owner);
       const parent = world.stations[site.parent];
@@ -689,6 +709,10 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
     return;
   }
+  if(e.code==='KeyF'){
+    if(!e.repeat) buildMine();
+    return;
+  }
   if(e.code==='KeyB' || (e.code==='Space' && needsLaser())){
     e.preventDefault();
     if(!e.repeat) buildShip();
@@ -806,14 +830,36 @@ function tick() {
   }
   if (crew) predict(input);
   else {
-    if(input.action && cruising() && realm.tug.tracking)
-      input.mineral=partsGuide(realm)?.mineral;
+    if(input.action && cruising() && !pilot.beam && !pilot.tow){
+      const mineral=guidedMine()?.mineral;
+      if(realm.tug.tracking) input.mineral=partsGuide(realm)?.mineral;
+      else if(mineral && target(world,pilot,mineral)) input.mineral=mineral;
+    }
     step(world,{[id]:input});
     events(world);
   }
 }
 
 const mint = '#94ffe0', gold = '#ffbd71', red = '#ff7868';
+function guidedMine(){
+  if(!cruising() || !world.line || field() || realm.tug.tracking || (route && route!=='relay')) return null;
+  if(!world.stage && !route && (!realm.rigFlown || !realm.tug.refitted)) return null;
+  return minePlan(realm,world);
+}
+function canDispatch(){
+  if(!canRefit() || field() || !world.line || pilot.tow || pilot.beam) return null;
+  const plan=minePlan(realm,world);
+  return plan?.ready?plan:null;
+}
+function buildMine(){
+  const plan=canDispatch();
+  if(!plan || !commissionMine(realm,world,pilot)) return;
+  announce(plan.site.name+' · Construction order accepted');
+  sound.event({type:'snap'});
+  redrawAt=0;
+  save();
+}
+$('dispatchMine').onclick=buildMine;
 function guidance() {
   if(voyage() && !pilot.respawn) {
     const f=field();
@@ -849,9 +895,7 @@ function guidance() {
   }
   const REACH = reach(pilot);
   const cargo = world.rocks.find(a=>a.id === pilot.tow);
-  const coil = world.rocks.find(a=>a.kind === 'coil');
   const contact = target(world,pilot);
-  const next = world.stations[world.stage+1];
   const key = touch.matches ? 'Mine' : 'Space';
   const move = touch.matches ? 'Turn, then thrust' : 'Turn with A/D, thrust with W';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
@@ -892,6 +936,34 @@ function guidance() {
     if(cutting) return choice(cutting,'Cutting '+mineralName(cutting).toLowerCase(),
       pilot.handling.tractor?'Hold '+key+' until the tractor catches.':'Hold '+key+' · Fit the tractor to tow.','Mine');
   }
+  if(!cargo && !pilot.beam && world.line && (!route || route==='relay')){
+    const l=world.line;
+    if(l.order && l.target===l.order.target){
+      const dest=world.stations[l.target];
+      const title={assembly:'Assembling',outbound:'Shipping to',install:'Installing at'}[l.phase];
+      const drone=lineShip(world);
+      return choice({...drone,kind:'constructor'},title+' '+dest.name,
+        Math.round(l.progress*100)+'% · '+(l.industrial?dest.name+' will supply '+l.freight:'Restoring the relay'),'Mine');
+    }
+    if(l.phase==='return' && l.first){
+      return choice({...lineShip(world),kind:'hauler'},world.stations[l.target].name+' online',
+        'First '+l.freight+' shipment inbound','Mine');
+    }
+    const plan=guidedMine();
+    if(plan){
+      const {site,mineral,recipe,ore,ready,reason}=plan;
+      if(ready) return choice(null,'Build '+site.name+' mine',
+        (touch.matches?'Tap Dispatch':'F · Dispatch')+' · '+recipe,'Mine');
+      if(reason) return choice(null,site.name+' · '+reason,recipe+' → '+ore+' mine','Mine');
+      const seam=target(world,pilot,mineral,Infinity);
+      if(seam){
+        const loose=seam.kind==='ore', close=dist(pilot,seam)<=REACH;
+        const action=loose?(touch.matches?'Tap Tow':'Tap Space'):'Hold '+key;
+        return choice(seam,mineralName(seam)+' for '+site.name,
+          (close?action:touch.matches?'Fly to the marker':'A/D turn · W thrust')+' · '+recipe,loose?'Tow':'Mine');
+      }
+    }
+  }
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
     if(hint) return choice(contact,mineralName(contact),hint,'Mine');
@@ -899,7 +971,7 @@ function guidance() {
       (contact.mineral==='gas'?'Skim ':pilot.beam?'Cutting ':'Mine ')+mineralName(contact),
       'Hold '+key+' to collect. Tow the load to port.','Mine');
   }
-  if(cruising() && cargo?.mineral && cargo.mineral!=='ferrite')
+  if(cruising() && cargo?.kind==='ore' && (cargo.mineral && cargo.mineral!=='ferrite' || realm.tug.tracking || (guidedMine() && !cargo.origin)))
     return choice(world.stations[0],'Deliver '+mineralName(cargo),'Fly through the ring to unload.','Throw');
   if(world.tint) {
     const name=world.stations[0].name;
@@ -919,20 +991,14 @@ function guidance() {
   });
   if (contact?.kind==='frame' && !cargo)
     return choice(contact,'Collect the frame',touch.matches?'Tap Tow to latch.':'Press Space to latch.','Tow');
-  if (cargo?.kind === 'coil')
-    return choice(next,'Light '+next.name,'Follow the arrow. Tow the coil through the ring.','Release');
   if (cargo)
     return choice(world.stations[0],'Tow the ore home',
       !world.delivered && dist(pilot,world.stations[0])>100 ?
         (touch.matches?'Hold Reverse from rest. Release to stop.':'Hold S from rest. Release inside Prospect to stop.') : 'Fly through Prospect’s ring.','Throw');
-  if (!contact && !coil && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
+  if (!contact && world.stage && !pilot.fit && pilot.credits>=FIT_COST && !pilot.beam &&
       [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE))
     return choice(null,'Refit available','Open your credit balance to fit a winch or shield.',contact?.kind==='rock'?'Mine':'Tow');
   const inUse = a => world.players.some(p=>p.tow === a.id) || world.npcs.some(p=>p.tow === a.id);
-  if (coil && !inUse(coil) && !pilot.beam) {
-    if (contact === coil) return choice(coil,'Take the relay coil',touch.matches ? 'Tap Tow to latch the coil.' : 'Press Space to latch the coil.','Tow');
-    return choice(coil,'Collect the relay coil','Close to '+REACH+' m. Target the glowing coil.',contact?.kind === 'rock' ? 'Mine':'Tow');
-  }
   if (contact?.kind === 'ore')
     return choice(contact,'Latch '+mineralName(contact),touch.matches ? 'Tap Tow to secure the ore.' : 'Press Space to secure the ore.','Tow');
   const focus = world.rocks.find(a=>a.id===pilot.beam) || contact;
@@ -948,12 +1014,15 @@ function hud(now,guide) {
   const f=field(), ship=helm();
   document.body.classList.toggle('commanding',!!f);
   document.body.classList.toggle('quiet',cruising() && !guide.radio && !route && !voyage());
-  document.body.classList.toggle('relay',!!world.stage && !f && !world.tint);
+  document.body.classList.toggle('relay',!!(world.stage || world.line?.order) && !f && !world.tint);
   document.body.classList.toggle('damaged',pilot.hull<100 || pilot.signal<.95);
   document.body.classList.toggle('working',!!(f?.cargo||f?.core||f?.convoy));
   $('hatches').hidden=!cruising() || !!voyage() || !!transfer;
   $('undock').hidden=!f;
   $('buildShip').hidden=!canRefit();
+  const mine=canDispatch();
+  $('dispatchMine').hidden=!mine;
+  if(mine) text('mineName','Dispatch · '+mine.site.name);
   if(cruising() && !voyage()){
     const b=dock(realm);
     $('latch').hidden=!!b.building;
@@ -974,8 +1043,8 @@ function hud(now,guide) {
   const radio = guide.radio || (world.tint ? {name:here.captain.toUpperCase(),frequency:here.name.toUpperCase()+' · '+house.symbol,
     quote:here.rumour||house.name+' · '+house.trust+' trust · '+here.renown+' favours'} : null) || (site ? broadcast(world,pilot,site) : {
     name:first ? 'GULL-7' : 'PROSPECT',
-    frequency:first ? 'DISTRESS' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE',
-    quote:first ? '“My engines are fine. I can’t hear home.”' : '“Keep the corridor open. We’ll make the next coil.”'
+    frequency:first ? 'DISTRESS' : world.line?.industrial && station ? station.name.toUpperCase()+' MINE' : station ? station.name.toUpperCase()+'   '+world.stock+'/'+world.need : 'ALL LINKS LIVE',
+    quote:first ? '“My engines are fine. I can’t hear home.”' : '“Get the drill running. We’ll bring the ore home.”'
   });
   const last=world.post.at(-1);
   if (f && !voyage()) {
@@ -1015,7 +1084,14 @@ function hud(now,guide) {
   text('verb',guide.verb);
   text('tool',guide.verb);
   text('progress',guide.radio ? world.post.length+' / '+MAIL_LEGS : site?.discovered ? site.built+' / 3' : world.stage+' / 3');
-  text('routeLabel',guide.radio ? 'CORRIDOR POST' : site?.discovered ? site.name.toUpperCase() : 'RELAY CHAIN');
+  const line=world.line;
+  let freight='RELAY CHAIN';
+  if(line?.industrial){
+    freight=line.phase==='return'?line.freight.toUpperCase()+' INBOUND':
+      line.phase==='outbound'?'→ '+world.stations[line.target].name.toUpperCase():
+      line.phase==='assembly'?'ASSEMBLY':line.phase==='install'?'INSTALLING':'MINES ONLINE';
+  }
+  text('routeLabel',guide.radio ? 'CORRIDOR POST' : site?.discovered ? site.name.toUpperCase() : freight);
   text('credits',pilot.credits);
   const available = world.stage && !pilot.fit && pilot.credits>=FIT_COST &&
     [...world.stations,...world.sites].some(s=>s.online && dist(pilot,s)<=INTAKE);
@@ -1030,7 +1106,7 @@ function hud(now,guide) {
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
     'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
   if(!f && !world.tint && !voyage()){
-    if(world.stage || guide.radio || route || !cruising()) chart($('chart'),false);
+    if(world.stage || world.line?.order || guide.radio || route || !cruising()) chart($('chart'),false);
   }
   else { text('routeLabel','STAR MAP'); text('progress','W'+realm.turn); }
   document.body.classList.toggle('passenger',!!voyage());
@@ -1082,7 +1158,7 @@ function chart(canvas,big) {
     lane(a,b,'#ff90ac77',true);
     if (t) lane(a,{x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t},'#ff90ac',false);
   }
-  for (const a of world.rocks) disc(a,['coil','frame','mail'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
+  for (const a of world.rocks) disc(a,['frame','mail'].includes(a.kind) ? 8 : Math.max(1,a.r*scale*.44),
     a.origin || a.kind==='mail'?'#ff90ac':a.mineral?mineralColor(a):a.kind === 'rock' ? '#8fa2b04d' : a.kind==='frame' ? '#d1b6ff' : gold);
   for (const [i,s] of world.stations.entries()) {
     if (i) lane(world.stations[i-1],s,s.online ? mint : '#718597',!s.online);
@@ -1104,6 +1180,12 @@ function chart(canvas,big) {
     disc(s,big?11:6,color);
     label(s,s.discovered ? s.name.toUpperCase() : 'ECHO',color,s.y<0 ? -30 : 46);
   }
+  const drone=lineShip(world);
+  if(drone){
+    const l=world.line, tone=l.phase==='return'?mineralColor({mineral:l.freight}):gold;
+    disc(drone,big?12:8,'#061224');
+    disc(drone,big?9:6,tone);
+  }
   for (const p of [...world.npcs,...world.players]) {
     if (p !== pilot) disc(p,big?7:4,p.distress?red:'#93bcde');
   }
@@ -1112,7 +1194,8 @@ function chart(canvas,big) {
   g.rotate(pilot.angle);g.fillStyle='#fff';
   const r = big?17:10;
   g.beginPath();g.moveTo(r,0);g.lineTo(-r,r*.7);g.lineTo(-r,-r*.7);g.fill();g.restore();
-  if (big) text('log',world.stage+(world.stage===1 ? ' relay' : ' relays')+' online · '+world.delivered+
+  const unit=world.line?.industrial?' mine':' relay';
+  if (big) text('log',world.stage+unit+(world.stage===1?'':'s')+' online · '+world.delivered+
     (world.delivered===1 ? ' load' : ' loads')+' refined · '+pilot.credits+' CR');
 }
 function cues(goal,view,pilot=helm()) {
@@ -1157,7 +1240,7 @@ function cues(goal,view,pilot=helm()) {
         ctx.rotate(Math.PI/2);
       }
       const label = goal.kind==='dock'?rank(goal.level).toUpperCase()+' BAY':field() && goal.name?goal.name.toUpperCase():goal.kind==='raider'?'BLACKWAKE':goal===voyage()?'BERTH':goal.owner && goal.parent ? (goal.discovered ? goal.name.toUpperCase() : 'ECHO') :
-        goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? mineralName(goal).toUpperCase() : goal.kind === 'coil' ? 'COIL' : goal.kind === 'ore' ? mineralName(goal).toUpperCase() : 'INTAKE';
+        goal.origin ? 'EXPRESS' : goal.kind==='mail' ? 'MAIL' : goal.kind==='frame' ? 'FRAME' : goal.kind === 'rock' ? mineralName(goal).toUpperCase() : goal.kind==='constructor'?'BUILDER':goal.kind==='hauler'?'FREIGHT': goal.kind === 'ore' ? mineralName(goal).toUpperCase() : 'INTAKE';
       ctx.fillText(label+'  '+Math.round(dist(goal,pilot))+' m',0,-r-10);
       if (pilot.beam && pilot.beam===goal.id) {
         ctx.fillStyle='#314356';ctx.fillRect(-r,r+9,r*2,4);

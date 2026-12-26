@@ -215,7 +215,7 @@ button:disabled{opacity:.55;cursor:default}
 }
 
 /* Build on the hull. Keep the same camera, with only exposed joints lit. */
-#buildShip[hidden],#refit[hidden],body.fitting :is(header,.orders,#hatches,#route,#touch,#controls,#transmission){display:none}
+#dispatchMine[hidden],#buildShip[hidden],#refit[hidden],body.fitting :is(header,.orders,#hatches,#route,#touch,#controls,#transmission){display:none}
 #hatches:has(#undock[hidden]+#latch[hidden]){min-width:0}
 #refit{position:fixed;inset:0;z-index:3;--hex:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
 #finishFit{position:absolute;right:var(--pad);top:max(12px,env(safe-area-inset-top));background:#102739;color:var(--ice);border-color:#87e6c478;min-width:82px}

@@ -1,3 +1,4 @@
+import { drawLine } from './lineart.mjs';
 import { drawFoundry } from './foundry.mjs';
 import { toolOrigin, assembly, drawStation, stamp, shadeField } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
@@ -222,7 +223,7 @@ function miniature(c, key, build, span, unit, yaw = 0, frames = 1) {
   c.restore();
 }
 
-const freight = Object.fromEntries(['mail','frame','coil','buoy'].map(k=>[k,v=>load(v,k)]));
+const freight = Object.fromEntries(['mail','frame','buoy'].map(k=>[k,v=>load(v,k)]));
 
 // A skimmable cloud has no solid surface. Square wisps spiral in as
 // the hold fills. Its faint outer band marks the collector range.
@@ -262,10 +263,6 @@ function cargo(c, a, now) {
     c.rotate(a.angle);
     lamp(c,-14,-7,1.75,lilac);
     lamp(c,14,7,1.75,lilac);
-  } else if (a.kind === 'coil') {
-    aura(c,0,0,3.8*r,mint,0.55);
-    c.scale(r/15,r/15);
-    miniature(c,'coil',freight.coil,36,2,now*0.38,24);
   } else if (a.kind==='rock' && a.mineral==='gas') {
     gasCloud(c,a,now);
   } else {
@@ -916,6 +913,7 @@ export function paint(ctx, world, player, camera, now) {
   if(!v && camera.yard && !(camera.dock?.rig && camera.yard.level===1) && visible({x:90,y:-153},250)) slipway(ctx,camera.yard,now);
   express(ctx,world,now,visible);
   signal(ctx,world,now);
+  drawLine(ctx,world,now);
   for (const s of world.stations) if (visible(s,s===home && camera.dock?.rig?175:125)) station(ctx,s,s===home,now,camera);
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
   if(camera.bay && visible({x:192,y:0},155)){

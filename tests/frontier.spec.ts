@@ -102,6 +102,40 @@ for (const phone of [false,true]) {
   });
 }
 
+test('a dispatched mine survives reload and sends copper back to Prospect', async ({page}) => {
+  const state=execFileSync(process.execPath,['--input-type=module','-e',`
+    import { universe } from './frontier/scales.mjs'
+    import { deliver } from './frontier/economy.mjs'
+    import { inventory } from './frontier/yards.mjs'
+    import { runBay } from './frontier/bay.mjs'
+    import { attach, fittingSite } from './frontier/refit.mjs'
+    const g=universe()
+    attach(g,fittingSite(g),'laser',1,0)
+    attach(g,fittingSite(g),'tractor',0,1)
+    g.tug.bay.launched=true
+    runBay(g.tug.bay,360)
+    deliver(g,'ore')
+    g.rigFlown=true
+    Object.assign(inventory(g),{frame:2,coil:1})
+    attach(g,fittingSite(g),'cargo',-1,0)
+    console.log(JSON.stringify(g))
+  `],{encoding:'utf8'});
+  await page.addInitScript(data=>{
+    if(!localStorage.getItem('signal.passage.1')) localStorage.setItem('signal.passage.1',data);
+  },state);
+  await page.goto(url);
+  await expect(page.locator('#objective')).toHaveText('Build Cinder mine');
+  await expect(page.locator('#dispatchMine')).toContainText('Dispatch · Cinder');
+  await page.keyboard.press('f');
+  await expect(page.locator('#dispatchMine')).toBeHidden();
+  await expect(page.locator('#objective')).toContainText('Assembling Cinder');
+  await page.reload();
+  await expect(page.locator('#credits')).toHaveText('50',{timeout:18000});
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('signal.frontier.1')!).line.loads),
+    {timeout:12000}).toBeGreaterThan(0);
+  await expect(page.locator('#progress')).toHaveText('1 / 3');
+});
+
 test('frontier portable solo edition has no server dependency', async ({page,request}) => {
   const response = await request.get(url + 'solo.html');
   expect(response.ok()).toBeTruthy();

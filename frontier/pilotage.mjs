@@ -6,7 +6,6 @@ export function project(w, p, route) {
   const cargo = w.rocks.find(a=>a.id===p.tow);
   if (cargo?.origin && !w.sites.some(s=>s.id===route))
     return w.sites.find(s=>s.id!==cargo.origin);
-  if (cargo?.kind==='coil') return null;
   if (cargo?.kind==='frame') return w.sites.find(s=>s.id===cargo.siteId);
   const open = w.sites.filter(s=>w.stations[s.parent].online);
   if (route==='relay' && w.need) return null;

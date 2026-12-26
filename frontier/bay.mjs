@@ -10,11 +10,16 @@ function advance(line,ticks){
   const {ore,product,part}=jobs[line.kind]
   const y=line.bin
   if(!line.active){
-    if(line.stock || !y[ore] || !y.copper) return
-    y[ore]--
-    y.copper--
+    if(line.stock) return
+    // Each lot makes two intermediates. Outpost orders put the saved
+    // offcuts back on the belt at the workshop, past the smelter.
+    if(y[ore] && y.copper){
+      y[ore]--
+      y.copper--
+      line.ticks=0
+    }else if(y[product] && y.coil) line.ticks=120
+    else return
     line.active=true
-    line.ticks=0
   }
   const prev=line.ticks
   line.ticks=Math.min(cycle,prev+ticks)

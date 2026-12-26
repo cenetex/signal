@@ -35,7 +35,8 @@ function expedition() {
   }
   load('rock', 78)
   flyTo(w.stations[0])
-  load('coil')
+  run(170)
+  assert.ok(home.online)
   flyTo(home)
   assert.equal(site.discovered, false)
   flyTo(site)
