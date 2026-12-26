@@ -132,9 +132,9 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(s.known===2) detail.append(note(protection));
     detail.append(risk(s));
     rail.replaceChildren(title,detail);
-    if(!voyage && ((local && level===routeLevel) || (level===1 && s.known===2))){
+    if(!voyage && !local && level===1 && s.known===2){
       const geology=el('div','geology');
-      for(const mineral of deposits(local && level===routeLevel?localPort():s)){
+      for(const mineral of deposits(s)){
         const locked=unlock(mineral)>1 && unlock(mineral)>levelOf(realm);
         const tag=el('span','',mineral+(locked?(mineral==='gas'?' · Warship':' · Citadel'):''));
         tag.style.color=mineralColor({mineral});
@@ -142,7 +142,7 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
       }
       rail.append(geology);
     }
-    if(s.specialty) detail.prepend(note(s.specialty));
+    if(!local && s.specialty) detail.prepend(note(s.specialty));
     if(!local) {
       const age=s.age===0?'This watch':s.age===1?'1 watch ago':s.age+' watches ago';
       rail.append(note(s.source+' · '+age));
@@ -197,11 +197,11 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
         exchange.append(b);
       }
       if(local) {
-        if(!orders.length) exchange.append(note('Visit another flag to sell your data.'));
+        if(orders.length) rail.append(exchange);
         const port=localPort();
         const log=section('log',g.empires[port.owner].name+' · Radio');
         contacts(port,log);
-        rail.append(exchange,log);
+        rail.append(log);
       } else if(!orders.length) {
         rail.append(note(!s.firsthand?(s.known===1?'Buy at a neighbouring port.':'Visit to survey.'):
           s.age>=6?'Visit to refresh survey.':'No local bid.'));
@@ -367,11 +367,11 @@ export function openMap(dialog,realm,{sailing,book,act,seed,scale,credits,offers
     if(y.weld) {
       const weld=button(y.weld.label,()=>pick(home.id,order('weld'),'.pilot'));
       weld.dataset.weld='';
-      weld.disabled=!!y.weld.reason;
       panel.append(weld);
-      if(y.weld.reason) panel.append(note(y.weld.reason));
-    } else {
-      panel.append(note(job.requires||job.line||job.hint));
+    } else if(!y.level) {
+      const frames=s.yard?.frame||0;
+      const stock=frames+' frame'+(frames===1?'':'s')+' ready';
+      panel.append(note(job.requires||job.line||(frames?stock:realm.ships?.length?'Tow ore to the rig':job.hint)));
     }
     box.append(panel);
     const detail=section('build','Yard'+(y.level?' · '+y.stage:''));

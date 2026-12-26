@@ -1,4 +1,4 @@
-import { stepFactory } from './factory.mjs'
+import { stepFactory, factoryStatus } from './factory.mjs'
 import { count, stationPlan } from './station.mjs'
 import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
@@ -157,7 +157,7 @@ export function resolveWork(g,p,work){
 export function runWorks(g){
   const s=g.stars[g.location]
   if(!s.pop || g.voyage) return
-  const field=g.helms?.[0]??s.hangars?.[1]
+  const field=g.helms?.at(-1)??s.hangars?.[1]
   const ship=field?.ship
   if(ship?.anchored && ship.modules?.includes('drill')){
     const rock=field.rocks.find(a=>a.id===field.anchorRock?.id)
@@ -172,6 +172,8 @@ export function runWorks(g){
   }
   if(!s.yard || s.yard.job || g.clock%10) return
   inventory(g,s)
-  const layout=ship?.rig?ship.layout:stationPlan(s)
+  // A fitted mobile line takes precedence over the local works.
+  const mobile=ship?.modules?.includes('workshop') && !factoryStatus(ship.layout)
+  const layout=mobile?ship.layout:stationPlan(s)
   return stepFactory(s,layout,g.clock)
 }

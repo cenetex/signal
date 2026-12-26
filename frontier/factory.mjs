@@ -30,7 +30,7 @@ function line(layout){
       reason='Connect a reactor'
       continue
     }
-    const intake=route(layout,machine,['hangar','hub'])
+    const intake=route(layout,machine,['hangar'])??route(layout,machine,['hub'])
     if(!intake){
       reason='Link dock to smelter'
       continue

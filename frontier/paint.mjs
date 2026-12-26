@@ -507,6 +507,13 @@ function tug(c, ship, local, now) {
   if(local){
     const image=plan?.image ?? tugSprite(ship.fit);
     const w=plan ? plan.w*scale : 26, h=plan ? plan.h*scale : w*image.height/image.width;
+    // Dark clearance keeps a small pod visible against a bright port.
+    if(plan){
+      c.fillStyle='#031020bc';
+      c.beginPath();
+      c.arc(0,0,17,0,TAU);
+      c.fill();
+    }
     c.shadowColor='#010818';
     c.shadowBlur=7;
     c.drawImage(image,-w/2,-h/2,w,h);

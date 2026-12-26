@@ -1,7 +1,7 @@
 import { hexPoint, adjacent } from './hex.mjs';
 import { stationPlan } from './station.mjs';
 import { blueprint, components, tugComponents, stationComponents, assess } from './modules.mjs';
-import { drawAssembly, stamp } from './assembly.mjs';
+import { stamp } from './assembly.mjs';
 
 const tones={
   bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
@@ -45,13 +45,8 @@ export function openBuilder(map,realm,order,commit){
   const remove=button('Remove',()=>edit(layout.filter(p=>p!==moving)));
   tools.append(undo,clear,remove);
   drawing.append(tools,board,hint);
-  const preview=el('div','preview');
-  const canvas=el('canvas','model');
-  canvas.width=560;
-  canvas.height=410;
-  const ctx=canvas.getContext('2d');
   const stats=el('div','readings');
-  preview.append(canvas,stats);
+  drawing.append(stats);
   const footer=el('div','estimate');
   const quote=el('div','detail');
   quote.setAttribute('role','status');
@@ -61,7 +56,7 @@ export function openBuilder(map,realm,order,commit){
   });
   apply.dataset.apply='';
   footer.append(quote,apply);
-  dialog.append(el('style','',rules),header,palette,drawing,preview,footer);
+  dialog.append(el('style','',rules),header,palette,drawing,footer);
   dialog.onclose=()=>dialog.remove();
   dialog.onkeydown=e=>{
     if(e.code==='KeyX') e.stopPropagation();
@@ -109,7 +104,7 @@ export function openBuilder(map,realm,order,commit){
     board.append(cell);
   }
   function render(){
-    const {capacity,thrust,turn,cost,salvage,limit,reason,drills,slipways,workshops}=assess(realm,layout,order);
+    const {capacity,thrust,turn,cost,salvage,limit,reason,drills}=assess(realm,layout,order);
     const part=byKind.get(moving?.kind??selected);
     for(const b of palette.children) b.setAttribute('aria-pressed',!moving&&selected===b.dataset.fit);
     for(const b of board.children){
@@ -147,11 +142,6 @@ export function openBuilder(map,realm,order,commit){
     undo.disabled=!history.length;
     hint.replaceChildren(el('b','clear',part.name+' · '),document.createTextNode(moving?
       'Tap + to move':part.benefit+' · '+price(part.cost)));
-    ctx.save();
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.translate(canvas.width/2,canvas.height/2);
-    drawAssembly(ctx,layout,540,subject.color??realm.empires[realm.faction].color);
-    ctx.restore();
     const flight=[['Thrust',thrust+'%'],['Turn',turn+'%']];
     const readings=station?[['Drills',drills],...flight]:
       tug?flight:[['Berths',capacity],...flight];
@@ -176,11 +166,11 @@ export function openBuilder(map,realm,order,commit){
 const rules=`
 #starmap .designer{
   --gap:clamp(12px,1.6vw,24px);
-  width:min(96vw,1060px);max-width:100vw;max-height:96dvh;overflow:auto;
+  width:min(96vw,880px);max-width:100vw;max-height:96dvh;overflow:auto;
   padding:var(--gap);gap:var(--gap);align-items:center;
   background:radial-gradient(ellipse at 60% 15%,#142e40,#091725 68%);
-  grid-template-columns:168px minmax(0,1fr) 23%;
-  grid-template-areas:'head head head' 'palette drawing preview' 'foot foot foot';
+  grid-template-columns:minmax(160px,26%) minmax(0,1fr);
+  grid-template-areas:'head head' 'palette drawing' 'foot foot';
 }
 #starmap .designer[open]{display:grid}
 #starmap .designer::backdrop{background:#02070cdf}
@@ -223,24 +213,24 @@ const rules=`
   #starmap .blueprint [data-open]:hover span{opacity:0}
   #starmap .blueprint [data-part]:enabled:hover{filter:brightness(1.32)}
 }
-#starmap .drawing .detail{min-height:3em}
+#starmap .drawing .detail{min-height:1.4em}
 #starmap .palette{grid-area:palette;display:grid;gap:6px}
 #starmap .palette button{color:var(--tone);background:linear-gradient(105deg,color-mix(in srgb,var(--tone) 13%,#081725),#0a1727)}
 #starmap .palette [aria-pressed=true]{background:var(--tone);color:var(--ink)}
-#starmap .preview{grid-area:preview}
-#starmap .model{display:block;width:100%;height:auto;background:radial-gradient(#1a4657,#081423 72%);border:1px solid #88ceef35;border-radius:6px}
-#starmap .readings>div{display:flex;justify-content:space-between;gap:4px;color:var(--text);padding:10px 0;border-bottom:1px solid var(--rule)}
-#starmap .readings b{color:#f4fbff}
+#starmap .readings{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:#98adbf}
+#starmap .readings b{margin-left:5px;color:#f4fbff}
+#starmap .palette button{min-height:32px;padding:2px 6px}
+#starmap .palette .part{width:26px;height:26px}
+#starmap .blueprint button:disabled:not([data-part]){opacity:.24}
+#starmap .tools button:disabled{display:none}
+#starmap .tools{min-height:34px}
 #starmap .estimate{grid-area:foot;border-top:1px solid var(--rule);padding-top:12px}
 #starmap .estimate b{color:white}
 #starmap .estimate button{background:var(--ice);color:var(--ink);padding:12px;flex-shrink:0}
 @media(max-width:780px){
-  #starmap .designer{width:min(100vw,500px);max-height:100dvh;gap:8px;grid-template-columns:minmax(0,1fr);grid-template-areas:'head' 'preview' 'drawing' 'palette' 'foot'}
+  #starmap .designer{width:min(100vw,500px);max-height:100dvh;gap:8px;grid-template-columns:minmax(0,1fr);grid-template-areas:'head' 'drawing' 'palette' 'foot'}
   #starmap .draft-title{padding-bottom:6px}
-  #starmap .preview{display:flex;align-items:center;gap:16px}
-  #starmap .model{width:40%}
-  #starmap .readings{flex:auto}
-  #starmap .readings>div{padding:4px 0}
+  #starmap .readings{font-size:10px;gap:9px}
   #starmap .drawing{gap:6px}
   #starmap .palette{grid-template-columns:repeat(3,1fr);gap:4px}
   #starmap .palette button{font-size:11px;padding:2px;gap:2px;justify-content:center}

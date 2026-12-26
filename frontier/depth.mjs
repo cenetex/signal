@@ -91,7 +91,7 @@ function crossing(c,camera,t,level,seed){
   c.translate(left,top)
   c.rotate(-.29)
   c.scale(span/1700,span/1700)
-  c.globalAlpha=.82
+  c.globalAlpha=.55
   const hull=silhouette(level+2), rim=850*hull.height/hull.width
   c.drawImage(hull,-850,-rim,1700,2*rim)
   for(const side of sides){
@@ -177,7 +177,7 @@ function district(c,camera,t,region){
   c.translate(.42*width-x*.16*z,.3*height-y*.16*z)
   c.rotate(-.19+((seed||0)%7-3)*.11)
   c.scale(z,z)
-  c.globalAlpha=.59
+  c.globalAlpha=kind==='industrial'?.25:.34
   if(kind==='dragon'){
     // A procession of overlapping armour plates behind the fleet.
     // Tail vanes trail the head with a propagation delay along the spine.

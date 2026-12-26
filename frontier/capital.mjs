@@ -178,7 +178,7 @@ function vessel(c,s,t,width,docking,cargo=0,refined=false,mineral,camera){
     c.restore()
     return
   }
-  drawAssembly(c,layout,width,s.color,s,t,s.rig?camera:null)
+  drawAssembly(c,layout,width,s.color,s,t,s.rig||s.modules?.includes('workshop')?camera:null)
   if(!docking){
     for(let i=0;i<cargo;i++){
       const x=(i-(cargo-1)/2)*7
@@ -303,7 +303,7 @@ export function capital(ctx,camera,now,field){
     ctx.restore()
   }
   const width=ship.level===1?200:224
-  if(ship.rig && ship.anchored && field.anchorRock){
+  if(ship.anchored && field.anchorRock){
     const anchor=field.anchorRock
     const rock=anchor.id==null?anchor:field.rocks.find(a=>a.id===anchor.id)
     if(rock) mooring(ctx,ship,rock,width)
