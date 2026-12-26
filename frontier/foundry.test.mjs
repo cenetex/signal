@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { drawFoundry } from './foundry.mjs'
 import { stamp } from './assembly.mjs'
+import { constructionBay, runBay } from './bay.mjs'
 
 test('both lines share cached machines and carry their own tool into the cradle', t=>{
   const old=globalThis.document
@@ -43,4 +44,51 @@ test('both lines share cached machines and carry their own tool into the cradle'
   }
   assert.equal(sheets,warm)
   assert.equal(depth,0)
+})
+
+test('a hopper empties into the furnace once, then its spare parts bypass the crusher',t=>{
+  const bay=constructionBay(), line=bay.lines[0]
+  bay.launched=true
+  const noop=()=>{}
+  const boxes=[],labels=[]
+  const c=new Proxy({
+    fillRect(x,y,w,h){boxes.push({x:x+w/2,y:y+h/2,color:this.fillStyle})},
+    fillText(text){labels.push(text)},
+    createRadialGradient(){return {addColorStop:noop}}
+  },{get:(o,key)=>o[key]??noop})
+  const old=globalThis.document
+  globalThis.document={createElement(){return {getContext:()=>new Proxy({canvas:this},{get:(o,k)=>o[k]??noop})}}}
+  t.after(()=>{
+    if(old===undefined) delete globalThis.document
+    else globalThis.document=old
+  })
+  const render=()=>{
+    boxes.length=0
+    drawFoundry(c,0,[line])
+  }
+  const oreAt=(min,max)=>boxes.some(b=>b.color==='#6adfff' && b.x>=min && b.x<=max)
+  const hot=()=>boxes.some(b=>b.color==='#ff6329')
+  render()
+  assert.ok(oreAt(-126,-113))
+  line.stock=0
+  runBay(bay,23)
+  render()
+  assert.ok(!oreAt(-126,-113))
+  assert.ok(oreAt(-99,-85))
+  assert.equal(line.bin.silica,0)
+  runBay(bay,73)
+  render()
+  assert.ok(hot())
+  runBay(bay,264)
+  render()
+  assert.equal(labels.at(-1),'LASER ×1')
+  assert.equal(line.bin.wafer,2)
+  assert.ok(!hot())
+  line.stock=0
+  runBay(bay,1)
+  assert.equal(line.ticks,121)
+  render()
+  assert.ok(!hot())
+  assert.ok(!oreAt(-126,-85))
+  assert.ok(oreAt(-25,-20))
 })

@@ -620,7 +620,7 @@ function buildMine(l){
 
 // The industrial clock also ticks at the refinery helm. The network
 // server advances its simpler shared orders from step() instead.
-export function advanceFreight(w,yard,unload){
+export function advanceFreight(w,yard,unload,infeed){
   const l=w.line
   if(!l) return
   if(l.phase==='waiting'){
@@ -630,7 +630,7 @@ export function advanceFreight(w,yard,unload){
     for(let i=0;i<w.stage;i++){
       const n=1+((l.last||0)+i)%w.stage
       const key=exportsBySite[n]
-      if(yard[key]>=24) continue
+      if(yard[key]+(infeed?.filter(lot=>lot.input===key).length||0)>=24) continue
       l.target=n
       l.freight=key
       startLeg(l,'outbound',120+n*60)

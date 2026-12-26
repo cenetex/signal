@@ -408,7 +408,10 @@ function machinery(c,plan,layout,camera,scale){
   let flow=camera.flow
   if(flow?.source){
     const a=flow.source
-    const source=scale?{...a,x:a.x/scale+(plan.hub?.x||0),y:a.y/scale+(plan.hub?.y||0),r:a.r/scale}:undefined
+    const drill=a.drill && plan.cells.find(p=>p.kind==='drill')
+    let source
+    if(drill) source={x:drill.x+7,y:drill.y+4,r:4}
+    else if(scale && a.id) source={...a,x:a.x/scale+(plan.hub?.x||0),y:a.y/scale+(plan.hub?.y||0),r:a.r/scale}
     flow={...flow,source}
   }
   drawMachines(c,plan,layout,{flow,clock:camera.clock,line:plan.line})

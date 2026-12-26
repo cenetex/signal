@@ -61,7 +61,7 @@ test('the kit can be fitted in either order, then a real cut powers the first ra
   assert.ok(sale)
   receiveTow(g,sale)
   const s=g.stars[0]
-  assert.deepEqual(s.flow.source,{...sale.source,towed:true})
+  assert.deepEqual(s.flow.source,{...sale.source,towed:true,arrived:g.clock})
   assert.ok(!w.rocks.some(r=>r.id===sale.source.id))
   assert.equal(s.yard.plate,0)
   assert.ok(!latch(g,p))

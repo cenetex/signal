@@ -1,4 +1,4 @@
-import { stepFactory, factoryStatus, feed } from './factory.mjs'
+import { stepFactory, factoryStatus, feed, receiveLot } from './factory.mjs'
 import { count, stationPlan } from './station.mjs'
 import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
@@ -117,14 +117,11 @@ export function deliver(g,kind,amount=1,key='ferrite'){
 // Gas and gems need no crushing. Unsettled ports have no powered intake.
 export function receiveTow(g,event){
   const s=g.stars[g.location], key=event.mineral
-  if(!s.pop || !['ferrite','copper','silica'].includes(key)) return deliver(g,'ore',1,key)
+  if(!s.pop || !refined[key]) return deliver(g,'ore',1,key)
   if(!levelOf(g) && !g.location && !g.address) startProject(g,1)
   inventory(g,s)
-  if(!feed(s,key,{...event.source,towed:true})){
-    s.overflow??={}
-    s.overflow[key]=(s.overflow[key]||0)+1
+  if(!receiveLot(s,key,{...event.source,towed:true,arrived:g.clock}))
     return 'Hopper full · Load in reserve'
-  }
   runWorks(g)
   return ''
 }
@@ -181,7 +178,7 @@ export function runWorks(g){
       rock.ore??=Math.max(3,Math.floor(rock.r/8))
       const drills=ship.modules.filter(k=>k==='drill').length
       if(rock.ore && g.clock>=(field.nextCut??0)){
-        if(feed(s,'ferrite')) rock.ore--
+        if(feed(s,'ferrite',{drill:true})) rock.ore--
         field.nextCut=g.clock+Math.ceil(360/drills)
       }
     }

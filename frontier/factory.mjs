@@ -56,6 +56,15 @@ export function feed(s,input,source){
   return true
 }
 
+// Incoming ships have already spent the ore. Hold excess outside
+// the active bins, just as the port does for other arriving freight.
+export function receiveLot(s,input,source){
+  if(feed(s,input,source)) return true
+  s.overflow??={}
+  s.overflow[input]=(s.overflow[input]||0)+1
+  return false
+}
+
 export function processing(s,input){
   return (s.flow?.input===input || s.infeed?.some(a=>a.input===input))
 }

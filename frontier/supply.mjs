@@ -1,6 +1,6 @@
 // One build order reserves real finished parts. Foundry tools come from
 // the same two output cradles that the pilot emptied at launch.
-import { feed, processing } from './factory.mjs'
+import { receiveLot, processing } from './factory.mjs'
 import { craft, inventory } from './yards.mjs'
 import { queueMine, advanceFreight } from './sim.mjs'
 
@@ -54,16 +54,8 @@ export function commissionMine(g,w,p){
 export function runSupply(g,w){
   const s=g.stars[0]
   const line=w.line
-  let bins=s.yard
-  if(line.phase==='waiting' && line.ticks>=299 && s.infeed?.length){
-    bins={...bins}
-    for(const lot of s.infeed) bins[lot.input]++
-  }
-  return advanceFreight(w,bins,key=>{
+  return advanceFreight(w,s.yard,key=>{
     inventory(g,s)
-    if(!feed(s,key,{...line.origin,r:10,angle:0,id:'load-'+line.loads})){
-      s.overflow??={}
-      s.overflow[key]=(s.overflow[key]||0)+1
-    }
-  })
+    receiveLot(s,key,{...line.origin,r:10,angle:0,id:'load-'+line.loads})
+  },s.infeed)
 }

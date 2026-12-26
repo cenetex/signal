@@ -94,10 +94,17 @@ function sparks(c,k,color){
 }
 function crusher(c,head,k,flow,color){
   at(c,head)
-  box(c,0,0,17,13,ink)
+  box(c,0,.8,18,14,ink)
+  box(c,0,-.2,17,13,shade)
+  box(c,0,0,16,11,ink)
+  for(const d of sides){
+    box(c,0,4.5*d,15,1,shade)
+    for(let i=-6;i<=6;i+=2) box(c,i,4.5*d,.7,1,steel)
+  }
   const biting=k>0 && k<1
   if(biting){
-    rock(c,flow.source||{},4*(1-k),flow.input,(flow.source?.angle||0)+.45+k)
+    if(flow) rock(c,flow.source||{},4*(1-k),flow.input,(flow.source?.angle||0)+.45+k)
+    else for(const d of sides) box(c,0,d*2,4*(1-k),4*(1-k),d<0?color:brass)
     for(let i=-1;i<=1;i++) box(c,i*1.6*k,2*k,k*1.5,k*1.9,color)
   }
   for(const d of sides){
@@ -109,9 +116,15 @@ function crusher(c,head,k,flow,color){
       box(c,3.35,0,2.4,1.7,i%2?light:steel)
       c.rotate(Math.PI/4)
     }
+    box(c,0,0,6.5,6.5,steel)
     box(c,0,0,5.8,5.8,shade)
+    for(const d of sides){
+      box(c,d*2.45,0,.7,3,ink)
+      box(c,0,d*2.4,2.8,.5,light)
+    }
     box(c,0,0,3.8,3.8,steel)
     box(c,0,0,2,2,ink)
+    box(c,-.35,-.35,.9,.9,light)
     c.restore()
     box(c,0,d*6,14,1.3,brass)
     for(let i=-6;i<=6;i+=3) box(c,i,d*6,1.3,1.3,ink)
@@ -132,9 +145,22 @@ function furnace(c,p,k,out,color){
   at(c,p)
   const lit=k>0 && out<1
   const flicker=lit?Math.sin(28*k+18*out):0
-  box(c,0,0,15,14,ink)
+  if(lit){
+    for(let i=0;i<5;i++) box(c,0,0,19+i*3,17+i*3,'#ff870914')
+  }
+  box(c,0,.6,16,15.2,ink)
   box(c,0,0,13,12,lit?'#bf3b17':'#672e29')
   box(c,0,0,10,9,lit?hot:'#b54b29')
+  for(const d of sides){
+    box(c,0,d*4.4,10,1,lit?'#ffbd5c':'#e47239')
+    box(c,0,d*3.3,9,.7,lit?'#ff9218':'#672e29')
+    if(!lit) for(let i=-3;i<=3;i+=2) box(c,i,d*1.4,1.1,2.4,'#7e3728')
+    box(c,d*7.9,0,.7,11,steel)
+    for(const e of sides){
+      box(c,d*6.7,e*6.5,2.1,2,steel)
+      box(c,d*6.7,e*6.5,1,1,ink)
+    }
+  }
   if(lit){
     box(c,0,0,8+flicker,7+flicker,brass)
     box(c,0,0,6+flicker,5+flicker,white)
@@ -154,6 +180,15 @@ function press(c,p,k){
   const strike=Math.sin(Math.PI*k)**2
   box(c,0,0,15,14,ink)
   box(c,0,0,13,12,shade)
+  box(c,0,0,10,7,ink)
+  for(let x=-4;x<=4;x+=2){
+    box(c,x,0,1.4,6.5,shade)
+    box(c,x-.5,0,.35,6,steel)
+  }
+  for(const d of sides) for(const e of sides){
+    box(c,e*5.6,d*2.7,1.4,4.6,steel)
+    box(c,e*5.6-.4,d*2.7,.45,4.6,light)
+  }
   if(k>0 && k<.5) for(const d of sides) product(c,d*3,0,'plate')
   if(k>=.5 && k<1){
     box(c,0,0,10,7,light)
@@ -165,7 +200,11 @@ function press(c,p,k){
     box(c,0,y,14,3.5,ink)
     box(c,0,y,12,2.3,steel)
     box(c,0,y-d*.75,11,.8,light)
-    for(const j of sides) box(c,j*5,y,1.5,2.3,brass)
+    for(let i=-4;i<=4;i+=2) box(c,i,y,.85,1.2,shade)
+    for(const j of sides){
+      box(c,j*5,y,1.5,2.3,brass)
+      box(c,j*5,y,.7,1,ink)
+    }
   }
   c.restore()
 }
@@ -178,12 +217,32 @@ function transfer(c,path,k,plates,color){
     const i=Math.min(path.length-2,Math.floor(t))
     const a=path[i], b=path[i+1]
     const x=mix(a.x,b.x,t-i), y=mix(a.y,b.y,t-i)
-    if(plates) product(c,x,y,'plate')
+    if(plates) product(c,x+3.2*(2*n-1)*(1-k),y+6*(1-k)**3,'plate')
     else{
       const dy=n%2?1:-1
       box(c,x,y+dy,3.4,3.4,ink)
       box(c,x,y+dy,2.4,2.4,color)
       box(c,x-.5,y+dy-.6,1.3,.8,white)
+    }
+  }
+}
+
+// The starter tool lines feed pairs of mineral lots from split hoppers.
+// Their first shift is 120 ticks. Returning offcuts bypass this shift.
+export function drawBayMill(c,ticks,color){
+  const jaws={x:0,y:0}, oven={x:30,y:0}
+  const feed=phase(ticks,52,87)
+  rail(c,jaws,oven,feed)
+  crusher(c,jaws,phase(ticks,31,52),null,color)
+  furnace(c,oven,phase(ticks,87,101),phase(ticks,101,120),color)
+  if(feed>0 && feed<1){
+    for(const d of sides){
+      for(let i=0;i<4;i++){
+        const x=30*clamp(feed*1.4-i*.13)
+        box(c,x,d*1.6,3.4,3.1,ink)
+        box(c,x,d*1.6,2.6,2.3,d<0?color:brass)
+        box(c,x-.5,d*1.6-.6,1.2,.7,white)
+      }
     }
   }
 }

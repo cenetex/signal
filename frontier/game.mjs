@@ -85,6 +85,7 @@ const voyage=()=>cruising()?realm?.voyage:null;
 const aboard=()=>voyage() && voyage().phase!=='waiting';
 const field=()=>cruising()?active(realm):null;
 const helm=()=>field()?.ship??pilot;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 let seeking=false, transfer=null, refit=null;
 const canRefit=()=>ready && cruising() && !transfer && !voyage() && !pilot.respawn &&
   (!field() || realm.ships?.some(s=>s.id===field().ship.id));
@@ -99,7 +100,7 @@ function finishFit(){
     realm.tug.bay.launched=true;
     save();
     if(first && !realm.address && realm.location===0 && dist(pilot,{x:192,y:0})<1 &&
-       !matchMedia('(prefers-reduced-motion: reduce)').matches){
+       !reducedMotion.matches){
       reveal={start:performance.now(),ticks:0};
       $('refit').classList.add('launching');
       release();
@@ -886,7 +887,7 @@ function guidance() {
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
         return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
-      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.text,verb:'Hold'};
+      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text,verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -916,8 +917,8 @@ function guidance() {
   }
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
   if(operationName && !cargo && !pilot.beam && dist(pilot,world.stations[0])<235 &&
-     (local.yard?.job?.starter || work.source?.towed || work.towed)){
-    return choice(null,operationName,work.kind==='frame'?'Fitting the refinery frame':
+     (local.yard?.job?.starter || work.towed)){
+    return choice(null,operationName,work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
       work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers','Mine');
   }
   if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
@@ -1400,7 +1401,7 @@ function frame(now) {
   }
   // Bring the working deck into frame only while watching a handoff.
   // Free flight, manual thrust and distant automated loads keep their camera.
-  const watching=!v && !f && !refit && !pilot.tow && !subject && !pilot.thrust &&
+  const watching=!reducedMotion.matches && !v && !f && !refit && !pilot.tow && !subject && !pilot.thrust &&
     (view.flow?.towed || view.star?.yard?.job?.starter && view.flow?.input) &&
     dist(pilot,world.stations[0])<130 && Math.hypot(pilot.vx,pilot.vy)<85;
   camera.watch=(camera.watch||0)+((watching?1:0)-(camera.watch||0))*(1-Math.exp(-elapsed*5));
@@ -1433,7 +1434,8 @@ function frame(now) {
   refit?.frame(view);
   if(reveal){
     const t=clamp((now-reveal.start)/2200,0,1);
-    const steps=Math.floor(t*132);
+    // Start the grab once the hoppers have emerged from behind the editor.
+    const steps=Math.floor(Math.max(0,t-.38)*132);
     runBay(bay,steps-reveal.ticks);
     reveal.ticks=steps;
     const u=clamp((t-.08)/.67,0,1);
