@@ -5,6 +5,30 @@ import { craft, unload } from './yards.mjs'
 
 export { blueprint, components, stationComponents, tugComponents, tugPerformance }
 
+// A working press quickly puts all the iron into frames. A tug can
+// split one back into its two plates for a motor, returning the offcut.
+function tugBill(y={},bill){
+  const {cost,salvage}=bill
+  if(cost.motor!==1 || y.motor || y.plate || y.ferrite || !(y.frame>(cost.frame||0))) return
+  delete cost.motor
+  cost.frame=(cost.frame||0)+1
+  cost.coil=1
+  salvage.plate=(salvage.plate||0)+1
+}
+
+// Use the same inventory check for the recipe marker and the actual snap.
+// Tracking never reserves stock. The next delivery may satisfy the order.
+export function partsGuide(g,kind=g.tug.tracking){
+  if(kind!=='drive' && kind!=='mining') return null
+  const part=tugComponents.find(t=>t.kind===kind)
+  const s=g.stars[g.location]
+  const bill={cost:{...part.cost},salvage:{}}
+  tugBill(s.yard,bill)
+  const shortage=craft(g,s,bill.cost,false)
+  const mineral=shortage?shortage.split(' ').at(-1):''
+  return {part,mineral,cost:bill.cost}
+}
+
 function helm(g,extension){
   const field=g.helms?.at(-1), ship=field?.ship
   const hull=ship?.id && g.ships?.find(h=>h.id===ship.id)
@@ -47,9 +71,14 @@ export function assess(g,layout,order=null,append=false){
     // Move installed tools freely, but never strand a tow by removing one.
     const removed=missingTools(layout).find(t=>previous.some(p=>p.kind===t.kind))
     if(removed) error='Keep the '+removed.name.toLowerCase()
-    if(!g.tug.kit && layout.some(p=>isTool(p.kind))) error='Tools built into control'
+    for(const tool of missingTools(previous)){
+      if(!layout.some(p=>p.kind===tool.kind)) continue
+      const line=g.tug.bay?.lines.find(l=>l.kind===tool.kind)
+      if(!line?.stock) error=line?tool.name+' out of stock':'Tools built into control'
+    }
   }
   const bill=billOf(layout,order?.level??hull?.level,previous)
+  if(tug) tugBill(s.yard,bill)
   const kitOnly=tug && append && isTool(layout.at(-1)?.kind) && layout.length===previous.length+1 &&
     previous.every((p,i)=>p===layout[i])
   const failure=error || (g.voyage?'Finish passage first':kitOnly?'':!s.pop?'No port':reason) ||
@@ -69,6 +98,12 @@ export function commitLayout(g,layout,target=null,append=false){
   if(failure) return failure
   for(const [key,n] of Object.entries(salvage)) unload(g,s,key,n)
   if(target==='tug'){
+    for(const tool of missingTools(g.tug.layout)){
+      if(layout.some(p=>p.kind===tool.kind)) g.tug.bay.lines.find(l=>l.kind===tool.kind).stock--
+    }
+    const tracking=g.tug.tracking
+    if(tracking && layout.filter(p=>p.kind===tracking).length>g.tug.layout.filter(p=>p.kind===tracking).length)
+      delete g.tug.tracking
     g.tug.layout=copyLayout(layout)
     if(layout.some(p=>p.kind!=='bridge' && !isTool(p.kind))) g.tug.refitted=true
     return 'Tug refitted'

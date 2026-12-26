@@ -1,3 +1,4 @@
+import { drawFoundry } from './foundry.mjs';
 import { toolOrigin, assembly, drawStation, stamp, shadeField } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
@@ -468,7 +469,7 @@ function tugSprite(fit){
   }
   return tugPlans.get(key);
 }
-function tug(c, ship, local, now) {
+function tug(c, ship, local, now, fitting=false) {
   const kind = local ? 'pilot' : ship.id==='npc1' ? 'gull' : ship.id==='npc2' ? 'finch' : 'crew';
   const color = ship.distress ? '#ff613c' : local ? amber : mint;
   const pulse = Math.sin(now*43);
@@ -493,7 +494,7 @@ function tug(c, ship, local, now) {
   c.scale(ship.r/13,ship.r/13);
   const plan=local && ship.layout?.length ? assembly(ship.layout,amber) : null;
   const scale=plan ? 29/Math.max(plan.w,plan.h) : 1;
-  if (!ship.distress) for (const sign of [-1,1]) {
+  if (!fitting && !ship.distress) for (const sign of [-1,1]) {
     if(plan?.drives.length) {
       for(const drive of plan.drives)
         jet(c,(drive.x-10)*scale,(drive.y+4*sign)*scale,Math.PI,main,plume,now);
@@ -518,14 +519,14 @@ function tug(c, ship, local, now) {
     c.shadowBlur=7;
     c.drawImage(image,-w/2,-h/2,w,h);
     c.shadowBlur=0;
-    line(c,amber,plan?2:1.3,Math.min(w/2,9),0,14,0);
-    for(const side of [-1,1]) lamp(c,plan?-w*.4:-12,side*(plan?Math.min(h*.34,8):9),1.1,amber);
+    if(!fitting) line(c,amber,plan?2:1.3,Math.min(w/2,9),0,14,0);
+    if(!fitting) for(const side of [-1,1]) lamp(c,plan?-w*.4:-12,side*(plan?Math.min(h*.34,8):9),1.1,amber);
   }else{
     c.rotate(-ship.angle);
     miniature(c,kind,v=>hull(v,kind),40,2,ship.angle,48);
     c.rotate(ship.angle);
   }
-  if (!ship.distress) lamp(c,14,0,1.2,mint);
+  if (!fitting && !ship.distress) lamp(c,14,0,1.2,mint);
   c.restore();
 }
 
@@ -872,6 +873,19 @@ export function paint(ctx, world, player, camera, now) {
   const home = world.stations[0];
   ctx.save();
   sky(ctx,camera);
+  // At first the pilot sees only the ship. Unmask the actual flight
+  // scene as the build controls fade, without swapping in a cutscene.
+  if(camera.building && !camera.exposure){
+    ctx.fillStyle='#020b1aab';
+    ctx.fillRect(0,0,width,height);
+    ctx.translate(width/2,height/2);
+    ctx.scale(zoom,zoom);
+    ctx.translate(-x,-y);
+    tug(ctx,player,true,now,true);
+    ctx.restore();
+    return;
+  }
+  if(camera.building) ctx.globalAlpha=camera.exposure;
   if(camera.star && !camera.voyage) depth(ctx,camera,now,camera.field?.level||0,camera.seed);
   if(world.tint) aura(ctx,width*0.72,height*0.2,width*0.8,world.tint,0.22);
   ctx.translate(width/2,height/2);
@@ -904,6 +918,12 @@ export function paint(ctx, world, player, camera, now) {
   signal(ctx,world,now);
   for (const s of world.stations) if (visible(s,s===home && camera.dock?.rig?175:125)) station(ctx,s,s===home,now,camera);
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
+  if(camera.bay && visible({x:192,y:0},155)){
+    ctx.save();
+    ctx.translate(192,0);
+    drawFoundry(ctx,now,camera.bay.lines);
+    ctx.restore();
+  }
   for (const ship of ships) {
     const id = ship.tow || ship.beam;
     if (!id || ship.respawn || !visible(ship,200)) continue;
@@ -927,8 +947,14 @@ export function paint(ctx, world, player, camera, now) {
   for (const e of world.events)
     if (visible(e,180)) burst(ctx,e,(world.tick-e.tick)/60,world.sites);
   if(camera.refit){
-    shadeField(ctx,camera);
-    tug(ctx,player,true,now);
+    if(camera.building){
+      ctx.globalAlpha=(1-camera.exposure)*.67;
+      ctx.fillStyle='#020b1a';
+      ctx.fillRect(x-width/(2*zoom),y-height/(2*zoom),width/zoom,height/zoom);
+      ctx.globalAlpha=1;
+    }
+    else shadeField(ctx,camera);
+    tug(ctx,player,true,now,true);
   }
   ctx.restore();
 

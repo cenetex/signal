@@ -25,7 +25,7 @@ const button=(label,onclick)=>Object.assign(el('button','',label),{type:'button'
 export function openBuilder(map,realm,order,commit){
   const station=order==='station', tug=order==='tug', building=order && !station && !tug;
   const anchor=station?'hub':'bridge';
-  const parts=station?stationComponents:tug?tugComponents.filter(p=>realm.tug.kit||!isTool(p.kind)):components;
+  const parts=station?stationComponents:tug?tugComponents.filter(p=>realm.tug.bay||!isTool(p.kind)):components;
   const byKind=new Map(parts.map(c=>[c.kind,c]));
   const subject=station?realm.stars[realm.location]:tug?realm.tug:order||realm.helms.at(-1).ship;
   const start=structuredClone(station?(realm.helms?.at(-1)?.ship.rig?realm.helms.at(-1).ship.layout:stationPlan(subject)):tug?subject.layout:blueprint(subject));

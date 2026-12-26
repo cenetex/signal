@@ -17,7 +17,7 @@ const seedAt=(g,n)=>(g.seed^Math.imul(g.location+1,1619)^Math.imul(n,104729))>>>
 
 // Save the hulls a pilot already commanded before flight contracts existed.
 export function registerFleet(g){
-  g.tug??={...controlPod(),kit:false}
+  g.tug??={...controlPod(),bay:null}
   const oldProject=g.construction
   g.construction??={}
   const local=star(g)

@@ -1,3 +1,4 @@
+import { constructionBay } from './bay.mjs'
 import { hexPoint, adjacent } from './hex.mjs'
 // All coordinates are local to the bridge. The bow points right.
 export const components=[
@@ -32,7 +33,7 @@ export const tugComponents=[
   {...components.find(p=>p.kind==='cargo'),benefit:'Tow at 255 m/s'},
   {...components.find(p=>p.kind==='mining'),name:'Laser amplifier',benefit:'Double cut rate'}
 ]
-export const controlPod=()=>({name:'Tug',level:0,kit:true,layout:[{kind:'bridge',x:0,y:0}]})
+export const controlPod=()=>({name:'Tug',level:0,bay:constructionBay(),layout:[{kind:'bridge',x:0,y:0}]})
 export const missingTools=layout=>starterTools.filter(t=>!layout.some(p=>p.kind===t.kind))
 export const isTool=kind=>starterTools.some(t=>t.kind===kind)
 const byKind=new Map([...components,...stationComponents,...starterTools].map(o=>[o.kind,o]))
@@ -46,7 +47,7 @@ export function blueprint(ship){
   const parts=[{kind:'bridge',x:0,y:0},{kind:'drive',x:-2,y:0},
     {kind:'hangar',x:-1,y:0},{kind:'frame',x:1,y:0}]
   const extra=['hangar','hangar','hangar'].slice(0,Math.max(0,Math.floor((ship.capacity||48)/48)-1))
-  for(const kind of ship.modules?.slice(4)||[]) if(byKind.has(kind)) extra.push(kind)
+  for(const kind of ship.modules?.slice(4)||[]) if(byKind.has(kind) && !isTool(kind)) extra.push(kind)
   const pads=[[0,1],[0,-1],[-1,1],[-1,-1],[1,1],[1,-1],[-2,1]]
   extra.forEach((kind,i)=>parts.push({kind,x:pads[i][0],y:pads[i][1]}))
   return parts
@@ -65,7 +66,8 @@ export function checkLayout(layout,target=false){
     if(!Number.isInteger(x)||!Number.isInteger(y)||Math.abs(x)>3||Math.abs(y)>2) return 'Outside the grid'
     if(kind===anchor && (x||y)) return 'Centre the '+anchor
     if(grid.has(x+10*y)) return 'Overlapping components'
-    if(kinds.has(kind) && !repeat.has(kind) && (!station||kind===anchor)) return 'One '+byKind.get(kind).name+' per ship'
+    if(kinds.has(kind) && !repeat.has(kind) && (!station||kind===anchor))
+      return 'One '+catalogue.find(p=>p.kind===kind).name+' per ship'
     counts[kind]=(counts[kind]||0)+1
     if((kind==='hangar'||station&&kind!=='frame') && counts[kind]>4) return 'Maximum four '+kind+'s'
     kinds.add(kind)

@@ -1,7 +1,7 @@
 // The hull stays in its flight frame. The camera changes scale, never the
 // coordinates stored on the ship. A socket is an immediate one-part order.
 import { assembly, stamp, pitch, vesselWidth } from './assembly.mjs'
-import { assess, commitLayout, components, stationComponents, tugComponents } from './modules.mjs'
+import { partsGuide, assess, commitLayout, components, stationComponents, tugComponents } from './modules.mjs'
 import { adjacent } from './hex.mjs'
 import { isTool, missingTools, starterTools } from './parts.mjs'
 import { sockets } from './sockets.mjs'
@@ -35,16 +35,39 @@ export function openRefit(g,ship,save,exit){
   const detail=document.getElementById('partDetail')
   const status=document.getElementById('fitStatus')
   const finish=document.getElementById('finishFit')
+  const title=document.getElementById('bayTitle')
+  const undo=document.getElementById('undoFit')
   const launch=document.getElementById('launchTug')
+  const track=document.getElementById('trackPart')
   const {layout,target,parts}=fittingSite(g)
   const tug=target==='tug'
-  const kit=tug && g.tug.kit && missingTools(layout).length>0
+  const bay=tug && g.tug.bay
+  const kit=!!bay && (!bay.launched || missingTools(layout).length>0)
+  title.hidden=!kit
+  finish.hidden=kit
+  undo.onclick=()=>{
+    const last=g.tug.layout.at(-1)
+    if(!isTool(last.kind) || bay.launched) return
+    // Only unlaunched, outermost snaps can go back in the supply bin.
+    const line=bay.lines.find(l=>l.kind===last.kind)
+    if(line.stock) return
+    line.stock++
+    g.tug.layout=g.tug.layout.slice(0,-1)
+    save('tug')
+    select(choices.find(p=>p.kind===last.kind))
+  }
   let selected,zoom,offset
   document.body.classList.add('fitting')
   root.hidden=false
   root.classList.toggle('kit',kit)
-  finish.textContent=kit?'Fly now':'Done'
+  finish.textContent='Done'
   launch.onclick=finish.onclick=exit
+  track.onclick=()=>{
+    if(g.tug.tracking===selected.kind) delete g.tug.tracking
+    else g.tug.tracking=selected.kind
+    save()
+    exit()
+  }
   root.onclick=e=>{if(!kit && e.target===root) exit()}
   const choices=kit?starterTools:parts.slice(1).filter(p=>!isTool(p.kind))
   for(const part of choices){
@@ -52,7 +75,11 @@ export function openRefit(g,ship,save,exit){
     b.title=part.name+' · '+part.benefit
     b.setAttribute('aria-label',part.name)
     b.append(icon(part.kind))
-    if(kit) b.append(part.name)
+    if(kit){
+      const label=document.createElement('span')
+      label.textContent=part.name
+      b.append(label,document.createElement('b'))
+    }
     b.onclick=()=>select(part)
     strip.append(b)
   }
@@ -68,10 +95,15 @@ export function openRefit(g,ship,save,exit){
     const remaining=kit?missingTools(layout):[]
     const ready=kit && !remaining.length
     launch.hidden=!ready
-    finish.hidden=strip.hidden=ready
+    undo.hidden=!kit || bay.launched || !isTool(layout.at(-1).kind)
+    if(kit) title.querySelector('span').textContent=ready?'Your tools are fitted.':'Choose a part, then tap a + on your control pod.'
     for(const [i,b] of Array.from(strip.children).entries()){
       b.setAttribute('aria-pressed',choices[i]===selected)
-      b.disabled=kit && !remaining.includes(choices[i])
+      if(kit){
+        const {stock}=bay.lines.find(l=>l.kind===choices[i].kind)
+        b.disabled=!stock
+        b.lastChild.textContent=stock?'×'+stock:'✓'
+      }
     }
     // Both tools fit the control itself. A rebuilt, crowded pod can
     // still accept them on the outer rim when the centre is full.
@@ -89,11 +121,16 @@ export function openRefit(g,ship,save,exit){
     const halfY=Math.max((plan.h*ca+plan.w*sa)/(2*pitch),...open.map(p=>Math.abs(p.dy)+.58))
     const yard=g.stars[g.location].yard
     const frames=yard?.frame||0
-    const price=kind==='frame' && (frames || target==='tug')?frames+' ready':
+    const guide=tug && partsGuide(g,kind)
+    const tracking=tug && g.tug.tracking===kind
+    track.hidden=!tracking && !(guide?.mineral && g.rigFlown && g.stars[g.location].pop &&
+      !(kind==='mining' && layout.some(p=>p.kind===kind)))
+    if(!track.hidden) track.textContent=tracking?'Stop tracking':'Find '+guide.mineral
+    const price=guide?.cost.coil?'1 frame + 1 coil · Returns 1 plate':kind==='frame' && (frames || target==='tug')?frames+' ready':
       Object.entries(cost).map(([k,n])=>n+' '+k).join(' · ')
-    detail.textContent=ready?'Tug ready':kit?'Fit the '+name.toLowerCase():name+' · '+price
-    const top=ready?54:finish.getBoundingClientRect().bottom+8
-    const bottom=detail.getBoundingClientRect().top-12
+    detail.textContent=kit?'Crafted parts':name+' · '+price
+    const top=(kit?title:finish).getBoundingClientRect().bottom+12
+    const bottom=detail.parentElement.getBoundingClientRect().top-12
     const spacing=Math.min(kit?124:88,(innerWidth-28)/(2*halfX),Math.max(100,bottom-top)/(2*halfY))
     zoom=spacing/cell
     offset=innerHeight/2-(top+bottom)/2
@@ -123,38 +160,43 @@ export function openRefit(g,ship,save,exit){
           const next=missingTools(g.tug.layout)[0]
           select(next||selected)
           if(!next) launch.focus({preventScroll:true})
-          else joints.querySelector('button:enabled')?.focus({preventScroll:true})
+          else strip.children[choices.indexOf(next)].focus({preventScroll:true})
         }else render(name+' attached')
       }
       joints.append(b)
     }
     const reason=firstError==='Press a frame first'?
       (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
-    status.textContent=ready?'Cut ferrite to bring Prospect back online.':
+    status.textContent=ready?'Mining laser and tractor installed':
       success || (!open.length?'Hull full':!allowed?reason:
-        kit?'Tap + on the control pod · '+benefit:'Tap + to attach · '+benefit)
+        kit?name+' · '+benefit:'Tap + to attach · '+benefit)
     status.classList.toggle('missing',!ready && !success && !allowed)
   }
   // Start with a part the pilot can actually use. The rest remain
   // selectable so tapping a missing part explains its recipe.
   const first=sockets(layout)[0]
   const rack=tug && !g.tug.refitted && g.stars[g.location].yard?.frame && choices.find(p=>p.kind==='cargo')
-  const ready=kit?missingTools(layout)[0]:rack || first && choices.find(part=>!assess(g,[...layout,
+  const tracked=tug && choices.find(p=>p.kind===g.tug.tracking)
+  const ready=kit?missingTools(layout)[0]:tracked || rack || first && choices.find(part=>!assess(g,[...layout,
     {kind:part.kind,x:first.x,y:first.y}],target,true).reason)
   select(ready||choices[0])
-  const focus=kit?joints.querySelector('button:enabled'):strip.children[choices.indexOf(selected)]
+  const focus=kit && !launch.hidden?launch:strip.children[choices.indexOf(selected)]
   focus?.focus({preventScroll:true})
   return {
+    kit,
     frame(view){
       view.zoom=zoom
       view.x=ship.x
       view.y=ship.y+offset/zoom
       view.refit=true
+      view.building=kit
     },
     resize(){render()},
     close(){
       root.hidden=true
-      root.onclick=finish.onclick=launch.onclick=null
+      root.onclick=finish.onclick=launch.onclick=track.onclick=undo.onclick=null
+      undo.hidden=title.hidden=true
+      root.classList.remove('launching')
       launch.hidden=true
       finish.hidden=strip.hidden=false
       joints.replaceChildren()

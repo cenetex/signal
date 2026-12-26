@@ -39,11 +39,14 @@ test('frontier model and multiplayer protocol', () => {
 
 async function fitStarter(page:Page, reload=false) {
   await expect(page.locator('#starmap')).toBeHidden();
-  await expect(page.locator('#partDetail')).toHaveText('Fit the mining laser');
+  await expect(page.getByRole('heading',{name:'Build your ship'})).toBeVisible();
+  await expect(page.locator('#partDetail')).toHaveText('Crafted parts');
+  await expect(page.locator('#fitStatus')).toContainText('Mining laser');
+  await expect(page.locator('#parts button').first()).toContainText('×1');
   await expect(page.locator('[data-joint]')).toHaveCount(6);
   await page.locator('[data-joint="1,0"]').click();
   if (reload) await page.reload();
-  await expect(page.locator('#partDetail')).toHaveText('Fit the tractor');
+  await expect(page.locator('#fitStatus')).toContainText('Tractor');
   await expect(page.locator('[data-joint]')).toHaveCount(5);
   await page.locator('[data-joint="0,1"]').click();
   await page.getByRole('button',{name:'Launch tug'}).click();
