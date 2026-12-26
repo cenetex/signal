@@ -126,7 +126,9 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Run sanitizer tests
         if: matrix.suite == 'sanitizer'
-        run: make test-san
+        # Spread long simulation and persistence cases over the same 16
+        # buckets as nightly Valgrind, on this one hosted runner.
+        run: make test-san TEST_SHARDS=16
       - name: Run native and policy gates
         if: matrix.suite == 'native'
         run: |
@@ -134,7 +136,8 @@ jobs:
           make test
           make memzero-codegen
           make cargo-trust-audit banned-apis deterministic-libm doc-freshness soak-automation vendor-drift
-          make cppcheck
+          mkdir -p "$RUNNER_TEMP/cppcheck"
+          make cppcheck CPPCHECK="cppcheck -j$(nproc) --cppcheck-build-dir=$RUNNER_TEMP/cppcheck"
 
   soak:
     name: Functional soak
@@ -212,7 +215,7 @@ jobs:
           npm ci
           npx --no-install playwright install --with-deps chromium
       - name: Run Chromium smoke
-        run: npm run smoke
+        run: npm run smoke -- --fully-parallel
       - name: Upload active-world profile evidence
         if: always()
         uses: actions/upload-artifact@v4
