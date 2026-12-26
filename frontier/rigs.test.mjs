@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { universe } from './scales.mjs'
-import { runWorks, deliver } from './economy.mjs'
+import { runWorks, deliver, receiveTow } from './economy.mjs'
 import { yardOrder, yardView, inventory, deposit, advanceYards } from './yards.mjs'
 import { commitLayout, assess, tugPerformance } from './modules.mjs'
 import { dock, registerFleet, latch, undock } from './descent.mjs'
@@ -30,7 +30,7 @@ test('an old edited port powers up in place and a real cut becomes a tug part',(
   const f=copy.helms[0]
   assert.equal(f.rocks.find(a=>a.id===f.anchorRock.id),f.anchorRock)
   assert.equal(f.anchorRock.ore,6)
-  copy.clock=50
+  copy.clock=copy.stars[0].flow.end
   assert.equal(runWorks(copy).kind,'frame')
   flyField(f,{thrust:1})
   assert.ok(!f.ship.anchored && f.ship.vx>0)
@@ -100,6 +100,34 @@ test('a refinery can shed its industry, fly as a carrier, then fit its machinery
   assert.match(commitLayout(g,full),/rebuilt/)
   // Salvaged ingots reach the newly fitted press before fresh ore.
   assert.equal(runWorks(g).kind,'frame')
-  g.clock+=50
+  g.clock=s.flow.end
   assert.equal(runWorks(g).kind,'plate')
+})
+
+test('a second tow waits through a reload and a refit returns the first lot exactly once',()=>{
+  let g=universe()
+  deliver(g,'ore')
+  latch(g,{x:192,y:0})
+  const rig=g.helms[0].ship, full=rig.layout
+  rig.anchored=false
+  const load=(id,mineral)=>({mineral,source:{id,r:11,x:55,y:8,angle:0}})
+  receiveTow(g,load('cut1','copper'))
+  receiveTow(g,load('cut2','silica'))
+  assert.equal(g.stars[0].flow.source.id,'cut1')
+  const bare=[{x:0,y:0,kind:'hub'},{x:-1,y:0,kind:'drive'},{x:1,y:0,kind:'hangar'}]
+  assert.match(commitLayout(g,bare),/rebuilt/)
+  g=decodeRealm(encodeRealm(g))
+  const s=g.stars[0]
+  assert.deepEqual(s.infeed.map(l=>l.source.id),['cut1','cut2'])
+  g.clock=400
+  assert.equal(runWorks(g),undefined)
+  Object.assign(s.yard,{frame:4,motor:6,controller:2,plate:0,coil:0,wafer:0})
+  assert.match(commitLayout(g,full),/rebuilt/)
+  assert.equal(runWorks(g).source.id,'cut1')
+  g.clock=s.flow.end
+  assert.equal(runWorks(g).source.id,'cut2')
+  assert.deepEqual([s.yard.coil,s.yard.wafer],[2,0])
+  g.clock=s.flow.end
+  runWorks(g)
+  assert.deepEqual([s.yard.coil,s.yard.wafer,s.infeed.length],[2,2,0])
 })

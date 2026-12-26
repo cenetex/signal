@@ -1,5 +1,6 @@
 // Twin assembly lines flank the open launch lane. The second line turns
 // through 180° but the part stamps and stock lettering stay upright.
+import { drawBayMill } from './machines.mjs'
 import { stamp } from './assembly.mjs'
 
 const ink='#061123',steel='#677e96',light='#b3cadd',slate='#253955',gold='#ffbf53'
@@ -7,8 +8,8 @@ const silica=['#185679','#329fce','#6adfff','#c1f9ff']
 const ferrite=['#702b3e','#c14a39','#ff7b64','#ffbaa0']
 const copper=['#794126','#cc6a26','#ffbc47','#ffe999']
 const lines={
-  laser:{turn:0,color:'#ffb34c',ore:silica},
-  tractor:{turn:Math.PI,color:'#5affdc',ore:ferrite}
+  laser:{input:'silica',product:'wafer',turn:0,color:'#ffb34c',ore:silica},
+  tractor:{input:'ferrite',product:'plate',turn:Math.PI,color:'#5affdc',ore:ferrite}
 }
 const belts=[[-111,-76,-42,-76],[-42,-76,36,-76],[36,-76,111,-76],[111,-76,28,-31]]
 function box(c,x,y,w,h,tone){
@@ -56,14 +57,68 @@ function hopper(c,ore){
     box(c,-111,y,44,20,ink)
     box(c,-111,y,41,18,steel)
     box(c,-111,y,37,16,slate)
-    for(let row=0;row<3;row++) for(let col=0;col<7;col++){
-      const h=(col*17+row*7)%5
-      block(c,-126+5*col,-5+y+5*row-h*.8,4.8,4,h*.8+1.5,material)
-    }
+    for(let x=-126;x<=-96;x+=5) box(c,x,y,2,13,ink)
     box(c,-112,y+8,39,2.3,ink)
     box(c,-112,y+7,39,.8,light)
     box(c,-92,y,3,13,steel)
     box(c,-92,y,1,9,material[2])
+  }
+}
+function lot(c,x,y,tones){
+  for(let i=-1;i<=1;i++) block(c,x+i*4,y,3.9,7,2,tones)
+  block(c,x-1,y-2,5,4,2,tones)
+}
+function arm(c,d,x,y,closed){
+  // Twin arms fold out of the top and bottom trusses. Their pincer
+  // distance follows the lot until both minerals reach the rollers.
+  const elbow=x+10, ey=y+d*9
+  for(const [size,tone] of [[5,ink],[3,gold],[1,light]]){
+    segment(c,-81,-76+20*d,elbow,ey,size,tone)
+    segment(c,elbow,ey,x,y+d*6,size,tone)
+  }
+  for(const [px,py] of [[-81,-76+20*d],[elbow,ey]]){
+    box(c,px,py,6,6,ink)
+    box(c,px,py,4,4,steel)
+    box(c,px,py,2,2,ink)
+  }
+  box(c,x,y+d*6,18,4,ink)
+  box(c,x,y+d*6,16,2,steel)
+  for(const side of [-1,1]){
+    const dx=x+side*(9-2*closed)
+    box(c,dx,y+d*2,3.6,10,ink)
+    box(c,dx,y+d*2,1.8,9,light)
+  }
+}
+function mill(c,line,ticks){
+  c.save()
+  c.translate(-79,-76)
+  c.scale(37/30,37/30)
+  drawBayMill(c,ticks,line.ore[2])
+  c.restore()
+}
+const ease=f=>f<0?0:f>1?1:f*f*(3-2*f)
+function feed(c,line,bin,ticks){
+  const receiving=ticks!==null
+  if(receiving) mill(c,line,ticks)
+  else c.drawImage(line.image,272*4,0,88*4,64*4,-110,-110,88,64)
+  for(const d of [-1,1]){
+    const tones=d<0?line.ore:copper, y=-76+d*10
+    const n=bin?.[d<0?line.input:'copper']||0
+    for(let i=0;i<Math.min(2,n);i++) lot(c,-119+16*i,y,tones)
+    // The simulation reserves this lot at tick zero. The remaining
+    // bin counts above are loose material only, never the reserved pair.
+    if(receiving && ticks<31){
+      const lift=ease((ticks-11)/20)
+      const x=-119+16*n
+      lot(c,x+(-79-x)*lift,y-d*7*lift,tones)
+    }
+    if(receiving && ticks<52){
+      const reach=ease(ticks/9), lift=ease((ticks-11)/20)
+      const pull=ease((ticks-30)/22)
+      const x=-96+(-119+16*n+96)*reach
+      arm(c,d,x+(-79-x)*lift-17*pull,y+d*(4*(1-reach)-7*lift+11*pull),
+        ease((ticks-8)/4)*(1-ease((ticks-27)/5)))
+    }else if(receiving) arm(c,d,-96,y+4*d,0)
   }
 }
 function belt(c,index,time){
@@ -186,7 +241,7 @@ function tray(c,kind,stock,t){
 function deck(line){
   if(line.image) return line.image
   const image=document.createElement('canvas')
-  image.width=272*4
+  image.width=(272+88)*4
   image.height=96*4
   const c=image.getContext('2d')
   c.scale(4,4)
@@ -197,19 +252,17 @@ function deck(line){
   machine(c,-42,'refinery',line.turn)
   machine(c,36,'workshop',line.turn)
   machine(c,111,null,line.turn)
+  // Keep the resting arms and rollers on the same sheet, off to the
+  // right. Active rollers never draw over baked-in teeth.
+  c.translate(246,0)
+  mill(c,line,0)
+  for(const d of [-1,1]) arm(c,d,-96,-76+d*14,0)
   line.image=image
   return image
 }
 
 function freight(c,line,i,x,y){
-  if(i===0){
-    for(const d of [-1,1]){
-      const ore=d<0?line.ore:copper
-      block(c,x-1.5,y+d*3,4,4,1,ore)
-      block(c,x+2,y+d*3,3,3,1,ore)
-      block(c,x,y+d*3-1,3,3,1,ore)
-    }
-  }else if(i===1){
+  if(i===1){
     block(c,x,y-3,8,3.6,1,line.ore)
     block(c,x,y+2.3,7,3.7,1,copper)
     for(const j of [-2,0,2]) box(c,x+j,y+2.3,.8,3.7,copper[0])
@@ -239,22 +292,25 @@ function weld(c,x,y,t){
   }
 }
 export function drawFoundry(c,t,production){
-  for(const {kind,active,stock,progress} of production){
+  for(const {kind,active,stock,progress,ticks=progress*360,bin} of production){
     const line=lines[kind]
     c.save()
     c.rotate(line.turn)
-    c.drawImage(deck(line),-136,-110,272,96)
-    // Ore and refined goods each travel for two seconds. The controller
-    // or motor takes one more second, followed by the assembled tool.
-    const seconds=progress*6
-    const p=seconds<=4?seconds/2:seconds-2
-    for(let i=0;i<belts.length;i++){
-      belt(c,i,active?t:0)
-      if(i<3){
-        const [x,y,u]=belts[i]
-        const f=active?p-i:(i<2?.5:-1)
-        if(f>=0 && f<=1) freight(c,line,i,x+22+(u-x-44)*f,y)
-      }
+    c.drawImage(deck(line),0,0,272*4,96*4,-136,-110,272,96)
+    const p=ticks<=240?ticks/120:ticks/60-2
+    const melting=active && ticks<120
+    feed(c,line,bin,melting?ticks:null)
+    for(let i=1;i<belts.length;i++){
+      const working=active && p>=i && p<i+1
+      belt(c,i,working?t:0)
+      if(i===1){
+        // A spare pair stays on the short output rack until the next
+        // order. A run using these offcuts starts at the rack itself.
+        const reserved=working?1:0
+        const pairs=Math.min(bin?.[line.product]||0,bin?.coil||0)
+        for(let n=0;n<Math.min(2,pairs-reserved);n++) freight(c,line,i,-17+n*10,-89)
+        if(working) freight(c,line,i,-23+59*(p-1),-76)
+      }else if(i===2 && working) freight(c,line,i,36+75*(p-2),-76)
     }
     // Four legs in six seconds. The final leg carries the actual tool
     // into its socket. Only the simulation can mark it as available.
@@ -267,12 +323,12 @@ export function drawFoundry(c,t,production){
         c.drawImage(stamp(kind),-10,-10,20,20)
         c.restore()
       }
-      if(p>.85 && p<1.15) weld(c,-42,-76,t)
+      if(melting && ticks>102) freight(c,line,1,-42+19*ease((ticks-102)/18),-76)
       if(p>1.85 && p<2.15) weld(c,36,-76,t)
       if(p>2.65 && p<3.05) weld(c,111,-76,t)
     }
     const pulse=Math.sin(3*t+line.turn)
-    glow(c,-42,-76,17+pulse*2,'#ff9322')
+    if(melting && ticks>=87) glow(c,-42,-76,19+pulse*2,'#ff9322')
     glow(c,111,-76,9+pulse*2,line.color)
     box(c,111,-76,3,2,'#f2ffff')
     for(const x of [-80,-4,73]){

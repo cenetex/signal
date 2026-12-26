@@ -10,7 +10,8 @@ import { configureGeology, mineralName, mineralColor, lockHint } from './geology
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { runWorks, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
+import { operation } from './factory.mjs';
+import { runWorks, receiveTow, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
 import { createWorld, addPlayer, step, DT, target, hazard, reach, INTAKE, FIT_COST, ensureFrontier, orePrice, SURVEY, FREIGHT_FEE, MAIL_FEE, MAIL_LEGS, postalWorld, express } from './sim.mjs';
@@ -84,6 +85,7 @@ const voyage=()=>cruising()?realm?.voyage:null;
 const aboard=()=>voyage() && voyage().phase!=='waiting';
 const field=()=>cruising()?active(realm):null;
 const helm=()=>field()?.ship??pilot;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 let seeking=false, transfer=null, refit=null;
 const canRefit=()=>ready && cruising() && !transfer && !voyage() && !pilot.respawn &&
   (!field() || realm.ships?.some(s=>s.id===field().ship.id));
@@ -98,7 +100,7 @@ function finishFit(){
     realm.tug.bay.launched=true;
     save();
     if(first && !realm.address && realm.location===0 && dist(pilot,{x:192,y:0})<1 &&
-       !matchMedia('(prefers-reduced-motion: reduce)').matches){
+       !reducedMotion.matches){
       reveal={start:performance.now(),ticks:0};
       $('refit').classList.add('launching');
       release();
@@ -432,7 +434,7 @@ function events(w) {
       const kind={sell:'ore',trade:'ore',link:'build',build:'build',fabrication:'build',mail:'rescue',rescue:'rescue'}[e.type];
       if(kind && e.playerId===id){
         const service=deed(realm,kind);
-        const news=deliver(realm,kind,1,e.mineral||'ferrite');
+        const news=e.type==='sell'?receiveTow(realm,e):deliver(realm,kind,1,e.mineral||'ferrite');
         if(world.geology?.level!==levelOf(realm)) surveyBelt();
         if(!realm.rigFlown && realm.stars[realm.location].rigId) until=0;
         else announce(news||service,2200);
@@ -875,6 +877,8 @@ function guidance() {
     return {goal,verb:field()?'Hold':'Mine',title:'Dock · '+goal.name,
       hint:'Fly to the mint bay. '+(touch.matches?'Tap again':'Press E again')+' to cancel.'};
   }
+  const local=cruising() && realm.stars[realm.location];
+  const work=local?.flow, operationName=operation(work,realm?.clock);
   if(field()){
     const f=field(), ship=f.ship;
     if(f.warning) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
@@ -883,6 +887,7 @@ function guidance() {
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
         return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
+      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text,verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -911,6 +916,11 @@ function guidance() {
       'Hold '+(touch.matches?'Cut':'Space')+' to cut the tow lines.':'Fly within '+REACH+' m of the raiders to intercept.','Cut');
   }
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
+  if(operationName && !cargo && !pilot.beam && dist(pilot,world.stations[0])<235 &&
+     (local.yard?.job?.starter || work.towed)){
+    return choice(null,operationName,work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
+      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers','Mine');
+  }
   if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
     const rig=dock(realm);
     return choice(rig,'Refinery online',inReach(pilot,rig)?(touch.matches?'Tap Dock to take command':'E · Take command'):'Fly into the refinery ring','Mine');
@@ -1389,6 +1399,18 @@ function frame(now) {
     view.clock=realm.clock;
     view.due=realm.dragon.due-realm.turn;
   }
+  // Bring the working deck into frame only while watching a handoff.
+  // Free flight, manual thrust and distant automated loads keep their camera.
+  const watching=!reducedMotion.matches && !v && !f && !refit && !pilot.tow && !subject && !pilot.thrust &&
+    (view.flow?.towed || view.star?.yard?.job?.starter && view.flow?.input) &&
+    dist(pilot,world.stations[0])<130 && Math.hypot(pilot.vx,pilot.vy)<85;
+  camera.watch=(camera.watch||0)+((watching?1:0)-(camera.watch||0))*(1-Math.exp(-elapsed*5));
+  if(!f && !v && !refit && camera.watch>.001){
+    const focus=camera.watch;
+    view.x+=(-12-view.x)*focus;
+    view.y+=(20-view.y)*focus;
+    view.zoom+=(Math.max(view.zoom,Math.min(w/310,h/245))-view.zoom)*focus;
+  }
   if(berth){
     view.x+=(v.x-view.x)*zoomOut;
     view.y+=(v.y+42-view.y)*zoomOut;
@@ -1412,7 +1434,8 @@ function frame(now) {
   refit?.frame(view);
   if(reveal){
     const t=clamp((now-reveal.start)/2200,0,1);
-    const steps=Math.floor(t*132);
+    // Start the grab once the hoppers have emerged from behind the editor.
+    const steps=Math.floor(Math.max(0,t-.38)*132);
     runBay(bay,steps-reveal.ticks);
     reveal.ticks=steps;
     const u=clamp((t-.08)/.67,0,1);

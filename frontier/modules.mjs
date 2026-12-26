@@ -118,6 +118,11 @@ export function commitLayout(g,layout,target=null,append=false){
       // An archived region is cached by identity when saving.
       if(g.archive?.[''] && hull) g.archive['']={...g.archive['']}
     }
+    // Dismantling a machine returns the reserved load exactly once.
+    if(s.flow?.input){
+      if(s.flow.input==='plate') unload(g,s,'plate',2)
+      else (s.infeed??=[]).unshift({input:s.flow.input,source:s.flow.source})
+    }
     delete s.flow
   }
   const fields=[...(g.helms||[]),...Object.values(s.hangars||{})]

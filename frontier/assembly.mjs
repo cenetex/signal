@@ -1,5 +1,7 @@
 // A deck is a set of edge-connected units. Project each solid once, then
 // stamp it into the same plan in the editor, the slipway and free flight.
+import { factoryLine } from './factory.mjs'
+import { drawMachines } from './machines.mjs'
 import { model, project } from './cel.mjs'
 import { hexPoint, adjacent } from './hex.mjs'
 
@@ -357,7 +359,7 @@ export function assembly(layout,color='#83eee3'){
     collar(c,x,y,Math.atan2(b.y-a.y,b.x-a.x),color)
     links.push({x,y})
   }
-  const result={image:c.canvas,w,h,drives,decks,lights,links,cells,hub:cells.find(p=>p.kind==='hub')}
+  const result={image:c.canvas,w,h,drives,decks,lights,links,cells,line:layout.some(p=>p.kind==='refinery')?factoryLine(layout):null,hub:cells.find(p=>p.kind==='hub')}
   if(plans.size>=9) plans.delete(plans.keys().next().value)
   plans.set(key,result)
   return result
@@ -399,8 +401,24 @@ function runningLights(c,plan,t){
   }
 }
 
-// Freight follows the same joints as the simulation. A refit can remove
-// the active link before this transfer ends.
+// Match the position and radius at tractor release in world coordinates.
+// At captain scale the ship has its own local hopper, not a tug-scale pose.
+function machinery(c,plan,layout,camera,scale){
+  if(!camera) return
+  let flow=camera.flow
+  if(flow?.source){
+    const a=flow.source
+    const drill=a.drill && plan.cells.find(p=>p.kind==='drill')
+    let source
+    if(drill) source={x:drill.x+7,y:drill.y+4,r:4}
+    else if(scale && a.id) source={...a,x:a.x/scale+(plan.hub?.x||0),y:a.y/scale+(plan.hub?.y||0),r:a.r/scale}
+    flow={...flow,source}
+  }
+  drawMachines(c,plan,layout,{flow,clock:camera.clock,line:plan.line})
+  if(flow && !flow.input) freight(c,plan,layout,camera)
+}
+
+// Old saves contain an already-credited shipment in transit.
 function freight(c,plan,layout,{flow,clock}){
   if(!(clock>=flow.start && clock<flow.end)) return
   const path=flow.path || [flow.from,flow.to]
@@ -444,7 +462,7 @@ export function drawAssembly(c,layout,width,color,ship,t=0,camera){
   }
   c.drawImage(image,-w/2,-h/2,w,h)
   if(ship) runningLights(c,plan,t)
-  if(camera?.flow) freight(c,plan,layout,camera)
+  machinery(c,plan,layout,camera)
   if(ship && decks.length){
     const cols=Math.ceil(Math.sqrt(ship.capacity*2/decks.length))
     const rows=Math.ceil(ship.capacity/cols/decks.length)
@@ -471,6 +489,6 @@ export function drawStation(c,layout,span,color,t=0,camera){
   c.translate(-x,-y)
   c.drawImage(image,-w/2,-h/2,w,h)
   runningLights(c,plan,t)
-  if(camera?.flow) freight(c,plan,layout,camera)
+  machinery(c,plan,layout,camera,scale)
   c.restore()
 }

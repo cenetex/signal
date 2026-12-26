@@ -1,4 +1,4 @@
-import { stepFactory, factoryStatus } from './factory.mjs'
+import { stepFactory, factoryStatus, feed, receiveLot } from './factory.mjs'
 import { count, stationPlan } from './station.mjs'
 import { advanceYards, deposit, unload, inventory, supplyYard, startProject, finishYard, shortage, craft, producePart } from './yards.mjs'
 import { clearance, serve } from './descent.mjs'
@@ -113,6 +113,19 @@ export function deliver(g,kind,amount=1,key='ferrite'){
   return supplyYard(g,kind,amount,key,launch(g))
 }
 
+// The flight deck hands off the actual tow, including its position.
+// Gas and gems need no crushing. Unsettled ports have no powered intake.
+export function receiveTow(g,event){
+  const s=g.stars[g.location], key=event.mineral
+  if(!s.pop || !refined[key]) return deliver(g,'ore',1,key)
+  if(!levelOf(g) && !g.location && !g.address) startProject(g,1)
+  inventory(g,s)
+  if(!receiveLot(s,key,{...event.source,towed:true,arrived:g.clock}))
+    return 'Hopper full · Load in reserve'
+  runWorks(g)
+  return ''
+}
+
 export function resolveWork(g,p,work){
   if(work.missedId) return miss(g,work.missedId)
   const s=g.stars[g.location]
@@ -165,15 +178,19 @@ export function runWorks(g){
       rock.ore??=Math.max(3,Math.floor(rock.r/8))
       const drills=ship.modules.filter(k=>k==='drill').length
       if(rock.ore && g.clock>=(field.nextCut??0)){
-        if(deposit(g,s,'ferrite')) rock.ore--
+        if(feed(s,'ferrite',{drill:true})) rock.ore--
         field.nextCut=g.clock+Math.ceil(360/drills)
       }
     }
   }
-  if(!s.yard || s.yard.job || g.clock%10) return
+  if(!s.yard || (!s.infeed?.length && !s.flow && g.clock%10)) return
+  if(g.clock<s.flow?.end) return
   inventory(g,s)
   // A fitted mobile line takes precedence over the local works.
   const mobile=ship?.modules?.includes('workshop') && !factoryStatus(ship.layout)
   const layout=mobile||ship?.rig?ship.layout:stationPlan(s)
-  return stepFactory(s,layout,g.clock)
+  return stepFactory(s,layout,g.clock,flow=>{
+    if(s.yard.job && (!s.yard.job.starter || flow.kind==='frame'))
+      supplyYard(g,'build',1,flow.kind,launch(g))
+  })
 }

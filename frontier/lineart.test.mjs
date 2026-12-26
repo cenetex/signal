@@ -6,10 +6,11 @@ import { drawLine, lineShip } from './lineart.mjs'
 
 test('all freight routes return to the press and avoid earlier stations',()=>{
   const w=createWorld()
+  const {origin}=w.line
   delete w.line
   assert.equal(lineShip(w),null)
   for(let target=1;target<w.stations.length;target++){
-    const l=w.line={origin:{x:192,y:0},phase:'assembly',progress:0,target}
+    const l=w.line={origin,phase:'assembly',progress:0,target}
     const berth=lineShip(w)
     for(let step=0;step<=40;step++){
       Object.assign(l,{phase:'outbound',progress:step/40})

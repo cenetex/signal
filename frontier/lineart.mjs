@@ -1,4 +1,4 @@
-// The constructor loads above the frame press. Keep the approach between
+// The constructor loads beside the crusher. Keep the approach between
 // the tool cradles clear for pilots and the first ferrite seam.
 import { stamp } from './assembly.mjs'
 import { mineralColor } from './geology.mjs'
@@ -8,10 +8,10 @@ const clamp=p=>Math.max(0,Math.min(1,p))
 const ease=p=>p*p*(3-2*p)
 
 function lane(origin,site,id){
-  const x=origin.x+36, y=origin.y-127
+  const {x,y}=origin
   const a=Math.atan2(site.y-y,site.x-x)
   // The last hop arches past Cinder instead of flying through its dock.
-  const bend=id===3?-185:0
+  const bend=id===3?115:id===1?150:0
   return {x,y,dx:site.x-x-72*Math.cos(a),dy:site.y-y-72*Math.sin(a),bend}
 }
 
@@ -57,7 +57,7 @@ function beacon(c,d,t,live){
 function dock(c,o,active){
   const color=active?amber:mint
   c.save()
-  c.translate(o.x+36,o.y-127)
+  c.translate(o.x,o.y)
   box(c,0,16,50,6,ink)
   box(c,0,15,48,2,'#59728b')
   for(const d of [-1,1]){

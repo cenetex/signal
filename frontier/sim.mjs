@@ -54,7 +54,7 @@ export function ensureFrontier(w,industrial=false) {
   // stock in old solo campaigns was already credited to their yard.
   if(!w.line && w.stations.length===4 && (w.need || industrial)){
     const legacy=w.rocks.filter(r=>r.kind==='coil')
-    w.line={origin:{x:192,y:0},target:Math.min(3,w.stage+1),phase:'waiting',progress:0,loads:0,ticks:0,industrial}
+    w.line={origin:{x:-108,y:106},target:Math.min(3,w.stage+1),phase:'waiting',progress:0,loads:0,ticks:0,industrial}
     if(legacy.length){
       const pilot=w.players.find(p=>legacy.some(r=>r.id===p.tow)) || w.players[0]
       for(const ship of [...w.players,...w.npcs]) if(legacy.some(r=>r.id===ship.tow)) ship.tow=null
@@ -62,7 +62,11 @@ export function ensureFrontier(w,industrial=false) {
       if(w.need && pilot) queueMine(w,pilot)
     }
   }
-  if(industrial && w.line) w.line.industrial=true
+  if(w.line){
+    // The freighter's berth now sits one crane reach below the crusher.
+    if(w.line.origin.x===192) w.line.origin={x:-108,y:106}
+    if(industrial) w.line.industrial=true
+  }
   w.history ??= []
   w.chronicleVersion ??= 0
   w.sites ??= [
@@ -582,7 +586,9 @@ function handoff(w, p) {
   p.tow = null
   p.credits += 12
   w.delivered++
-  event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1, { mineral:item.mineral||'ferrite' })
+  const {id,x,y,r,angle}=item
+  event(w, 'sell', home, p.name + ' delivered '+(item.mineral||'ferrite')+'  +12', p, 0, 1,
+    { mineral:item.mineral||'ferrite', source:{id,x:x-home.x,y:y-home.y,r,angle} })
   // The shared sector runs on pooled ore. Campaigns use physical stock
   // in Prospect's yard, so a sale can never also fund a free installation.
   if(w.need && !w.line?.industrial){
@@ -614,7 +620,7 @@ function buildMine(l){
 
 // The industrial clock also ticks at the refinery helm. The network
 // server advances its simpler shared orders from step() instead.
-export function advanceFreight(w,yard,unload){
+export function advanceFreight(w,yard,unload,infeed){
   const l=w.line
   if(!l) return
   if(l.phase==='waiting'){
@@ -624,7 +630,7 @@ export function advanceFreight(w,yard,unload){
     for(let i=0;i<w.stage;i++){
       const n=1+((l.last||0)+i)%w.stage
       const key=exportsBySite[n]
-      if(yard[key]>=24) continue
+      if(yard[key]+(infeed?.filter(lot=>lot.input===key).length||0)>=24) continue
       l.target=n
       l.freight=key
       startLeg(l,'outbound',120+n*60)

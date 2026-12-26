@@ -290,7 +290,7 @@ function station(c, s, home, now, camera) {
   arc(c,color+'77',0.75,intake);
   c.setLineDash([]);
   c.scale(s.r/60,s.r/60);
-  if(home && layout?.length) drawStation(c,layout,rig?336:176,color,now,rig?camera:null);
+  if(home && layout?.length) drawStation(c,layout,rig?336:176,color,now,camera);
   else {
     miniature(c,'ring'+home+s.online,v=>ring(v,home,s.online),152,4,home?-0.28:0.32,24);
     // Leave the throat clear for a tow. Relays light up six outer pods.
@@ -915,12 +915,29 @@ export function paint(ctx, world, player, camera, now) {
   signal(ctx,world,now);
   drawLine(ctx,world,now);
   for (const s of world.stations) if (visible(s,s===home && camera.dock?.rig?175:125)) station(ctx,s,s===home,now,camera);
+  for(const lot of camera.star?.infeed||[]){
+    if(lot.source?.id && visible(lot.source,40))
+      cargo(ctx,{...lot.source,kind:'ore',mineral:lot.input,hp:1,maxHp:1},now);
+  }
   for (const s of world.sites ?? []) if (visible(s)) salvage(ctx,s,now);
   if(camera.bay && visible({x:192,y:0},155)){
     ctx.save();
     ctx.translate(192,0);
     drawFoundry(ctx,now,camera.bay.lines);
     ctx.restore();
+  }
+  // Let the tractor fade as the claw takes the strain. A queued lot
+  // belongs to the dock and must never pull a departing ship back.
+  const f=camera.flow;
+  if(f?.source?.towed && f.source.arrived===f.start && !player.tow && !player.beam &&
+      !player.respawn && camera.clock<f.grabEnd && !v){
+    const phase=(camera.clock-f.start)/(f.grabEnd-f.start);
+    if(phase<.45){
+      ctx.save();
+      ctx.globalAlpha*=Math.min(1,(.45-phase)*9);
+      cable(ctx,player,f.source,now);
+      ctx.restore();
+    }
   }
   for (const ship of ships) {
     const id = ship.tow || ship.beam;
