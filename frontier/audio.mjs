@@ -45,6 +45,10 @@ export function radio() {
       tone(155, 31, e.type === 'death' ? .94 : .24, .12 + .38 * (e.power || .3),
         0, 'triangle', .8 * Math.cos(e.angle || 0));
     }
+    if (e.type === 'snap') {
+      tone(170, 52, .12, .34, 0, 'triangle');
+      tone(920, 410, .065, .08, .045);
+    }
     if (e.type === 'break') tone(620, 42, .38, .31, 0, 'triangle');
     if (e.type === 'tow') tone(280, 540, .17, .23);
     if (e.type === 'throw') tone(410, 85, .25, .2);

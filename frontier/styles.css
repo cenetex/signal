@@ -246,3 +246,41 @@ button:disabled{opacity:.55;cursor:default}
   #fitStatus{margin:4px 0 6px}
   #finishFit{top:8px}
 }
+
+/* The first two parts sit in the same tray used for every later build. */
+#refit [hidden]{display:none}
+#bayTitle{position:absolute;top:max(5vh,env(safe-area-inset-top));text-align:center;width:100%;padding:0 16px;text-shadow:0 2px 9px #030915}
+#bayTitle h1{font-size:clamp(32px,4vw,52px)}
+#bayTitle span{color:#c2d8e9;font-size:clamp(12px,1.15vw,15px)}
+#undoFit{position:absolute;right:var(--pad);top:18px;z-index:1}
+#refit.kit{transition:opacity .43s ease}
+#refit.launching{opacity:0}
+#refit.launching button{pointer-events:none}
+#refit.kit #partDetail{font:bold 11px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+#refit.kit #tray{bottom:max(4vh,env(safe-area-inset-bottom))}
+#refit.kit #parts b{font:700 13px var(--mono);color:var(--ice)}
+#refit.kit #parts button:focus:not(:focus-visible){outline:0}
+#refit.kit #joints button:enabled:hover canvas{opacity:.64}
+#refit.kit #fitStatus{margin:8px 0 16px;font-size:13px;line-height:1.5}
+#refit.kit #parts{margin:auto;width:max-content;max-width:100%}
+#refit.kit #parts button{width:auto;height:60px;gap:6px;padding:6px 12px 6px 6px;letter-spacing:0}
+#refit.kit #parts button:disabled{color:var(--ice);opacity:.65}
+@media(max-width:600px){
+  #bayTitle{top:max(50px,env(safe-area-inset-top))}
+  #undoFit{top:8px;min-height:34px}
+  #refit.kit #tray{bottom:max(16px,env(safe-area-inset-bottom))}
+}
+@media(max-height:500px){
+  #bayTitle{top:7px}
+  #bayTitle h1{font-size:24px;margin-bottom:3px}
+  #refit.kit #partDetail{display:none}
+  #refit.kit #tray{bottom:6px}
+  #refit.kit #launchTug{min-height:34px;margin-top:5px}
+}
+#launchTug{margin:14px auto 0;padding:0 30px;min-height:48px;font:bold 15px var(--mono);background:var(--ice);color:var(--ink)}
+#launchTug:hover{background:#ddfff4}
+@media(max-width:420px),(max-height:500px){
+  #refit.kit #parts button{height:46px;padding:3px 6px;gap:3px;font-size:11px}
+  #refit.kit #fitStatus{font-size:12px;margin:4px 0 8px}
+}
+#trackPart{margin:0 auto 10px;background:#112d36;border-color:var(--ice);color:var(--ice)}

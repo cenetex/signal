@@ -169,10 +169,11 @@ function claimed(w, rock) {
   return w.players.some(p => p.tow === rock.id) || w.npcs.some(n => n.tow === rock.id)
 }
 
-export function target(w, p) {
+export function target(w, p, mineral='', range=reach(p)) {
   if (p.respawn || p.tow) return null
-  let best = null, range = reach(p)
+  let best = null
   for (const rock of w.rocks) {
+    if (mineral && rock.mineral!==mineral) continue
     const d = distance(rock, p)
     if (d > range || rock.flight || claimed(w, rock)) continue
     range = d
@@ -213,7 +214,7 @@ function release(w, p, item) {
   event(w, 'throw', item, ore ? mineralName(item)+' away' : item.kind === 'mail' ? 'Letter released' : item.kind === 'frame' ? 'Frame released' : 'Relay coil released', p, p.angle)
 }
 
-function tool(w, p, down) {
+function tool(w, p, down, mineral) {
   const tap = down && !p.pressed
   p.pressed = down
   if (!down) p.beam = null
@@ -223,12 +224,17 @@ function tool(w, p, down) {
   }
   // Continuing to hold after launch or handoff must not fire a second tool.
   if (!tap && !p.beam) return
-  const item = p.beam ? cargo(w, p.beam) : target(w, p)
+  const item = p.beam ? cargo(w, p.beam) : target(w, p, mineral)
   if (!item || distance(item, p) > reach(p)) {
     p.beam = null
     return
   }
-  if (item.kind !== 'rock') return latch(w, p, item)
+  // Crew, mail flights and older saves have integrated tools.
+  if (item.kind !== 'rock') {
+    if (p.handling?.tractor !== false) latch(w, p, item)
+    return
+  }
+  if (p.handling?.laser === false) { p.beam = null; return }
   const locked = lockHint(w,item,p)
   if (locked) {
     p.beam = null
@@ -241,7 +247,8 @@ function tool(w, p, down) {
   item.hp -= (0.45 + p.signal * 0.55) * (p.handling?.cutter ? 2 : 1)
   if (item.hp <= 0) {
     split(w, item, p)
-    latch(w, p, w.rocks.at(-2))
+    p.beam = null
+    if (p.handling?.tractor !== false) latch(w, p, w.rocks.at(-2))
   }
 }
 
@@ -733,7 +740,7 @@ export function step(w, inputs = {}) {
       refit(w, p, input.fit)
       fly(w, p, input)
       survey(w, p)
-      tool(w, p, Boolean(input.action))
+      tool(w, p, Boolean(input.action), p.handling && input.mineral)
     }
   }
   for (const a of w.rocks) drift(w, a)

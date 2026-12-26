@@ -50,12 +50,19 @@
   </div>
 </div>
 <div id="refit" hidden>
+  <div id="bayTitle" hidden>
+    <h1>Build your ship</h1>
+    <span>Choose a part, then tap a + on your control pod.</span>
+  </div>
+  <button id="undoFit" hidden>Undo</button>
   <button id="finishFit">Done</button>
   <div id="joints" role="group" aria-label="Open hex joints"></div>
   <div id="tray">
     <strong id="partDetail"></strong>
     <span id="fitStatus" role="status"></span>
+    <button id="trackPart" hidden></button>
     <div id="parts" role="group" aria-label="Ship components"></div>
+    <button id="launchTug" hidden>Launch tug</button>
   </div>
 </div>
 <dialog id="starmap" aria-label="Star map"></dialog>
@@ -89,7 +96,7 @@
   </section>
   <button id="chapter" class="contract"><b></b><span></span></button>
   <h2 id="briefing">Bring the corridor back.</h2>
-  <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
+  <p id="intro">Fit the mining laser and tractor on your control pod with <b>B</b>. Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
   <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
   <p>In solo flight, <b>E</b> targets the next ship. Fly into its lit bay to take command. <b>Q</b> undocks the smaller craft. Brake near rock to anchor. Thrust releases the line. Tap your ship or press <b>B</b> to snap on a part. Each placement spends stock immediately. Use the map for full redesigns.</p>
   <p>Press X for the star map. Book a carrier, then press Space near the port to board. At a hostile drop, aim left or right with A or D. Hold Space to fire. The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>

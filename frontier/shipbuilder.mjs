@@ -1,10 +1,11 @@
+import { isTool } from './parts.mjs';
 import { hexPoint, adjacent } from './hex.mjs';
 import { stationPlan } from './station.mjs';
 import { blueprint, components, tugComponents, stationComponents, assess } from './modules.mjs';
 import { stamp } from './assembly.mjs';
 
 const tones={
-  bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
+  laser:'#ffab56',tractor:'#89ffe5',bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
   reactor:'#eb99ec',anchor:'#b6c5d7',hub:'#8cecd0',drill:'#ffc680',slipway:'#85cfff',workshop:'#ff9774',
   drive:'#85cfff','drive+':'#daafff',mining:'#ffc680',cargo:'#b9df94',
   refinery:'#ff9774',battery:'#ff90a1'
@@ -24,7 +25,7 @@ const button=(label,onclick)=>Object.assign(el('button','',label),{type:'button'
 export function openBuilder(map,realm,order,commit){
   const station=order==='station', tug=order==='tug', building=order && !station && !tug;
   const anchor=station?'hub':'bridge';
-  const parts=station?stationComponents:tug?tugComponents:components;
+  const parts=station?stationComponents:tug?tugComponents.filter(p=>realm.tug.bay||!isTool(p.kind)):components;
   const byKind=new Map(parts.map(c=>[c.kind,c]));
   const subject=station?realm.stars[realm.location]:tug?realm.tug:order||realm.helms.at(-1).ship;
   const start=structuredClone(station?(realm.helms?.at(-1)?.ship.rig?realm.helms.at(-1).ship.layout:stationPlan(subject)):tug?subject.layout:blueprint(subject));
@@ -86,7 +87,7 @@ export function openBuilder(map,realm,order,commit){
     choice.dataset.fit=kind;
     choice.style.setProperty('--tone',tones[kind]);
     choice.prepend(icon(kind));
-    choice.title=benefit+' · '+price(cost);
+    choice.title=benefit+' · '+(price(cost)||'Starter kit');
     palette.append(choice);
   }
   // Seven columns plus the half-cell stagger. Five rows span four full
@@ -142,7 +143,7 @@ export function openBuilder(map,realm,order,commit){
     clear.disabled=layout.length===1;
     undo.disabled=!history.length;
     hint.replaceChildren(el('b','clear',part.name+' · '),document.createTextNode(moving?
-      'Tap + to move':part.benefit+' · '+price(part.cost)));
+      'Tap + to move':part.benefit+' · '+(price(part.cost)||'Starter kit')));
     const flight=[['Thrust',thrust+'%'],['Turn',turn+'%']];
     const readings=station?[['Drills',drills],...flight]:
       tug?flight:[['Berths',capacity],...flight];
