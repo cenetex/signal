@@ -96,6 +96,19 @@ class WorkflowContractTests(unittest.TestCase):
                 failures = self.failures(workflow="deploy-fly.yml", before=before, after=after)
                 self.assertTrue(any("deployed play check" in failure for failure in failures), failures)
 
+    def test_drafts_cannot_replace_ready_checks(self) -> None:
+        for before, after, error in (
+            (", ready_for_review]", "]", "transition to ready"),
+            ("synchronize, ", "", "transition to ready"),
+            ("reopened, ", "", "transition to ready"),
+            ("if: github.event.pull_request.draft != true", "if: false", "defer classification"),
+            ("if: always() && github.event.pull_request.draft != true", "if: always()", "aggregate on non-drafts"),
+            ("'Draft (awaiting review)'", "'ci-required'", "advertise ci-required"),
+        ):
+            with self.subTest(before=before):
+                failures = self.failures(workflow="ci.yml", before=before, after=after)
+                self.assertTrue(any(error in item for item in failures), failures)
+
     def test_pr_path_filter_cannot_suppress_required_check(self) -> None:
         failures = self.failures(
             workflow="ci.yml",

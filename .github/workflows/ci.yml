@@ -4,6 +4,7 @@ on:
   # Intentionally unfiltered. The classify job is the single source of truth
   # for path-aware work, so a new path can never suppress the required check.
   pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,7 @@ env:
 jobs:
   classify:
     name: Classify changed paths
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       policy: ${{ steps.paths.outputs.policy }}
@@ -446,8 +448,8 @@ jobs:
       scenario_set: fast
 
   ci-required:
-    name: ci-required
-    if: always()
+    name: ${{ github.event.pull_request.draft && 'Draft (awaiting review)' || 'ci-required' }}
+    if: always() && github.event.pull_request.draft != true
     needs:
       - classify
       - policy
