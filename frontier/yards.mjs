@@ -317,6 +317,7 @@ export function commission(g,s,p,owner=g.faction){
     layout,modules:layout.map(p=>p.kind)}
   if(p.rig){
     ship.rig=true
+    ship.sortersInstalled=true
     s.rigId=ship.id
   }
   ships.push(ship)

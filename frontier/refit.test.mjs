@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { attach, fittingSite } from './refit.mjs'
 import { universe } from './scales.mjs'
 import { commission, inventory } from './yards.mjs'
-import { dock, latch, undock } from './descent.mjs'
-import { deliver } from './economy.mjs'
+import { dock, latch, undock, registerFleet } from './descent.mjs'
+import { deliver, runWorks } from './economy.mjs'
 import { decodeRealm, encodeRealm } from './storage.mjs'
 import { commitLayout } from './modules.mjs'
 
@@ -50,4 +50,35 @@ test('one in-flight addition preserves freight and motion without allowing remot
   assert.equal(inventory(g).motor,0)
   assert.deepEqual(f.ship.layout,g.ships[0].layout)
   assert.deepEqual([f.ship.vx,f.ship.x,f.cargo],[123,1600,2])
+})
+
+test('a legacy rig gets one iron sorter, then extends the line without changing a running batch',()=>{
+  const g=universe()
+  deliver(g,'ore')
+  const hull=g.ships[0], s=g.stars[0]
+  hull.layout=hull.layout.filter(p=>p.kind!=='sorter')
+  delete hull.sortersInstalled
+  registerFleet(g)
+  registerFleet(g)
+  assert.equal(hull.modules.filter(k=>k==='sorter').length,1)
+  assert.ok(latch(g,dock(g)))
+  const batch=runWorks(g)
+  assert.equal(batch.filters.length,1)
+  inventory(g).frame=2
+  const add=(x,y)=>attach(g,fittingSite(g),'sorter',x,y)
+  assert.match(add(2,0),/Connect sorters/)
+  assert.equal(add(-1,2),'')
+  assert.equal(add(0,2),'')
+  assert.match(add(1,2),/All three/)
+  assert.equal(inventory(g).frame,0)
+  assert.equal(s.flow,batch)
+  assert.equal(s.flow.filters.length,1)
+  const copy=decodeRealm(encodeRealm(g))
+  assert.equal(fittingSite(copy).layout.filter(p=>p.kind==='sorter').length,3)
+  assert.equal(copy.stars[0].flow.filters.length,1)
+  copy.clock=batch.end
+  runWorks(copy)
+  assert.deepEqual(copy.stars[0].grit,{ferrite:0})
+  copy.clock+=400
+  assert.equal(runWorks(copy).filters.length,3)
 })

@@ -1,3 +1,4 @@
+import { factoryLine } from './factory.mjs'
 import { constructionBay } from './bay.mjs'
 import { hexPoint, adjacent } from './hex.mjs'
 // All coordinates are local to the bridge. The bow points right.
@@ -8,6 +9,7 @@ export const components=[
   {kind:'hangar',name:'Hangar',benefit:'+48 berths',cost:{frame:1,motor:1,controller:1},mass:.36},
   {kind:'mining',name:'Mining drones',benefit:'+1 local lot per watch',cost:{controller:1},mass:.06},
   {kind:'cargo',name:'Cargo racks',benefit:'+2 lots per load',cost:{frame:1},mass:.12},
+  {kind:'sorter',name:'Ore sorter',benefit:'Iron → silica → copper',cost:{frame:1},mass:.09},
   {kind:'refinery',name:'Smelter',benefit:'Ore → ingots',cost:{motor:1},mass:.18},
   {kind:'battery',name:'Twin battery',benefit:'Double fire · 440 m',cost:{motor:1,controller:1},mass:.09},
   {kind:'reactor',name:'Reactor',benefit:'Power the line',cost:{motor:1,controller:1},mass:.22},
@@ -37,7 +39,7 @@ export const controlPod=()=>({name:'Tug',level:0,bay:constructionBay(),layout:[{
 export const missingTools=layout=>starterTools.filter(t=>!layout.some(p=>p.kind===t.kind))
 export const isTool=kind=>starterTools.some(t=>t.kind===kind)
 const byKind=new Map([...components,...stationComponents,...starterTools].map(o=>[o.kind,o]))
-const repeat=new Set(['frame','drive','hangar','cargo'])
+const repeat=new Set(['frame','drive','hangar','cargo','sorter'])
 export const copyLayout=parts=>parts.map(({kind,x,y})=>({kind,x,y}))
 
 // The starter wreck doubles as a quick build. Legacy extensions already
@@ -69,6 +71,7 @@ export function checkLayout(layout,target=false){
     if(kinds.has(kind) && !repeat.has(kind) && (!station||kind===anchor))
       return 'One '+catalogue.find(p=>p.kind===kind).name+' per ship'
     counts[kind]=(counts[kind]||0)+1
+    if(kind==='sorter' && counts[kind]>3) return 'All three filters fitted'
     if((kind==='hangar'||station&&kind!=='frame') && counts[kind]>4) return 'Maximum four '+kind+'s'
     kinds.add(kind)
     grid.add(x+10*y)
@@ -83,6 +86,7 @@ export function checkLayout(layout,target=false){
   if(tug) return ''
   if(!kinds.has('drive')) return 'Add a drive'
   if(!counts.hangar) return 'Add a hangar'
+  if(counts.sorter) return factoryLine(layout).reason
   return ''
 }
 
@@ -96,7 +100,7 @@ export function billOf(layout,level,previous=[]){
   for(const [kind,n] of delta){
     if(isTool(kind)) continue
     if(n<0){
-      const key=kind==='mining'?'wafer':['frame','cargo','hangar','slipway','drill'].includes(kind)?'plate':'coil'
+      const key=kind==='mining'?'wafer':['frame','cargo','hangar','slipway','drill','sorter'].includes(kind)?'plate':'coil'
       salvage[key]=(salvage[key]||0)-n
       continue
     }

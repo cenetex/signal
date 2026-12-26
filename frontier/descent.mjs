@@ -1,6 +1,6 @@
 import { rank, migrateName } from './classes.mjs'
 import { hullProgress, inventory, shortage } from './yards.mjs'
-import { stationPlan, restoreDistrict } from './station.mjs'
+import { stationPlan, restoreDistrict, retrofitFilter } from './station.mjs'
 import { blueprint, controlPod } from './parts.mjs'
 import { levelOf } from './materials.mjs'
 import { foundation } from './ports.mjs'
@@ -30,9 +30,21 @@ export function registerFleet(g){
     ships.push({id:'legacy-'+n,level:n,name:ship?.name??local.name+' '+rank(n),
       capacity:ship?.capacity??48,color:g.empires[g.faction].color,owner:g.faction})
   }
+  for(const s of g.stars){
+    if(s.yard) inventory(g,s)
+    restoreDistrict(s)
+    if(!s.sortersInstalled){
+      retrofitFilter(s.station)
+      s.sortersInstalled=true
+    }
+  }
   for(const ship of g.ships||[]){
     migrateName(ship)
     ship.layout??=blueprint(ship)
+    if(ship.rig && !ship.sortersInstalled){
+      retrofitFilter(ship.layout)
+      ship.sortersInstalled=true
+    }
     ship.modules=ship.layout.map(t=>t.kind)
   }
   for(const {ship} of old){
@@ -42,10 +54,6 @@ export function registerFleet(g){
   }
   migrateName(g.voyage)
   if(g.voyage?.owned) g.voyage.layout??=g.ships?.find(h=>h.id===g.voyage.owned)?.layout
-  for(const s of g.stars){
-    if(s.yard) inventory(g,s)
-    restoreDistrict(s)
-  }
   // Preserve prior flight service as labour. No old counters create minerals.
   if(oldProject?.level && !oldProject.industrial){
     const y=inventory(g)

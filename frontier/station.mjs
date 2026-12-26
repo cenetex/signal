@@ -1,3 +1,4 @@
+import { factoryLine } from './factory.mjs'
 import { adjacent } from './hex.mjs'
 
 // All settled ports, including old saves, begin with a working district.
@@ -11,7 +12,8 @@ const district=Object.freeze([
   {x:-2,y:1,kind:'hangar'},
   {x:-1,y:-1,kind:'reactor'},
   {x:-2,y:-1,kind:'anchor'},
-  {x:-2,y:0,kind:'drive'}
+  {x:-2,y:0,kind:'drive'},
+  {x:-2,y:2,kind:'sorter'}
 ].map(Object.freeze))
 
 export function stationPlan(s){
@@ -31,7 +33,7 @@ export function restoreDistrict(s){
   for(let y=-2;y<=2;y++) for(let x=-3;x<=3;x++){
     if(!layout.some(p=>p.x===x && p.y===y)) cells.push({x,y})
   }
-  for(const part of district.slice(4)){
+  for(const part of district.slice(4,-1)){
     if(layout.some(p=>p.kind===part.kind)) continue
     const source=part.kind==='refinery'?'workshop':part.kind==='hangar'?'refinery':''
     const candidates=cells.filter(c=>layout.some(p=>(!source||p.kind===source) && adjacent(c,p)))
@@ -39,5 +41,19 @@ export function restoreDistrict(s){
     if(!cell) continue
     layout.push({...cell,kind:part.kind})
     cells.splice(cells.indexOf(cell),1)
+  }
+}
+
+// Retrofit a single iron gate on pre-sorter rigs. Never displace an
+// existing component. A player can remove it after the initial repair.
+export function retrofitFilter(layout){
+  if(!layout || layout.some(p=>p.kind==='sorter')) return
+  const intake=factoryLine(layout).intake?.[0]
+  if(!intake) return
+  for(const y of [2,1,0,-1,-2]) for(let x=-3;x<=3;x++){
+    if(adjacent(intake,{x,y}) && !layout.some(p=>p.x===x && p.y===y)){
+      layout.push({x,y,kind:'sorter'})
+      return
+    }
   }
 }

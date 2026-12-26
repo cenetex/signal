@@ -10,7 +10,7 @@ import { configureGeology, mineralName, mineralColor, lockHint } from './geology
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { operation } from './factory.mjs';
+import { operation, sortHint, filterNames, filterOrder } from './factory.mjs';
 import { runWorks, receiveTow, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
@@ -879,15 +879,26 @@ function guidance() {
   }
   const local=cruising() && realm.stars[realm.location];
   const work=local?.flow, operationName=operation(work,realm?.clock);
+  const filterHint=sortHint(work,realm?.clock);
   if(field()){
     const f=field(), ship=f.ship;
-    if(f.warning) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
+    // While moored, put the impact countdown in the amber transmission
+    // line so it never hides the press or a newly affordable filter.
+    if(f.warning && !ship.anchored) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
     if(ship.anchored) {
       const y=realm.stars[realm.location].yard, rock=f.rocks.find(r=>r.id===f.anchorRock?.id);
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
         return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
-      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text,verb:'Hold'};
+      if(ship.rig && frames && realm.tug.refitted){
+        const gates=ship.modules.filter(k=>k==='sorter').length;
+        if(gates<3) return {goal:null,title:'Fit the '+filterNames[gates].toLowerCase()+' filter',
+          hint:(touch.matches?'Build':'B · Build')+' · 1 frame · Filter '+(gates+1)+' of 3',verb:'Hold'};
+      }
+      if(operationName && ship.rig) return {goal:null,title:operationName,hint:filterHint ||
+        (work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text),verb:'Hold'};
+      if(ship.rig && realm.tug.tracking && ship.modules.filter(k=>k==='sorter').length===3)
+        return {goal:null,title:'All filters online',hint:touch.matches?'Undock to mine':'Q · Undock to mine',verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -918,16 +929,30 @@ function guidance() {
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
   if(operationName && !cargo && !pilot.beam && dist(pilot,world.stations[0])<235 &&
      (local.yard?.job?.starter || work.towed)){
-    return choice(null,operationName,work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
-      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers','Mine');
+    return choice(null,operationName,filterHint || (work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
+      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers'),'Mine');
   }
   if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
     const rig=dock(realm);
     return choice(rig,'Refinery online',inReach(pilot,rig)?(touch.matches?'Tap Dock to take command':'E · Take command'):'Fly into the refinery ring','Mine');
   }
   if(cruising() && !realm.tug.tracking && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
-      realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
+      realm.stars[realm.location].yard?.frame && dist(pilot,world.stations[0])<INTAKE)
     return choice(null,'Build cargo racks',touch.matches?'Tap your tug · Tow faster':'B · Spend 1 frame to tow faster','Mine');
+  // Do not send a pilot after a seam whose rich fraction would be vented.
+  if(local?.rigId && realm.rigFlown && !cargo && !pilot.beam && (!route || route==='relay') &&
+      (realm.tug.refitted || realm.tug.tracking || world.stage) && !world.line?.order){
+    const needed=realm.tug.tracking?partsGuide(realm)?.mineral:guidedMine()?.mineral;
+    const gate=filterOrder.indexOf(needed);
+    if(gate>=0){
+      const rig=dock(realm), gates=rig.rig?rig.modules?.filter(k=>k==='sorter').length:undefined;
+      if(gates<=gate){
+        const label=filterNames[gates].toLowerCase();
+        return choice(rig,'Add the '+label+' filter',
+          (inReach(pilot,rig)?touch.matches?'Dock':'E · Dock':'Return to the rig')+' · '+(touch.matches?'Build':'B')+' · Filter '+(gates+1)+' of 3','Mine');
+      }
+    }
+  }
   if(cruising() && realm.tug.tracking && !cargo && !pilot.beam){
     const guide=partsGuide(realm);
     if(guide){
@@ -1114,7 +1139,9 @@ function hud(now,guide) {
   }
   const warning = f?null:hazard(world,pilot);
   text('transmission',!ready ? 'Link interrupted · synchronising' : warning?.lethal ?
-    'EVADE  /  LETHAL IMPACT' : now < until ? notice : '');
+    'EVADE  /  LETHAL IMPACT' : f?.warning && f.ship.anchored ?
+    f.warning+(touch.matches?' · Thrust clear':' · W to thrust clear') : now < until ? notice :
+    here?.lastSort && realm.clock-here.lastSort.at<150 ? here.lastSort.message : '');
   if(!f && !world.tint && !voyage()){
     if(world.stage || world.line?.order || guide.radio || route || !cruising()) chart($('chart'),false);
   }
@@ -1407,9 +1434,10 @@ function frame(now) {
   camera.watch=(camera.watch||0)+((watching?1:0)-(camera.watch||0))*(1-Math.exp(-elapsed*5));
   if(!f && !v && !refit && camera.watch>.001){
     const focus=camera.watch;
-    view.x+=(-12-view.x)*focus;
-    view.y+=(20-view.y)*focus;
-    view.zoom+=(Math.max(view.zoom,Math.min(w/310,h/245))-view.zoom)*focus;
+    // Leave room below the crusher for the last gate and its waste plume.
+    view.x+=(-39-view.x)*focus;
+    view.y+=(60-view.y)*focus;
+    view.zoom+=(Math.max(view.zoom,Math.min(w/400,h/320))-view.zoom)*focus;
   }
   if(berth){
     view.x+=(v.x-view.x)*zoomOut;

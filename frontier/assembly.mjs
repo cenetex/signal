@@ -143,6 +143,22 @@ function unit(raw,kind){
     }
     v.box(-6,-1,1,6,1,4,'steel')
     v.box(-3,-1,5,1,1,5,'teal')
+  }else if(kind==='sorter'){
+    // Three feed indicators and a forked diverter, also visible on
+    // the part stamp before it is assigned to a particular stage.
+    v.box(-8,-6,1,7,7,2,'steel')
+    v.box(-7,-5,3,6,6,3,'ink')
+    for(const d of sides){
+      v.box(-6,1+5*d,4,4,1+5*d,4,'slate')
+      for(let i=0;i<5;i++){
+        v.box(i-1,1+d*i,4,i,1+d*i,5,'hull')
+        v.set(i,1+d*i,6,'ice')
+      }
+    }
+    for(const [i,tone] of ['rose','mint','gold'].entries())
+      v.box(-7,-3+3*i,4,-5,-2+3*i,6,tone)
+    v.box(-3,0,4,0,2,5,'steel')
+    v.set(-1,1,6,'gold')
   }else if(kind==='refinery'){
     v.box(-7,-7,1,7,7,2,'copper')
     for(const d of sides) for(const i of sides){
@@ -246,7 +262,7 @@ function sheet(w,h){
 const rim=['#7b92ad','#465b74','#344765','#576c89','#d5e7ec','#a8bcd1']
 const stripe={drive:'#41cfff','drive+':'#bd83ff',hangar:'#ffbb3b',cargo:'#ffe077',
   laser:'#ff8d26',tractor:'#64fff1',
-  bridge:'#74ffdf',mining:'#4dd3be',battery:'#ff5775',refinery:'#ff8139',
+  bridge:'#74ffdf',mining:'#4dd3be',battery:'#ff5775',refinery:'#ff8139',sorter:'#68e3ef',
   reactor:'#c48cff',anchor:'#ffc15c',hub:'#7ff6ff',workshop:'#f77746',drill:'#ffaa43',slipway:'#54a9ff'}
 function hex(c,a,tone){
   c.fillStyle=tone
@@ -414,7 +430,7 @@ function machinery(c,plan,layout,camera,scale){
     else if(scale && a.id) source={...a,x:a.x/scale+(plan.hub?.x||0),y:a.y/scale+(plan.hub?.y||0),r:a.r/scale}
     flow={...flow,source}
   }
-  drawMachines(c,plan,layout,{flow,clock:camera.clock,line:plan.line})
+  drawMachines(c,plan,layout,{flow,clock:camera.clock,line:plan.line,grit:camera.star?.grit})
   if(flow && !flow.input) freight(c,plan,layout,camera)
 }
 

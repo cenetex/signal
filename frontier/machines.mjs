@@ -3,11 +3,12 @@
 import { mineralColor } from './geology.mjs'
 import { voxel } from './voxel.mjs'
 import { adjacent } from './hex.mjs'
+import { filterOrder as ores } from './factory.mjs'
 
 const ink='#061327', shade='#31435e', steel='#849cb6', light='#deedf1'
 const brass='#eda33a', hot='#ff6329', white='#fff9c5', sides=[-1,1]
 const clamp=n=>Math.max(0,Math.min(n,1))
-const phase=(t,a,b)=>clamp((t-a)/Math.max(1,b-a))
+const phase=(t,a,b)=>clamp((t-a)/Math.max(1e-6,b-a))
 const ease=n=>n*n*(3-2*n)
 const mix=(a,b,k)=>a+(b-a)*k
 
@@ -247,6 +248,113 @@ export function drawBayMill(c,ticks,color){
   }
 }
 
+// The lower rail carries the mixed stream away from the crusher.
+// Selected grains reverse along the narrow, illuminated return rail.
+const colors=ores.map(mineral=>mineralColor({mineral}))
+const digits=['010110010010111','111001111100111','111001111001111']
+
+function gate(c,p,index,stroke,stored){
+  at(c,p)
+  const color=colors[index]
+  box(c,0,.6,15,14,ink)
+  box(c,0,0,14,12,shade)
+  box(c,0,0,14,6,ink)
+  for(const d of sides){
+    box(c,d*6,0,1.6,11,steel)
+    box(c,d*6,-4.5,.9,.9,ink)
+    box(c,d*6,4.5,.9,.9,ink)
+    box(c,0,d*5.4,10,1.2,color)
+    for(let x=-4;x<=4;x+=2) box(c,x,d*3.8,1,1,steel)
+  }
+  // A sprung gate and a backlit stencil stay legible when the ship rotates.
+  c.save()
+  c.rotate(stroke*.88)
+  box(c,0,0,9,2,steel)
+  box(c,0,-.45,8,.8,stroke>.5?white:color)
+  box(c,0,0,2.8,2.8,ink)
+  box(c,0,0,1.6,1.6,brass)
+  c.restore()
+  box(c,0,7,7,7.8,ink)
+  if(stored) chip(c,-5,6.5,index)
+  for(let j=0;j<15;j++) if(digits[index][j]==='1')
+    box(c,(j%3-1)*1.3,4.4+Math.floor(j/3)*1.3,1.35,1.35,color)
+  c.restore()
+}
+
+function chip(c,x,y,index,size=1){
+  box(c,x,y,3.8*size,3.8*size,ink)
+  box(c,x,y,2.8*size,2.8*size,colors[index]||'#837b91')
+  box(c,x-.56*size,y-.75*size,1.5*size,.8*size,index<0?steel:white)
+}
+
+function conveyorPoint(path,position){
+  const n=Math.min(path.length-2,Math.floor(position))
+  const a=path[n],b=path[n+1],k=position-n
+  return {x:mix(a.x,b.x,k), y:mix(a.y,b.y,k)}
+}
+
+function sortTrain(c,chain,intake,job,t,grit){
+  const count=chain.length-1
+  const step=job?(job.sortEnd-job.crushEnd)/(count+1):1
+  const elapsed=job?(t-job.crushEnd)/step:-1
+  const sorting=elapsed>=0 && t<job.sortEnd
+  const feeding=job && t>=job.sortEnd && t<job.feedEnd
+  const back=[chain[0]]
+  for(let i=1;i<=count;i++){
+    const a=chain[i-1],b=chain[i]
+    const angle=Math.atan2(b.y-a.y,b.x-a.x)
+    const p={x:b.x+6*Math.sin(angle),y:b.y-6*Math.cos(angle)}
+    back.push(p)
+    const q=back[i-1]
+    // The return rail shares the same collar, even around a bend.
+    at(c,q,Math.atan2(p.y-q.y,p.x-q.x))
+    const len=Math.hypot(p.x-q.x,p.y-q.y)
+    box(c,len/2,0,len,4.7,ink)
+    box(c,len/2,0,len,3.2,shade)
+    for(let x=3;x<len;x+=5) box(c,x,0,2,.85,'#73d4c4')
+    c.restore()
+    rail(c,a,b,sorting?elapsed:0)
+  }
+  for(let i=1;i<=count;i++){
+    const stroke=Math.sin(Math.PI*phase(elapsed,i-.45,i+.45))**2
+    gate(c,chain[i],i-1,stroke,(feeding?job.rest:grit)?.[ores[i-1]])
+  }
+  if(!sorting && !feeding) return
+  const end=chain[count]
+  const outward=Math.atan2(end.y,end.x)
+  const norm=Math.max(1,job.mix.length-1)
+  for(const [i,key] of job.mix.entries()){
+    const index=ores.indexOf(key), caught=index>=0 && index<count
+    const stagger=i/norm, pos=elapsed+Math.min(1,elapsed*2)*(.37-.74*stagger)
+    if(pos<0) continue
+    if(pos<(caught?index+1:count)){
+      const p=conveyorPoint(chain,pos)
+      chip(c,p.x,p.y+(i%2?1:-1),index)
+    }else if(caught){
+      // Peel selected grains onto the return lane, then join the
+      // original intake path through all of its freight connectors.
+      const turn=index+1
+      const span=count+1-turn
+      const progress=phase(elapsed,turn-.37+.74*stagger,count+1)
+      let p
+      if(feeding){
+        if(job.rest?.[key] && job.mix.lastIndexOf(key)===i) continue
+        const k=phase(t,job.sortEnd,job.feedEnd)
+        p=conveyorPoint(intake,clamp(1.42*k-.42*stagger)*(intake.length-1))
+      }else if(progress<.2/span){
+        const a=chain[turn],b=back[turn],u=ease(progress*span*5)
+        p={x:mix(a.x,b.x,u),y:mix(a.y,b.y,u)}
+      }else p=conveyorPoint(back,turn*(1-phase(progress,.2/span,1)))
+      chip(c,p.x,p.y+(i%2?1:-1),index)
+    }else if(sorting){
+      const k=phase(elapsed,count-.37+.74*stagger,count+1)
+      const angle=outward+(stagger-.5)*1.45
+      const r=k*(28+i*1.5)
+      chip(c,end.x+r*Math.cos(angle),end.y+r*Math.sin(angle),index,1-k*k)
+    }
+  }
+}
+
 export function drawMachines(c,plan,layout,camera){
   if(!camera) return
   const {clock:t,line,flow}=camera
@@ -266,7 +374,8 @@ export function drawMachines(c,plan,layout,camera){
   const intake=cells(active && !forming?flow.path:line?.intake)
   const output=cells(forming?flow.path:line?.press)
   const moving=active && (forming?output:intake)
-  const k=moving?phase(t,forming?flow.start:flow.crushEnd,flow.feedEnd):0
+  const filtered=moving && !forming && flow.mix && flow.filters
+  const k=moving?phase(t,forming?flow.start:filtered?flow.sortEnd:flow.crushEnd,flow.feedEnd):0
   for(const path of [intake,output]){
     if(!path) continue
     for(let i=1;i<path.length;i++)
@@ -276,15 +385,22 @@ export function drawMachines(c,plan,layout,camera){
   if(intake){
     const raw=moving && !forming
     const head=intake[0], oven=intake.at(-1)
+    const filters=filtered || line?.filters
+    if(filters){
+      const chain=filters.length?cells([filtered?flow.path[0]:line.intake[0],...filters]):[head]
+      if(chain) sortTrain(c,chain,intake,filtered?flow:null,t,camera.grit)
+    }
     // A legacy hub doubles as the intake. Leave its open ring uncovered.
     if(head.kind!=='hub') crusher(c,head,raw?phase(t,flow.grabEnd,flow.crushEnd):0,flow,color)
     furnace(c,oven,raw?phase(t,flow.feedEnd,flow.heatEnd):0,raw?phase(t,flow.heatEnd,flow.end):0,color)
     if(raw && t<flow.grabEnd) crane(c,head,flow,phase(t,flow.start,flow.grabEnd))
     if(raw && t>=flow.heatEnd){
       const f=ease(phase(t,flow.heatEnd,flow.end))
-      for(const d of sides) product(c,oven.x+3.2*d,oven.y+6*f,flow.kind)
+      const products=flow.outputs?Object.entries(flow.outputs).flatMap(([kind,n])=>Array(n).fill(kind)):[flow.kind,flow.kind]
+      for(const [i,kind] of products.entries())
+        product(c,oven.x+(i%2?3.2:-3.2),oven.y+6*f-Math.floor(i/2)*5,kind)
     }
   }
   if(output) press(c,output.at(-1),forming?phase(t,flow.feedEnd,flow.end):0)
-  if(moving && k<1 && (forming || t>=flow.crushEnd)) transfer(c,moving,k,forming,color)
+  if(moving && !filtered && k<1 && (forming || t>=flow.crushEnd)) transfer(c,moving,k,forming,color)
 }

@@ -465,7 +465,8 @@ test('the station designer keeps the hub fixed and saves moved drills', async ({
   await expect(page.locator('[data-snap="0,-1"]')).toHaveAttribute('data-part','drill');
 });
 
-test('a pilot snaps a hex directly onto a tug without opening the map', async ({page}) => {
+test('a pilot fits cargo racks and two filter hexes without opening the map', async ({page}) => {
+  test.setTimeout(75000);
   await page.setViewportSize({width:390,height:844});
   await page.goto(url);
   await fitStarter(page);
@@ -497,5 +498,18 @@ test('a pilot snaps a hex directly onto a tug without opening the map', async ({
   await page.getByRole('button',{name:'Laser amplifier',exact:true}).click();
   await page.getByRole('button',{name:'Find copper'}).click();
   await expect(page.locator('#refit')).toBeHidden();
+  await expect(page.locator('#objective')).toHaveText('Add the silica filter');
+  await page.keyboard.press('e');
+  await expect(page.locator('#objective')).toHaveText('Fit the silica filter',{timeout:14000});
+  await page.locator('#buildShip').click();
+  await expect(page.locator('#partDetail')).toContainText('Filter 2 · Silica');
+  await page.locator('[data-joint="-1,2"]').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#objective')).toHaveText('Fit the copper filter',{timeout:14000});
+  await page.locator('#buildShip').click();
+  await page.locator('[data-joint="0,2"]').click();
+  await expect(page.locator('#fitStatus')).toContainText('Only slag discarded');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('q');
   await expect(page.locator('#objective')).toHaveText('Copper for laser amplifier');
 });

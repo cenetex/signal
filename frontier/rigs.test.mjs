@@ -96,7 +96,7 @@ test('a refinery can shed its industry, fly as a carrier, then fit its machinery
   deposit(g,s,'ferrite')
   assert.equal(runWorks(g),undefined)
   assert.equal(s.yard.ferrite,1)
-  Object.assign(s.yard,{frame:4,motor:6,controller:2})
+  Object.assign(s.yard,{frame:5,motor:6,controller:2})
   assert.match(commitLayout(g,full),/rebuilt/)
   // Salvaged ingots reach the newly fitted press before fresh ore.
   assert.equal(runWorks(g).kind,'frame')
@@ -108,7 +108,7 @@ test('a second tow waits through a reload and a refit returns the first lot exac
   let g=universe()
   deliver(g,'ore')
   latch(g,{x:192,y:0})
-  const rig=g.helms[0].ship, full=rig.layout
+  const rig=g.helms[0].ship, full=[...rig.layout,{x:-1,y:2,kind:'sorter'},{x:0,y:2,kind:'sorter'}]
   rig.anchored=false
   const load=(id,mineral)=>({mineral,source:{id,r:11,x:55,y:8,angle:0}})
   receiveTow(g,load('cut1','copper'))
@@ -121,7 +121,7 @@ test('a second tow waits through a reload and a refit returns the first lot exac
   assert.deepEqual(s.infeed.map(l=>l.source.id),['cut1','cut2'])
   g.clock=400
   assert.equal(runWorks(g),undefined)
-  Object.assign(s.yard,{frame:4,motor:6,controller:2,plate:0,coil:0,wafer:0})
+  Object.assign(s.yard,{frame:7,motor:6,controller:2,plate:0,coil:0,wafer:0})
   assert.match(commitLayout(g,full),/rebuilt/)
   assert.equal(runWorks(g).source.id,'cut1')
   g.clock=s.flow.end
