@@ -119,7 +119,10 @@ export function sortHint(flow,clock){
   if(clock<flow.crushEnd) return 'Mixed ore · '+n+' of 3 filters'
   if(clock<flow.sortEnd){
     const i=Math.floor((clock-flow.crushEnd)/26)
-    if(i<n) return 'Filter '+(i+1)+' · '+flow.recovered[filterOrder[i]]+' grains caught · Rest passes on'
+    if(i<n){
+      const amount=flow.recovered[filterOrder[i]]
+      return 'Filter '+(i+1)+' · '+amount+(amount===1?' grain':' grains')+' caught · Rest passes on'
+    }
     const waste=filterNames.filter((_,j)=>j>=n).map(k=>k.toLowerCase())
     return waste.length?'Lost · '+waste.join(' + '):'Only slag discarded'
   }
@@ -164,7 +167,10 @@ export function stepFactory(s,layout,tick,onFinish){
       }
       if(flow.mix){
         s.grit=flow.rest
-        s.lastSort={recovered:flow.recovered,dumped:flow.dumped,outputs,at:tick}
+        if(flow.towed){
+          const lost=filterNames.filter((_,i)=>flow.dumped[filterOrder[i]])
+          s.lastSort={at:tick,message:lost.length?lost.join(' + ')+' vented':'All ore recovered · Slag vented'}
+        }
       }
       if(flow.kind==='frame'){
         s.produced??={}

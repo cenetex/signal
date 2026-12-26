@@ -176,7 +176,8 @@ export function openRefit(g,ship,save,exit){
       joints.append(b)
     }
     const reason=firstError==='Press a frame first'?
-      (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
+      (yard?.ferrite || yard?.plate>=2 || ['ferrite','plate'].includes(g.stars[g.location].flow?.input)?
+        'Close Build to let the press finish':'Tow ferrite to a refinery'):firstError
     status.textContent=ready?'Mining laser + tractor fitted':
       success || (sorting && !open.length?(line.reason || (next?'Clear a joint beside the last filter':'Iron → silica → copper')):
         !open.length?'Hull full':!allowed?reason:
