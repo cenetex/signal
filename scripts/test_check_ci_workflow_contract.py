@@ -41,7 +41,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_shipping_linux_runner_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "deploy-fly.yml", "replay.yml", "release.yml"):
-            for runner in ("ubuntu-latest", "ubuntu-26.04"):
+            for runner in ("ubuntu-latest", "ubuntu-26.04", "ubuntu-slim"):
                 with self.subTest(workflow=workflow, runner=runner):
                     failures = self.failures(
                         workflow=workflow,
@@ -52,6 +52,20 @@ class WorkflowContractTests(unittest.TestCase):
                         "Linux runner must be pinned to ubuntu-24.04" in failure
                         for failure in failures
                     ), failures)
+
+    def test_orchestration_jobs_use_slim_runners(self) -> None:
+        for job in ("classify", "ci-required"):
+            with self.subTest(job=job):
+                block = contract.job_block(self.sources["ci.yml"], job)
+                failures = self.failures(
+                    workflow="ci.yml",
+                    before=block,
+                    after=block.replace("ubuntu-slim", "ubuntu-24.04"),
+                )
+                self.assertTrue(any(
+                    f"{job} must use ubuntu-slim" in failure
+                    for failure in failures
+                ), failures)
 
     def test_shipping_linux_matrix_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "release.yml"):

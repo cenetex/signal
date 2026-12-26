@@ -21,7 +21,7 @@ jobs:
   classify:
     name: Classify changed paths
     if: github.event.pull_request.draft != true
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     outputs:
       policy: ${{ steps.paths.outputs.policy }}
       native: ${{ steps.paths.outputs.native }}
@@ -463,7 +463,7 @@ jobs:
       - tools
       - programs
       - deployment
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     env:
       CI_RESULT_CLASSIFY: ${{ needs.classify.result }}
       CI_RESULT_POLICY: ${{ needs.policy.result }}
