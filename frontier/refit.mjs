@@ -108,8 +108,14 @@ export function openRefit(g,ship,save,exit){
     status.textContent=success || (!open.length?'Hull full':allowed?'Tap + to attach':reason)
     status.classList.toggle('missing',!success && !allowed)
   }
-  select(choices[0])
-  strip.firstElementChild.focus({preventScroll:true})
+  // Start with a part the pilot can actually use. The rest remain
+  // selectable so tapping a missing part explains its recipe.
+  const {layout,target}=fittingSite(g)
+  const first=sockets(layout)[0]
+  const ready=first && choices.find(part=>!assess(g,[...layout,
+    {kind:part.kind,x:first.x,y:first.y}],target,true).reason)
+  select(ready||choices[0])
+  strip.children[choices.indexOf(selected)].focus({preventScroll:true})
   return {
     frame(view){
       view.zoom=zoom
