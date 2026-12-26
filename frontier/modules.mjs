@@ -1,4 +1,4 @@
-import { blueprint, components, stationComponents, tugComponents, tugPerformance, checkLayout, billOf, copyLayout, performanceOf } from './parts.mjs'
+import { isTool, missingTools, blueprint, components, stationComponents, tugComponents, tugPerformance, checkLayout, billOf, copyLayout, performanceOf } from './parts.mjs'
 import { stationPlan, count } from './station.mjs'
 import { factoryStatus } from './factory.mjs'
 import { craft, unload } from './yards.mjs'
@@ -43,8 +43,16 @@ export function assess(g,layout,order=null,append=false){
     for(const key of ['drill','workshop','slipway']) stats[key+'s']=count({station:layout},key)
   }
   const previous=tug?g.tug.layout:station?(current?.rig?current.layout:stationPlan(s)):hull?blueprint(hull):[]
+  if(tug && !error){
+    // Move installed tools freely, but never strand a tow by removing one.
+    const removed=missingTools(layout).find(t=>previous.some(p=>p.kind===t.kind))
+    if(removed) error='Keep the '+removed.name.toLowerCase()
+    if(!g.tug.kit && layout.some(p=>isTool(p.kind))) error='Tools built into control'
+  }
   const bill=billOf(layout,order?.level??hull?.level,previous)
-  const failure=error || (g.voyage?'Finish passage first':!s.pop?'No port':reason) ||
+  const kitOnly=tug && append && isTool(layout.at(-1)?.kind) && layout.length===previous.length+1 &&
+    previous.every((p,i)=>p===layout[i])
+  const failure=error || (g.voyage?'Finish passage first':kitOnly?'':!s.pop?'No port':reason) ||
     (tug && (bill.cost.frame||0)>(s.yard?.frame||0)?'Press a frame first':
       order&&!station&&!tug?order.reason:craft(g,s,bill.cost,false))
   return {...stats,...bill,reason:failure||''}
@@ -57,12 +65,12 @@ export function commitLayout(g,layout,target=null,append=false){
   const s=g.stars[g.location]
   const {reason,cost,salvage,capacity}=assess(g,layout,target,append)
   if(reason) return reason
-  const failure=craft(g,s,cost)
+  const failure=Object.keys(cost).length && craft(g,s,cost)
   if(failure) return failure
   for(const [key,n] of Object.entries(salvage)) unload(g,s,key,n)
   if(target==='tug'){
     g.tug.layout=copyLayout(layout)
-    g.tug.refitted=true
+    if(layout.some(p=>p.kind!=='bridge' && !isTool(p.kind))) g.tug.refitted=true
     return 'Tug refitted'
   }
   const station=target==='station'

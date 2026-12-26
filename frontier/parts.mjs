@@ -19,14 +19,23 @@ export const components=[
 export const stationComponents=[
   {...components[0],kind:'hub',name:'Control',cost:{}},...components.slice(1)
 ]
-export const tugComponents=[
-  {...components[0],name:'Control',benefit:'Jets + grapple'},
-  ...components.filter(p=>['frame','drive','drive+'].includes(p.kind)),
-  {...components.find(p=>p.kind==='cargo'),benefit:'Faster towing'},
-  {...components.find(p=>p.kind==='mining'),name:'Cutter',benefit:'Double cut rate'}
+// Each pod ships with two reusable tools. Their mass is included in the
+// control package. Neither can be broken down for industrial materials.
+export const starterTools=[
+  {kind:'laser',name:'Mining laser',benefit:'Cuts rock into ore',cost:{},mass:0},
+  {kind:'tractor',name:'Tractor',benefit:'Catches loose cargo',cost:{},mass:0}
 ]
-export const controlPod=()=>({name:'Tug',level:0,layout:[{kind:'bridge',x:0,y:0}]})
-const byKind=new Map([...components,...stationComponents].map(o=>[o.kind,o]))
+export const tugComponents=[
+  {...components[0],name:'Control',benefit:'Manoeuvring jets'},
+  ...starterTools,
+  ...components.filter(p=>['frame','drive','drive+'].includes(p.kind)),
+  {...components.find(p=>p.kind==='cargo'),benefit:'Tow at 255 m/s'},
+  {...components.find(p=>p.kind==='mining'),name:'Laser amplifier',benefit:'Double cut rate'}
+]
+export const controlPod=()=>({name:'Tug',level:0,kit:true,layout:[{kind:'bridge',x:0,y:0}]})
+export const missingTools=layout=>starterTools.filter(t=>!layout.some(p=>p.kind===t.kind))
+export const isTool=kind=>starterTools.some(t=>t.kind===kind)
+const byKind=new Map([...components,...stationComponents,...starterTools].map(o=>[o.kind,o]))
 const repeat=new Set(['frame','drive','hangar','cargo'])
 export const copyLayout=parts=>parts.map(({kind,x,y})=>({kind,x,y}))
 
@@ -83,6 +92,7 @@ export function billOf(layout,level,previous=[]){
   for(const {kind} of layout) delta.set(kind,(delta.get(kind)||0)+1)
   const cost={},salvage={}
   for(const [kind,n] of delta){
+    if(isTool(kind)) continue
     if(n<0){
       const key=kind==='mining'?'wafer':['frame','cargo','hangar','slipway','drill'].includes(kind)?'plate':'coil'
       salvage[key]=(salvage[key]||0)-n
@@ -123,13 +133,15 @@ export function performanceOf(layout){
   return result
 }
 
-export function tugPerformance(layout){
+export function tugPerformance(layout,integrated=false){
   // The control pod carries its own small manoeuvring jets.
   const stats=performanceOf(layout)
-  const mass=layout.reduce((sum,p)=>sum+byKind.get(p.kind).mass,0)
+  // A tug carries a light external rack, not a carrier's freight bay.
+  const mass=layout.reduce((sum,p)=>sum+(p.kind==='cargo'?.03:byKind.get(p.kind).mass),0)
   const drive=layout.filter(p=>p.kind==='drive').length
   const boost=layout.some(p=>p.kind==='drive+')?1.45:1
-  return {...stats,thrust:Math.min(180,Math.round(100*boost*(.34+.48*Math.sqrt(drive))/mass)),
+  return {...stats,laser:integrated||layout.some(p=>p.kind==='laser'),
+    tractor:integrated||layout.some(p=>p.kind==='tractor'),thrust:Math.min(180,Math.round(100*boost*(.34+.48*Math.sqrt(drive))/mass)),
     turn:Math.min(130,Math.round(34*boost/mass)),cutter:layout.some(p=>p.kind==='mining'),
     rack:layout.some(p=>p.kind==='cargo')}
 }

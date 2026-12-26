@@ -228,7 +228,12 @@ function tool(w, p, down) {
     p.beam = null
     return
   }
-  if (item.kind !== 'rock') return latch(w, p, item)
+  // Crew, mail flights and older saves have integrated tools.
+  if (item.kind !== 'rock') {
+    if (p.handling?.tractor !== false) latch(w, p, item)
+    return
+  }
+  if (p.handling?.laser === false) { p.beam = null; return }
   const locked = lockHint(w,item,p)
   if (locked) {
     p.beam = null
@@ -241,7 +246,8 @@ function tool(w, p, down) {
   item.hp -= (0.45 + p.signal * 0.55) * (p.handling?.cutter ? 2 : 1)
   if (item.hp <= 0) {
     split(w, item, p)
-    latch(w, p, w.rocks.at(-2))
+    p.beam = null
+    if (p.handling?.tractor !== false) latch(w, p, w.rocks.at(-2))
   }
 }
 

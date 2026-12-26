@@ -194,7 +194,7 @@ export function raider(g) {
 }
 
 export function repel(r,p,input,reach) {
-  if(!r || p.tow || p.respawn || p.beam) return false
+  if(!r || p.handling?.laser===false || p.tow || p.respawn || p.beam) return false
   if(!input.action || Math.hypot(p.x-r.x,p.y-r.y)>reach){
     r.fleet.cut=0
     return false

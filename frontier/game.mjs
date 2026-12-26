@@ -1,3 +1,4 @@
+import { missingTools } from './parts.mjs';
 import { openRefit } from './refit.mjs';
 import { depot, levelOf } from './materials.mjs';
 import { tugPerformance, commitLayout } from './modules.mjs';
@@ -83,6 +84,7 @@ const helm=()=>field()?.ship??pilot;
 let seeking=false, transfer=null, refit=null;
 const canRefit=()=>ready && cruising() && !transfer && !voyage() && !pilot.respawn &&
   (!field() || realm.ships?.some(s=>s.id===field().ship.id));
+const needsLaser=()=>canRefit() && !field() && !pilot.handling.laser;
 function finishFit(){
   refit.close();
   refit=null;
@@ -96,6 +98,7 @@ function buildShip(){
   sound.engine(null);
   refit=openRefit(realm,helm(),target=>{
     if(target==='tug') fitTug();
+    sound.event({type:'snap'});
     save();
   },finishFit);
 }
@@ -208,7 +211,7 @@ function plot(){
       realm=universe(seed);
       starMap.close();
       if(world.tint) {solo(); carry(previous,pilot);}
-      else surveyBelt();
+      else {surveyBelt();fitTug();}
       save();
     }
   });
@@ -320,7 +323,7 @@ function fitTug(){
   // Local belts share the campaign's control pod. Never save a second copy.
   Object.defineProperties(pilot,{
     layout:{value:realm.tug.layout,configurable:true,enumerable:false},
-    handling:{value:tugPerformance(realm.tug.layout),configurable:true,enumerable:false}
+    handling:{value:tugPerformance(realm.tug.layout,!realm.tug.kit),configurable:true,enumerable:false}
   });
 }
 function sync(next,pid) {
@@ -347,6 +350,7 @@ function solo(fresh=false) {
   if (!fresh) {
     try { state = JSON.parse(read(saveKey())); } catch { /* New flight */ }
   }
+  const resumed=!!state?.players?.length;
   if (!state || !Array.isArray(state.players) || state.players[0]?.id !== 'local'
       || !state.stations?.length || !state.rocks || !state.npcs || !state.events) {
     state = shortFlight ? postalWorld() : createWorld();
@@ -355,13 +359,19 @@ function solo(fresh=false) {
   if (fresh) store(routeKey(),'');
   if(!shortFlight && !realm){
     try {realm=decodeRealm(read(universeKey));} catch {}
-    if(!realm?.belts || realm.stars?.length!==32) realm=universe();
+    if(!realm?.belts || realm.stars?.length!==32) {
+      realm=universe();
+      // Pre-campaign saves already fly a pod with both tools inside.
+      if(resumed) realm.tug.kit=false;
+    }
     registerFleet(realm);
   }
   sync(shortFlight ? state : realm.belts[realm.location] || state,'local');
   document.body.classList.toggle('expedition',!!world.tint);
   text('mode',shortFlight ? 'POST' : 'SOLO');
   save();
+  if(cruising() && !field() && location.hash!=='#map' && realm.tug.kit &&
+      missingTools(realm.tug.layout).length) buildShip();
 }
 function events(w) {
   for (const e of w.events) {
@@ -656,7 +666,11 @@ addEventListener('keydown', e => {
     if (e.code === 'KeyM' && e.target !== $('pilot')) panel.close();
     return;
   }
-  if(e.code==='KeyB' && !e.repeat){buildShip();return;}
+  if(e.code==='KeyB' || (e.code==='Space' && needsLaser())){
+    e.preventDefault();
+    if(!e.repeat) buildShip();
+    return;
+  }
   if(cruising() && (e.code==='KeyE' || e.code==='KeyQ')){
     if(!e.repeat) hatch(e.code==='KeyQ');
     return;
@@ -714,7 +728,10 @@ for (const button of $('touch').querySelectorAll('button')) {
     if (e.button!==0 || buttons.has(button.id)) return;
     button.setPointerCapture(e.pointerId);
     buttons.set(button.id,e.pointerId);
-    if (button.id==='tool') tap=true;
+    if (button.id==='tool') {
+      if(needsLaser()){buildShip();return;}
+      tap=true;
+    }
     if(aboard() && (button.id==='left'||button.id==='right'))
       voyage().side=button.id==='left'?-1:1;
   };
@@ -791,7 +808,7 @@ function guidance() {
       const y=realm.stars[realm.location].yard, rock=f.rocks.find(r=>r.id===f.anchorRock?.id);
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
-        return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to refit':'Q · Undock to refit',verb:'Hold'};
+        return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -810,6 +827,11 @@ function guidance() {
   const key = touch.matches ? 'Mine' : 'Space';
   const move = touch.matches ? 'Turn, then thrust' : 'Turn with A/D, thrust with W';
   const choice = (goal,title,hint,verb) => ({goal,title,hint,verb});
+  if(cruising() && !pilot.respawn && !cargo && !pilot.beam && realm.tug.kit){
+    const tool=missingTools(realm.tug.layout)[0];
+    if(tool) return choice(null,'Fit the '+tool.name.toLowerCase(),
+      (touch.matches?'Tap your pod':'B · Build')+' · '+tool.benefit,pilot.handling.laser?'Mine':'Build');
+  }
   const raid=cruising() && raider(realm);
   if(raid && !pilot.tow && !pilot.beam && !pilot.respawn) {
     const close=dist(pilot,raid)<=REACH;
@@ -823,7 +845,7 @@ function guidance() {
   }
   if(cruising() && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
       realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
-    return choice(null,'Fit your first frame',touch.matches?'Tap your tug':'B · Build on your tug','Mine');
+    return choice(null,'Build cargo racks',touch.matches?'Tap your tug · Tow faster':'B · Spend 1 frame to tow faster','Mine');
   if(cruising() && !cargo && contact?.kind==='rock'){
     const hint=lockHint(world,contact,pilot);
     if(hint) return choice(contact,mineralName(contact),hint,'Mine');
@@ -869,6 +891,7 @@ function guidance() {
     return choice(contact,'Latch '+mineralName(contact),touch.matches ? 'Tap Tow to secure the ore.' : 'Press Space to secure the ore.','Tow');
   const focus = world.rocks.find(a=>a.id===pilot.beam) || contact;
   if (focus) return choice(focus,pilot.beam ? 'Cutting ferrite' : 'Fracture the asteroid',
+    cruising() && !world.delivered?'Hold '+key+' · Your tractor catches the ore.':
     'Hold '+key+' until the tether catches.','Mine');
   const nearest = world.rocks.filter(a=>!a.flight && !inUse(a)).reduce(
     (a,b) => !a || dist(b,pilot)<dist(a,pilot) ? b : a,null);

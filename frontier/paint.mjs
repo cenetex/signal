@@ -1,4 +1,4 @@
-import { assembly, drawStation, stamp, shadeField } from './assembly.mjs';
+import { toolOrigin, assembly, drawStation, stamp, shadeField } from './assembly.mjs';
 import { mineralColor } from './geology.mjs';
 import { depth } from './depth.mjs';
 import { capital, dockHull } from './capital.mjs';
@@ -531,8 +531,9 @@ function tug(c, ship, local, now) {
 
 function cable(c, ship, cargo, now) {
   c.save();
-  c.translate(ship.x,ship.y);
-  const x = cargo.x-ship.x, y = cargo.y-ship.y;
+  const origin=toolOrigin(ship,ship.beam?'laser':'tractor');
+  c.translate(origin.x,origin.y);
+  const x = cargo.x-origin.x, y = cargo.y-origin.y;
   c.rotate(Math.atan2(y,x));
   const d = Math.max(0, Math.hypot(x,y)-cargo.r*0.86);
   if (ship.beam) {

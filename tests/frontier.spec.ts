@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { once } from 'node:events';
@@ -37,12 +37,26 @@ test('frontier model and multiplayer protocol', () => {
     {stdio:'inherit', timeout:30000});
 });
 
+async function fitStarter(page:Page, reload=false) {
+  await expect(page.locator('#starmap')).toBeHidden();
+  await expect(page.locator('#partDetail')).toHaveText('Fit the mining laser');
+  await expect(page.locator('[data-joint]')).toHaveCount(6);
+  await page.locator('[data-joint="1,0"]').click();
+  if (reload) await page.reload();
+  await expect(page.locator('#partDetail')).toHaveText('Fit the tractor');
+  await expect(page.locator('[data-joint]')).toHaveCount(5);
+  await page.locator('[data-joint="0,1"]').click();
+  await page.getByRole('button',{name:'Launch tug'}).click();
+  await expect(page.locator('#refit')).toBeHidden();
+}
+
 for (const phone of [false,true]) {
   test('frontier starts in flight and retains a real tow at ' + (phone ? '390px' : '1280px'), async ({page}) => {
     const errors: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.setViewportSize(phone ? {width:390,height:844} : {width:1280,height:720});
     await page.goto(url);
+    await fitStarter(page,phone);
     await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
     if (phone) {
       const box = await page.locator('#tool').boundingBox();
@@ -84,6 +98,7 @@ test('frontier portable solo edition has no server dependency', async ({page,req
   const html = await response.text();
   expect(html).not.toContain('src="./game.mjs"');
   await page.goto('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  await fitStarter(page);
   await expect(page.locator('#objective')).toHaveText('Fracture the asteroid');
   await page.keyboard.press('x');
   await expect(page.locator('#starmap [data-star="0"]')).toBeVisible();
@@ -128,6 +143,7 @@ test('Corridor Post resumes after the chart and keeps a separate solo save', asy
   page.on('pageerror', e => errors.push(e.message));
   await page.setViewportSize({width:390,height:844});
   await page.goto(url);
+  await fitStarter(page);
   await page.locator('#menu').click();
   await page.locator('#chapter').click();
   await expect(page.locator('#objective')).toHaveText('Take the letter');
@@ -267,6 +283,7 @@ test('the mobile helm can load ore and launch a commissioned warship', async ({p
 
 test('reloading the carrier preserves command until the tug undocks', async ({page}) => {
   await page.goto(url);
+  await fitStarter(page);
   await expect(page.locator('#latch')).toBeHidden();
   await page.keyboard.press('e');
   await expect(page.locator('#undock')).toBeHidden();
@@ -406,8 +423,8 @@ test('the station designer keeps the hub fixed and saves moved drills', async ({
 test('a pilot snaps a hex directly onto a tug without opening the map', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   await page.goto(url);
+  await fitStarter(page);
   await page.keyboard.press('b');
-  await expect(page.locator('[data-joint]')).toHaveCount(6);
   await expect(page.locator('[data-joint="-1,0"]')).toBeDisabled();
   await page.keyboard.press('Escape');
   await page.keyboard.down('Space');
@@ -420,11 +437,11 @@ test('a pilot snaps a hex directly onto a tug without opening the map', async ({
   await expect(page.locator('#objective')).toHaveText('Frame ready',{timeout:10000});
   await page.keyboard.press('q');
   await expect(page.locator('#undock')).toBeHidden();
-  await expect(page.locator('#objective')).toHaveText('Fit your first frame');
+  await expect(page.locator('#objective')).toHaveText('Build cargo racks');
   await page.locator('#buildShip').click();
   await expect(page.locator('#starmap')).toBeHidden();
   await page.locator('[data-joint="-1,0"]').click();
-  await expect(page.locator('#fitStatus')).toHaveText('Frame attached');
+  await expect(page.locator('#fitStatus')).toHaveText('Cargo racks attached');
   await page.reload();
   await page.keyboard.press('b');
   await expect(page.locator('[data-joint="-1,0"]')).toHaveCount(0);

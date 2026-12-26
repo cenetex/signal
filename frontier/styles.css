@@ -246,3 +246,18 @@ button:disabled{opacity:.55;cursor:default}
   #fitStatus{margin:4px 0 6px}
   #finishFit{top:8px}
 }
+
+/* The first two parts sit in the same tray used for every later build. */
+#refit [hidden]{display:none}
+#refit.kit #partDetail{font:600 clamp(22px,3vw,32px)/1.15 system-ui;letter-spacing:-.035em}
+#refit.kit #fitStatus{margin:8px 0 16px;font-size:13px;line-height:1.5}
+#refit.kit #parts{margin:auto;width:max-content;max-width:100%}
+#refit.kit #parts button{width:auto;height:60px;gap:6px;padding:6px 12px 6px 6px;letter-spacing:0}
+#refit.kit #parts button:disabled{color:var(--ice);opacity:.65}
+#refit.kit #parts button:disabled:after{content:'✓'}
+#launchTug{margin:auto;padding:0 30px;min-height:48px;font:bold 15px var(--mono);background:var(--ice);color:var(--ink)}
+#launchTug:hover{background:#ddfff4}
+@media(max-width:420px),(max-height:500px){
+  #refit.kit #parts button{height:46px;padding:3px 6px;gap:3px;font-size:11px}
+  #refit.kit #fitStatus{font-size:12px;margin:4px 0 8px}
+}
