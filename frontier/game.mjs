@@ -10,7 +10,7 @@ import { configureGeology, mineralName, mineralColor, lockHint } from './geology
 import { convoy, assign, lanes } from './convoys.mjs';
 import { encodeRealm, decodeRealm } from './storage.mjs';
 import { district, network } from './ports.mjs';
-import { operation } from './factory.mjs';
+import { operation, sortHint, filterNames, filterOrder, factoryLine } from './factory.mjs';
 import { runWorks, receiveTow, industry, collect, resolveWork, deliver, automate, pickup } from './economy.mjs';
 import { active, layer, rank, dock, inReach, latch, undock, castOff, takeWatch, registerFleet, projectView } from './descent.mjs';
 import { fieldGuide, flyField, setTraffic, bindDepot } from './range.mjs';
@@ -879,6 +879,7 @@ function guidance() {
   }
   const local=cruising() && realm.stars[realm.location];
   const work=local?.flow, operationName=operation(work,realm?.clock);
+  const filterHint=sortHint(work,realm?.clock);
   if(field()){
     const f=field(), ship=f.ship;
     if(f.warning) return {goal:null,title:f.warning,hint:touch.matches?'Thrust clear':'W · Thrust clear',verb:'Hold'};
@@ -887,7 +888,13 @@ function guidance() {
       const frames=y?.frame||0;
       if(frames && ship.rig && !realm.tug.refitted)
         return {goal:null,title:'Frame ready',hint:touch.matches?'Undock to fit cargo racks':'Q · Undock to fit cargo racks',verb:'Hold'};
-      if(operationName && ship.rig) return {goal:null,title:operationName,hint:work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text,verb:'Hold'};
+      if(ship.rig && frames && realm.tug.refitted){
+        const gates=ship.modules.filter(k=>k==='sorter').length;
+        if(gates<3) return {goal:null,title:'Fit the '+filterNames[gates].toLowerCase()+' filter',
+          hint:(touch.matches?'Build':'B · Build')+' · 1 frame · Filter '+(gates+1)+' of 3',verb:'Hold'};
+      }
+      if(operationName && ship.rig) return {goal:null,title:operationName,hint:filterHint ||
+        (work.kind==='frame'?'2 ingots → 1 frame':'Output · '+work.text),verb:'Hold'};
       const status=rock?.ore===0?'Seam empty':!ship.modules?.includes('drill')?'Anchored':
         y?.ferrite>=24?'Ore bins full':frames?'Drilling · '+frames+(frames===1?' frame':' frames'):'Drilling';
       return {goal:null,title:status,hint:touch.matches?'Thrust to release':'W · Release anchor',verb:'Hold'};
@@ -918,8 +925,8 @@ function guidance() {
   if (pilot.respawn) return choice(null,'Hull lost','Back at port in '+Math.ceil(pilot.respawn)+' s','Wait');
   if(operationName && !cargo && !pilot.beam && dist(pilot,world.stations[0])<235 &&
      (local.yard?.job?.starter || work.towed)){
-    return choice(null,operationName,work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
-      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers','Mine');
+    return choice(null,operationName,filterHint || (work.kind==='frame'?(local.yard?.job?.starter?'Fitting the refinery frame':'2 ingots → 1 frame'):
+      work.input==='ferrite'?'Ferrite → 2 ingots → 1 frame':work.input==='copper'?'Copper → 2 windings':'Silica → 2 wafers'),'Mine');
   }
   if(cruising() && !realm.rigFlown && !cargo && !pilot.beam && realm.stars[realm.location].rigId && dock(realm).rig){
     const rig=dock(realm);
@@ -928,6 +935,20 @@ function guidance() {
   if(cruising() && !realm.tug.tracking && !realm.tug.refitted && realm.rigFlown && !cargo && !pilot.beam && !route &&
       realm.stars[realm.location].yard?.frame && !world.stage && dist(pilot,world.stations[0])<INTAKE)
     return choice(null,'Build cargo racks',touch.matches?'Tap your tug · Tow faster':'B · Spend 1 frame to tow faster','Mine');
+  // Do not send a pilot after a seam whose rich fraction would be vented.
+  if(local?.rigId && realm.rigFlown && !cargo && !pilot.beam && (!route || route==='relay') &&
+      (realm.tug.refitted || realm.tug.tracking) && !world.line?.order){
+    const needed=realm.tug.tracking?partsGuide(realm)?.mineral:guidedMine()?.mineral;
+    const gate=filterOrder.indexOf(needed);
+    if(gate>=0){
+      const rig=dock(realm), gates=rig.rig?factoryLine(rig.layout).filters?.length:undefined;
+      if(gates<=gate){
+        const label=filterNames[gates].toLowerCase();
+        return choice(rig,'Add the '+label+' filter',
+          (inReach(pilot,rig)?touch.matches?'Dock':'E · Dock':'Return to the rig')+' · '+(touch.matches?'Build':'B')+' · Filter '+(gates+1)+' of 3','Mine');
+      }
+    }
+  }
   if(cruising() && realm.tug.tracking && !cargo && !pilot.beam){
     const guide=partsGuide(realm);
     if(guide){

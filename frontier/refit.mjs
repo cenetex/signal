@@ -1,3 +1,4 @@
+import { factoryLine, filterNames } from './factory.mjs'
 // The hull stays in its flight frame. The camera changes scale, never the
 // coordinates stored on the ship. A socket is an immediate one-part order.
 import { assembly, stamp, pitch, vesselWidth } from './assembly.mjs'
@@ -92,6 +93,10 @@ export function openRefit(g,ship,save,exit){
   function render(success=''){
     const site=fittingSite(g), {layout,target}=site
     const {kind,name,cost,benefit}=selected
+    const sorting=kind==='sorter'
+    const line=sorting && factoryLine(layout)
+    const gates=line?.filters?.length||0
+    const next=filterNames[gates]
     const remaining=kit?missingTools(layout):[]
     const ready=kit && !remaining.length
     launch.hidden=!ready
@@ -108,6 +113,10 @@ export function openRefit(g,ship,save,exit){
     // Both tools fit the control itself. A rebuilt, crowded pod can
     // still accept them on the outer rim when the centre is full.
     let open=ready?[]:sockets(layout,ship.angle)
+    if(sorting){
+      const tail=line.filters?.at(-1)??line.intake?.[0]
+      open=next && tail?open.filter(p=>adjacent(p,tail)):[]
+    }
     if(kit){
       const inner=open.filter(p=>adjacent(p,{x:0,y:0}))
       if(inner.length) open=inner
@@ -128,7 +137,8 @@ export function openRefit(g,ship,save,exit){
     if(!track.hidden) track.textContent=tracking?'Stop tracking':'Find '+guide.mineral
     const price=guide?.cost.coil?'1 frame + 1 coil · Returns 1 plate':kind==='frame' && (frames || target==='tug')?frames+' ready':
       Object.entries(cost).map(([k,n])=>n+' '+k).join(' · ')
-    detail.textContent=kit?'Crafted parts':name+' · '+price
+    detail.textContent=kit?'Crafted parts':!sorting?name+' · '+price:
+      next?'Filter '+(gates+1)+' · '+next+' · '+price:'All three filters fitted'
     const top=(kit?title:finish).getBoundingClientRect().bottom+12
     const bottom=detail.parentElement.getBoundingClientRect().top-12
     const spacing=Math.min(kit?124:88,(innerWidth-28)/(2*halfX),Math.max(100,bottom-top)/(2*halfY))
@@ -161,14 +171,15 @@ export function openRefit(g,ship,save,exit){
           select(next||selected)
           if(!next) launch.focus({preventScroll:true})
           else strip.children[choices.indexOf(next)].focus({preventScroll:true})
-        }else render(name+' attached')
+        }else render(sorting?next+' filter fitted'+(gates===2?' · Only slag discarded':''):name+' attached')
       }
       joints.append(b)
     }
     const reason=firstError==='Press a frame first'?
       (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
     status.textContent=ready?'Mining laser + tractor fitted':
-      success || (!open.length?'Hull full':!allowed?reason:
+      success || (sorting && !open.length?(line.reason || (next?'Clear a joint beside the last filter':'Iron → silica → copper')):
+        !open.length?'Hull full':!allowed?reason:
         kit?name+' · '+benefit:'Tap + to attach · '+benefit)
     status.classList.toggle('missing',!ready && !success && !allowed)
   }
@@ -177,7 +188,8 @@ export function openRefit(g,ship,save,exit){
   const first=sockets(layout)[0]
   const rack=tug && !g.tug.refitted && g.stars[g.location].yard?.frame && choices.find(p=>p.kind==='cargo')
   const tracked=tug && choices.find(p=>p.kind===g.tug.tracking)
-  const ready=kit?missingTools(layout)[0]:tracked || rack || first && choices.find(part=>!assess(g,[...layout,
+  const filter=target==='station' && factoryLine(layout).filters?.length<3 && choices.find(p=>p.kind==='sorter')
+  const ready=kit?missingTools(layout)[0]:tracked || rack || filter || first && choices.find(part=>!assess(g,[...layout,
     {kind:part.kind,x:first.x,y:first.y}],target,true).reason)
   select(ready||choices[0])
   const focus=kit && !launch.hidden?launch:strip.children[choices.indexOf(selected)]

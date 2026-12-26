@@ -1,3 +1,4 @@
+import { stationPlan } from './station.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { addPlayer, createWorld, ensureFrontier, step, target } from './sim.mjs'
@@ -14,6 +15,7 @@ function factory(){
   w.line.industrial=true
   g.tug.bay.launched=true
   inventory(g)
+  g.stars[0].station=[...stationPlan(g.stars[0]),{x:-1,y:2,kind:'sorter'},{x:0,y:2,kind:'sorter'}]
   return {g,w}
 }
 function tick(g,w,n){
@@ -32,7 +34,7 @@ test('the factory ships three orders, reuses its offcuts and brings back real or
   assert.equal(minePlan(g,w).mineral,'copper')
   deposit(g,s,'copper')
   assert.equal(commissionMine(g,w,w.players[0]),false)
-  tick(g,w,220)
+  tick(g,w,330)
   assert.equal(commissionMine(g,w,w.players[0]),true)
   assert.equal(commissionMine(g,w,w.players[0]),false)
   assert.deepEqual([s.yard.frame,s.yard.coil],[3,1])
@@ -50,23 +52,24 @@ test('the factory ships three orders, reuses its offcuts and brings back real or
   assert.equal(s.infeed[0].input,'copper')
   assert.equal(minePlan(g,w).mineral,'silica')
   deposit(g,s,'silica')
-  tick(g,w,430)
+  tick(g,w,640)
   assert.equal(commissionMine(g,w,w.players[0]),true)
-  tick(g,w,921)
+  tick(g,w,711)
   assert.equal(w.stage,2)
   assert.equal(s.infeed[0].input,'silica')
-  tick(g,w,220)
+  tick(g,w,320)
   assert.equal(commissionMine(g,w,w.players[0]),true)
-  assert.equal(s.yard.frame,0)
-  tick(g,w,810)
+  assert.equal(s.yard.frame,1) // Four trace iron grains yielded one extra frame.
+  // A repeat pickup can already be outbound while the furnace works.
+  for(let i=0;i<1500 && !s.infeed.some(l=>l.input==='ferrite');i++) tick(g,w,1)
   assert.equal(w.stage,3)
   assert.equal(s.infeed[0].input,'ferrite')
   assert.equal(w.players[0].credits,150)
   assert.equal(w.events.filter(e=>e.type==='link').length,3)
-  assert.equal(w.line.loads,4)
+  assert.equal(w.line.loads,5)
   assert.equal(minePlan(g,w),null)
   tick(g,w,3000)
-  assert.ok(w.line.loads>=6)
+  assert.ok(w.line.loads>=7)
   assert.equal(w.players[0].credits,150)
 })
 

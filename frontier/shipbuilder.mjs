@@ -1,3 +1,4 @@
+import { factoryLine, filterNames } from './factory.mjs';
 import { isTool } from './parts.mjs';
 import { hexPoint, adjacent } from './hex.mjs';
 import { stationPlan } from './station.mjs';
@@ -8,7 +9,7 @@ const tones={
   laser:'#ffab56',tractor:'#89ffe5',bridge:'#8cecd0',frame:'#aec3db',hangar:'#f7c98b',
   reactor:'#eb99ec',anchor:'#b6c5d7',hub:'#8cecd0',drill:'#ffc680',slipway:'#85cfff',workshop:'#ff9774',
   drive:'#85cfff','drive+':'#daafff',mining:'#ffc680',cargo:'#b9df94',
-  refinery:'#ff9774',battery:'#ff90a1'
+  sorter:'#71f2bc',refinery:'#ff9774',battery:'#ff90a1'
 };
 function icon(kind){
   const c=el('canvas','part');
@@ -108,6 +109,11 @@ export function openBuilder(map,realm,order,commit){
   function render(){
     const {capacity,thrust,turn,cost,salvage,limit,reason,drills}=assess(realm,layout,order);
     const part=byKind.get(moving?.kind??selected);
+    const gates=layout.some(p=>p.kind==='sorter')?factoryLine(layout).filters??[]:[];
+    const gateName=tile=>{
+      const index=gates.indexOf(tile);
+      return index<0?'Ore sorter':'Filter '+(index+1)+' · '+filterNames[index];
+    };
     for(const b of palette.children) b.setAttribute('aria-pressed',!moving&&selected===b.dataset.fit);
     for(const b of board.children){
       const [x,y]=b.dataset.snap.split(',').map(Number);
@@ -136,7 +142,7 @@ export function openBuilder(map,realm,order,commit){
         }
       }
       b.setAttribute('aria-pressed',tile===moving);
-      b.title=(tile?byKind.get(tile.kind).name:open?'Place '+part.name:'Empty')+' · '+x+', '+y;
+      b.title=(tile?.kind==='sorter'?gateName(tile):tile?byKind.get(tile.kind).name:open?'Place '+part.name:'Empty')+' · '+x+', '+y;
       b.setAttribute('aria-label',b.title);
     }
     remove.hidden=!moving;
@@ -144,6 +150,8 @@ export function openBuilder(map,realm,order,commit){
     undo.disabled=!history.length;
     hint.replaceChildren(el('b','clear',part.name+' · '),document.createTextNode(moving?
       'Tap + to move':part.benefit+' · '+(price(part.cost)||'Starter kit')));
+    if(part.kind==='sorter') hint.textContent=moving?gateName(moving):
+      gates.length===3?'All three filters fitted':'Filter '+(gates.length+1)+' · '+filterNames[gates.length]+' · Attach to '+(gates.length?'the last filter':'the crusher');
     const flight=[['Thrust',thrust+'%'],['Turn',turn+'%']];
     const readings=station?[['Drills',drills],...flight]:
       tug?flight:[['Berths',capacity],...flight];

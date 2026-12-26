@@ -54,3 +54,40 @@ test('ingots reach the press and an old or detached path cannot animate',()=>{
   assert.deepEqual(render(3,{...job,input:undefined}),render(-1))
   assert.equal(render(3,job,{cells:[]}).colors.length,0)
 })
+
+test('three screens peel off iron, silica and copper while waste clears the hull',()=>{
+  const filters=[-1,0,1].map(x=>({x,y:-1,kind:'sorter'}))
+  const tiles=[...layout,...filters]
+  const deck={cells:tiles.map(({x,y,kind})=>{
+    const point=hexPoint(x,y)
+    return {x:point.x*24,y:point.y*24,kind}
+  })}
+  const mix=['ferrite','silica','ferrite','slag','ferrite','copper','ferrite','slag']
+  const batch={...flow,filters,mix,outputs:{plate:2,coil:1},rest:{silica:1},sortEnd:154,feedEnd:190,heatEnd:220,end:240}
+  function sample(clock,job=batch){
+    const chips=[]
+    const c={
+      save(){},restore(){},translate(){},rotate(){},
+      fillRect(x,y,w,h){
+        assert.ok(Number.isFinite(x+y+w+h))
+        if(w<=2.8 && w===h) chips.push({x:x+w/2,y:y+h/2,tone:this.fillStyle})
+      }
+    }
+    drawMachines(c,deck,tiles,{clock,flow:job,line:{...line,filters:job.filters}})
+    return chips
+  }
+  const first=sample(75)
+  assert.ok(first.some(p=>p.tone==='#ff7b64'))
+  assert.ok(first.some(p=>p.tone==='#6adfff'))
+  assert.ok(first.some(p=>p.tone==='#ffbc47'))
+  const final=sample(149)
+  assert.ok(final.some(p=>p.tone==='#837b91' && p.y< -24))
+  assert.ok(!final.some(p=>p.tone==='#ffbc47' && p.y< -30))
+  const rack=sample(171)
+  assert.ok(rack.some(p=>p.tone==='#6adfff' && p.x===-5 && p.y===6.5))
+  assert.ok(rack.some(p=>p.tone==='#ffbc47' && p.x>0))
+  const ironOnly=sample(95,{...batch,filters:filters.slice(0,1),sortEnd:102})
+  assert.ok(ironOnly.some(p=>p.tone==='#ffbc47' && p.y< -24))
+  const bypass=sample(71,{...batch,filters:[],sortEnd:76,feedEnd:76,heatEnd:76,end:76,outputs:{}})
+  assert.ok(bypass.some(p=>p.tone==='#ff7b64' && p.x>15))
+})

@@ -1,12 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { factoryStatus, stepFactory } from './factory.mjs'
+import { factoryStatus, factoryLine, stepFactory, feed, sortBatch, operation } from './factory.mjs'
 import { inventory } from './yards.mjs'
 
 const line=[
   {x:-2,y:0,kind:'hangar'},{x:-1,y:0,kind:'frame'},
   {x:0,y:0,kind:'refinery'},{x:0,y:1,kind:'cargo'},
-  {x:1,y:1,kind:'workshop'},{x:0,y:-1,kind:'reactor'}
+  {x:1,y:1,kind:'workshop'},
+  {x:-2,y:1,kind:'sorter'},{x:-2,y:2,kind:'sorter'},{x:-1,y:2,kind:'sorter'},
+  {x:0,y:-1,kind:'reactor'}
 ]
 function star(stock){
   const s={}
@@ -92,4 +94,55 @@ test('a pre-machine animation never credits a second output',()=>{
   stepFactory(s,line,51)
   assert.equal(s.yard.coil,2)
   assert.equal(s.flow,undefined)
+})
+
+test('each successive gate extracts its own mineral and rejects the rest',()=>{
+  const raw=line.filter(p=>p.kind!=='sorter')
+  const gates=line.filter(p=>p.kind==='sorter')
+  for(let i=0;i<=3;i++){
+    const s=star({})
+    feed(s,'copper')
+    const layout=raw.concat(gates.slice(0,i))
+    const job=stepFactory(s,layout,0)
+    assert.equal(job.filters.length,i)
+    assert.deepEqual(job.recovered,[{},{ferrite:1},{ferrite:1,silica:1},{ferrite:1,silica:1,copper:4}][i])
+    assert.equal(job.dumped.slag,2)
+    assert.equal(job.dumped.copper,i===3?undefined:4)
+    assert.equal(job.mix.length,8)
+    assert.equal(operation(job,job.sortEnd-1),'Dumping tailings')
+    assert.equal(s.yard.coil,0)
+    stepFactory(s,layout,job.end)
+    assert.equal(s.yard.coil,i===3?2:0)
+    assert.equal(s.grit.ferrite,i?1:undefined)
+    assert.equal(s.grit.silica,i>=2?1:undefined)
+  }
+  assert.match(factoryStatus(raw.concat(gates[1])),/sorters/)
+  assert.deepEqual(factoryLine(raw.concat([...gates].reverse())).filters,[gates[0],gates[2],gates[1]])
+})
+
+test('a saved trace combines once with the next batch, never with past waste',()=>{
+  const partial=line.filter(p=>p.x!==-1 || p.y!==2)
+  let s=star({})
+  for(const [i,layout] of [partial,line,line].entries()){
+    feed(s,'ferrite')
+    const job=stepFactory(s,layout,i*500)
+    s=JSON.parse(JSON.stringify(s))
+    assert.equal(stepFactory(s,layout,job.sortEnd),undefined)
+    const press=stepFactory(s,layout,job.end)
+    stepFactory(s,layout,press.end)
+    assert.equal(s.yard.wafer,i>=1?1:0)
+    assert.equal(s.yard.coil,i===2?1:0)
+    assert.equal(s.yard.frame,i+1)
+  }
+})
+
+test('all grains accounted for across variable seams and partial banks',()=>{
+  const filters=factoryLine(line).filters
+  let grit={}
+  for(const ore of ['silica','ferrite','copper']) for(let n=0;n<=3;n++){
+    const batch=sortBatch(ore,filters.slice(0,n),grit)
+    const sum=obj=>Object.values(obj).reduce((a,b)=>a+b,0)
+    assert.equal(sum(grit)+8,2*sum(batch.outputs)+sum(batch.rest)+sum(batch.dumped))
+    grit=batch.rest
+  }
 })

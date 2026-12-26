@@ -55,7 +55,7 @@ export function assess(g,layout,order=null,append=false){
   if(!error && station){
     // Before the first repair the yard must still be able to make its
     // own replacement frame. After launch the pilot can strip it down.
-    if(!s.rigId && !current?.rig) error=factoryStatus(layout)
+    if(!s.rigId && !current?.rig) error=factoryStatus(layout) || (!layout.some(p=>p.kind==='sorter')?'Fit the iron sorter first':'')
     else if(layout.some(p=>p.kind==='workshop')) error=factoryStatus(layout)
     if(!error && s.yard?.job && !layout.some(p=>p.kind==='slipway')) error='Finish the hull first'
   }
@@ -82,7 +82,7 @@ export function assess(g,layout,order=null,append=false){
   const kitOnly=tug && append && isTool(layout.at(-1)?.kind) && layout.length===previous.length+1 &&
     previous.every((p,i)=>p===layout[i])
   const failure=error || (g.voyage?'Finish passage first':kitOnly?'':!s.pop?'No port':reason) ||
-    (tug && (bill.cost.frame||0)>(s.yard?.frame||0)?'Press a frame first':
+    ((tug || append && layout.at(-1)?.kind==='sorter') && (bill.cost.frame||0)>(s.yard?.frame||0)?'Press a frame first':
       order&&!station&&!tug?order.reason:craft(g,s,bill.cost,false))
   return {...stats,...bill,reason:failure||''}
 }
@@ -115,15 +115,17 @@ export function commitLayout(g,layout,target=null,append=false){
     const base=hull?(g.archive?.['']??g).stars.find(port=>port.rigId===id):s
     if(base){
       base.station=copyLayout(layout)
+      base.sortersInstalled=true
       // An archived region is cached by identity when saving.
       if(g.archive?.[''] && hull) g.archive['']={...g.archive['']}
     }
     // Dismantling a machine returns the reserved load exactly once.
-    if(s.flow?.input){
+    const extension=append && layout.at(-1)?.kind==='sorter'
+    if(!extension && s.flow?.input){
       if(s.flow.input==='plate') unload(g,s,'plate',2)
       else (s.infeed??=[]).unshift({input:s.flow.input,source:s.flow.source})
     }
-    delete s.flow
+    if(!extension) delete s.flow
   }
   const fields=[...(g.helms||[]),...Object.values(s.hangars||{})]
   for(const field of fields) if(field.ship.id===hull?.id && !layout.some(p=>p.kind==='anchor')){
@@ -131,6 +133,7 @@ export function commitLayout(g,layout,target=null,append=false){
     field.anchorRock=null
   }
   for(const vessel of hull?[hull,...fields.map(f=>f.ship).filter(p=>p.id===hull.id)]:[]){
+    if(vessel.rig) vessel.sortersInstalled=true
     vessel.layout=copyLayout(layout)
     vessel.modules=layout.map(p=>p.kind)
     vessel.capacity=capacity
