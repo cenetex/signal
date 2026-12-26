@@ -1,6 +1,6 @@
 import { rank, migrateName } from './classes.mjs'
 import { hullProgress, inventory, shortage } from './yards.mjs'
-import { stationPlan } from './station.mjs'
+import { stationPlan, restoreDistrict } from './station.mjs'
 import { blueprint, controlPod } from './parts.mjs'
 import { levelOf } from './materials.mjs'
 import { foundation } from './ports.mjs'
@@ -42,7 +42,10 @@ export function registerFleet(g){
   }
   migrateName(g.voyage)
   if(g.voyage?.owned) g.voyage.layout??=g.ships?.find(h=>h.id===g.voyage.owned)?.layout
-  for(const s of g.stars) if(s.yard) inventory(g,s)
+  for(const s of g.stars){
+    if(s.yard) inventory(g,s)
+    restoreDistrict(s)
+  }
   // Preserve prior flight service as labour. No old counters create minerals.
   if(oldProject?.level && !oldProject.industrial){
     const y=inventory(g)

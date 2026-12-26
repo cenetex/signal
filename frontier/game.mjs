@@ -409,7 +409,6 @@ function connect(attempt=0) {
       queue = queue.filter(input => input.seq > msg.ack);
       for (const input of queue) predict(input);
       pilot = world.players.find(p => p.id === id);
-  if(cruising()) fitTug();
     }
     text('mode','CREW '+world.players.length);
   };

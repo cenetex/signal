@@ -1,3 +1,4 @@
+import { factoryStatus } from './factory.mjs'
 import { rank } from './classes.mjs'
 import { blueprint, billOf, copyLayout, performanceOf, checkLayout } from './parts.mjs'
 import { count, stationPlan } from './station.mjs'
@@ -164,6 +165,14 @@ function begin(g,s,kind,layout){
   const {name,level,layout:design}=plan(kind,layout)
   const starter=kind==='carrier' && derelict(g,s)
   y.job={kind,level,layout:copyLayout(design),owner:g.faction,last:g.turn,starter,fitted:starter?{...empty(),...installed}:empty()}
+  // A welded frame carries the structural load of the next class.
+  // Keep it whole while fitted so that cancellation can return it once.
+  const blank=level-1
+  if(!starter && blank>0 && s.frames?.[blank]){
+    s.frames[blank]--
+    y.job.blank=blank
+    y.job.fitted.frame=plan(kind,design).bill.frame
+  }
   return s.name+' · '+name+(starter?' · Tow one ferrite to repair the frame.':' ordered.')
 }
 
@@ -175,11 +184,24 @@ export function startProject(g,level=nextLevel(g)){
 const describe=stock=>Object.entries(stock).filter(([,n])=>n).map(([k,n])=>n+' '+k).join(' · ')
 const bins=(y,keys)=>keys.map(k=>y[k]+' '+k).join(' · ')
 
+// A class above the pilot can press the same joint with less scrap.
+// The input to each deeper weld is the previous class's finished frame.
+function weldQuote(g,s,y){
+  const level=g.helms?.at(-1)?.level||1
+  const count=level===1?y.frame:s.frames?.[level-1]||0
+  const press=g.ships?.some(h=>h.level===level+1 && h.layout && !factoryStatus(h.layout))
+  const cost=press?4:7
+  if(y.job || !s.pop || g.voyage || !g.ships?.length || count<cost) return
+  return {level,cost,label:'Weld '+cost+' '+rank(level-1)+' frames → '+rank(level)+' frame'}
+}
+
 // Chart previews never create a yard or start a project.
 export function yardView(g){
   const s=home(g), y=normalize(s.yard), orders=[]
   const lines=[bins(y,ore),bins(y,products),bins(y,parts)]
   const top=nextLevel(g)
+  for(const [n,count] of Object.entries(s.frames||{})) if(count)
+    lines.push(count+' '+rank(+n)+' frame · Fits '+rank(+n+1))
   if(top>=3 || y.gas || y.jewel) lines.push(bins(y,['gas','jewel']))
   if(!s.pop) return {stage:'No port',progress:0,lines:[...lines,'Found a port to commission ships.'],orders}
   if(!y.job){
@@ -188,11 +210,13 @@ export function yardView(g){
     for(const kind of options){
       const p=plan(kind)
       const starter=kind==='carrier' && derelict(g,s)
-      const label=(starter?'Restore ':'Build ')+p.name+' · '+(starter?'1 ferrite':describe(p.bill))
+      const bill={...p.bill}
+      if(s.frames?.[p.level-1]) delete bill.frame
+      const label=(starter?'Restore ':'Build ')+p.name+' · '+(starter?'1 ferrite':describe(bill))
       orders.push({kind,label,level:p.level,capacity:p.capacity,name:p.name,starter,reason:p.level>top?'Build a carrier first':''})
     }
     lines.push('Each ore makes two parts. Frame = 2 plates. Motor = plate + coil. Controller = coil + wafer.')
-    return {stage:'Ready',progress:0,lines,orders}
+    return {stage:'Ready',progress:0,lines,orders,weld:weldQuote(g,s,y)}
   }
   const p=project(y.job), info=hullProgress(y), short=missing(y)
   const need=Object.keys(short)[0]||''
@@ -205,6 +229,19 @@ export function yardView(g){
 }
 
 export function yardOrder(g,kind,layout){
+  if(kind==='weld'){
+    const s=home(g), quote=yardView(g).weld
+    if(!quote) return 'No frames ready'
+    const {level,cost}=quote
+    const y=inventory(g,s)
+    s.frames??={}
+    if(level===1){
+      y.frame-=cost
+      reconcile(s,y)
+    }else s.frames[level-1]-=cost
+    s.frames[level]=(s.frames[level]||0)+1
+    return rank(level)+' frame ready for '+rank(level+1)
+  }
   const option=yardView(g).orders.find(o=>o.kind===kind)
   if(!option || option.reason) return option?.reason||'Order unavailable'
   const s=home(g)
@@ -217,7 +254,12 @@ export function yardOrder(g,kind,layout){
     return begin(g,s,kind,layout)
   }
   const y=inventory(g,s)
-  for(const k of fitting) y[k]+=y.job.fitted[k]-(y.job.starter?installed[k]||0:0)
+  if(y.job.blank) s.frames[y.job.blank]++
+  for(const k of fitting){
+    if(k==='frame' && y.job.blank) continue
+    const n=y.job.fitted[k]-(y.job.starter?installed[k]||0:0)
+    if(n) unload(g,s,k,n)
+  }
   y.job=null
   return s.name+' · Build stopped. Parts held in port.'
 }
