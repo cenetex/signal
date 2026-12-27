@@ -375,6 +375,11 @@ def contract_failures(
         "python3 scripts/check_cargo_trust_boundaries.py",
         "python3 scripts/test_check_cargo_trust_boundaries.py",
         "python3 scripts/check_deterministic_libm.py",
+        "make soak-automation",
+        "python3 scripts/check_doc_freshness.py",
+        "python3 scripts/test_check_doc_freshness.py",
+        "bash scripts/check_vendor_drift.sh",
+        "bash scripts/test_vendor_drift_detection.sh",
         "python3 scripts/check_deployment_inputs.py",
         "python3 scripts/test_check_deployment_inputs.py",
         "python3 scripts/test_check_client_memory_budget.py",
@@ -392,6 +397,16 @@ def contract_failures(
             )
 
     native = job_block(ci, "native")
+    for marker in (
+        "    needs: classify",
+        "    if: needs.classify.outputs.native == 'true'",
+        "      fail-fast: false",
+        "        suite: [native, sanitizer]",
+        "        if: matrix.suite == 'sanitizer'",
+        "        run: make test-san TEST_SHARDS=16",
+    ):
+        if marker not in native.splitlines():
+            failures.append(f"ci.yml: native matrix lacks {marker.strip()!r}")
     if "make memzero-codegen" not in native:
         failures.append(
             "ci.yml: native job lacks optimized explicit-wipe codegen gate"

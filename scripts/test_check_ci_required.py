@@ -51,6 +51,14 @@ class RequiredAggregateTests(unittest.TestCase):
             for failure in failures
         ), failures)
 
+    def test_failed_policy_and_skipped_soak_both_block_merge(self) -> None:
+        selected, results = self.valid_inputs()
+        selected.update(native="true", soak="true")
+        results.update(native="success", policy="failure")
+        failures = check_ci_required.aggregate_failures(LANES, selected, results)
+        self.assertIn("policy must succeed (got 'failure')", failures)
+        self.assertIn("soak was required but concluded 'skipped'", failures)
+
     def test_failed_classifier_always_fails_aggregate(self) -> None:
         selected, results = self.valid_inputs()
         results["classify"] = "failure"
