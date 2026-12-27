@@ -1,0 +1,135 @@
+// The hull stays in its flight frame. The camera changes scale, never the
+// coordinates stored on the ship. A socket is an immediate one-part order.
+import { assembly, stamp, pitch, vesselWidth } from './assembly.mjs'
+import { assess, commitLayout, components, stationComponents, tugComponents } from './modules.mjs'
+import { sockets } from './sockets.mjs'
+
+export function fittingSite(g){
+  const ship=g.helms?.at(-1)?.ship
+  if(!ship) return {target:'tug',layout:g.tug.layout,parts:tugComponents}
+  return {target:ship.rig?'station':null,layout:ship.layout,parts:ship.rig?stationComponents:components}
+}
+
+// Recheck the current hull on click. A stale joint cannot spend stock twice.
+export function attach(g,site,kind,x,y){
+  const current=fittingSite(g)
+  if(current.layout!==site.layout || current.target!==site.target) return 'Hull changed'
+  const layout=[...site.layout,{kind,x,y}]
+  const result=commitLayout(g,layout,site.target,true)
+  return fittingSite(g).layout===site.layout?result:''
+}
+
+function icon(kind){
+  const tile=document.createElement('canvas')
+  tile.width=tile.height=96
+  tile.getContext('2d').drawImage(stamp(kind),0,0,96,96)
+  return tile
+}
+
+export function openRefit(g,ship,save,exit){
+  const root=document.getElementById('refit')
+  const joints=document.getElementById('joints')
+  const strip=document.getElementById('parts')
+  const detail=document.getElementById('partDetail')
+  const status=document.getElementById('fitStatus')
+  const finish=document.getElementById('finishFit')
+  let selected,zoom,offset
+  document.body.classList.add('fitting')
+  root.hidden=false
+  finish.onclick=exit
+  root.onclick=e=>{if(e.target===root) exit()}
+  const choices=fittingSite(g).parts.slice(1)
+  for(const part of choices){
+    const b=document.createElement('button')
+    b.title=part.name+' · '+part.benefit
+    b.setAttribute('aria-label',part.name)
+    b.append(icon(part.kind))
+    b.onclick=()=>select(part)
+    strip.append(b)
+  }
+
+  function select(part){
+    selected=part
+    for(const [i,b] of Array.from(strip.children).entries()){
+      b.setAttribute('aria-pressed',choices[i]===part)
+    }
+    render()
+  }
+
+  function render(success=''){
+    const site=fittingSite(g), {layout,target}=site
+    const {kind,name,cost}=selected
+    const open=sockets(layout,ship.angle)
+    const plan=assembly(layout,target==='tug'?'#ffb45f':ship.color)
+    const cell=target==='tug'?pitch*29*ship.r/13/Math.max(plan.w,plan.h):
+      pitch*vesselWidth(ship)/Math.max(plan.w,plan.h/.72)
+    // Include the hull itself in the fit even when an entire rim is full.
+    const ca=Math.abs(Math.cos(ship.angle)),sa=Math.abs(Math.sin(ship.angle))
+    const halfX=Math.max((plan.w*ca+plan.h*sa)/(2*pitch),...open.map(p=>Math.abs(p.dx)+.58))
+    const halfY=Math.max((plan.h*ca+plan.w*sa)/(2*pitch),...open.map(p=>Math.abs(p.dy)+.58))
+    const yard=g.stars[g.location].yard
+    const frames=yard?.frame||0
+    const price=kind==='frame' && (frames || target==='tug')?frames+' ready':
+      Object.entries(cost).map(([k,n])=>n+' '+k).join(' · ')
+    detail.textContent=name+' · '+price
+    const top=finish.getBoundingClientRect().bottom+8
+    const bottom=detail.getBoundingClientRect().top-12
+    const spacing=Math.min(88,(innerWidth-28)/(2*halfX),Math.max(100,bottom-top)/(2*halfY))
+    zoom=spacing/cell
+    offset=innerHeight/2-(top+bottom)/2
+    joints.style.top=(innerHeight/2-offset)+'px'
+    joints.style.setProperty('--size',spacing+'px')
+    joints.style.setProperty('--angle',ship.angle+'rad')
+    joints.replaceChildren()
+    let firstError='',allowed=false
+    for(const {x,y,dx,dy} of open){
+      const {reason}=assess(g,[...layout,{kind,x,y}],target,true)
+      const b=document.createElement('button')
+      b.dataset.joint=x+','+y
+      b.style.left=dx*spacing+'px'
+      b.style.top=dy*spacing+'px'
+      b.setAttribute('aria-label','Attach '+name+' at '+x+', '+y)
+      b.disabled=!!reason
+      firstError ||= reason
+      if(!reason) allowed=true
+      const plus=document.createElement('span')
+      plus.textContent='+'
+      b.append(plus,icon(kind))
+      b.onclick=()=>{
+        const error=attach(g,site,kind,x,y)
+        if(error){status.textContent=error;return}
+        save(target)
+        render(name+' attached')
+      }
+      joints.append(b)
+    }
+    const reason=firstError==='Press a frame first'?
+      (yard?.ferrite || yard?.plate>=2?'Wait for the press in flight':'Tow ferrite to a refinery'):firstError
+    status.textContent=success || (!open.length?'Hull full':allowed?'Tap + to attach':reason)
+    status.classList.toggle('missing',!success && !allowed)
+  }
+  // Start with a part the pilot can actually use. The rest remain
+  // selectable so tapping a missing part explains its recipe.
+  const {layout,target}=fittingSite(g)
+  const first=sockets(layout)[0]
+  const ready=first && choices.find(part=>!assess(g,[...layout,
+    {kind:part.kind,x:first.x,y:first.y}],target,true).reason)
+  select(ready||choices[0])
+  strip.children[choices.indexOf(selected)].focus({preventScroll:true})
+  return {
+    frame(view){
+      view.zoom=zoom
+      view.x=ship.x
+      view.y=ship.y+offset/zoom
+      view.refit=true
+    },
+    resize(){render()},
+    close(){
+      root.hidden=true
+      root.onclick=finish.onclick=null
+      joints.replaceChildren()
+      strip.replaceChildren()
+      document.body.classList.remove('fitting')
+    }
+  }
+}

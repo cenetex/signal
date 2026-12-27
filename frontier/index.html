@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#070e19">
+<title>Signal · Starfall</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<canvas id="space" aria-label="Flight view. A and D turn. W thrusts. Shift boosts. S brakes. Hold S from rest to reverse. Release reverse to stop. Hold Space to mine. E to dock into the next vessel. Q to undock. B to build on your ship."></canvas>
+<header>
+  <div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 2 36 11V29L20 38 4 29V11Z" opacity=".5"/><path d="M11 16V24M17 11V29M23 11V29M29 16V24" stroke-width="3.5" transform="rotate(25 20 20)"/></svg><div>SIGNAL<small id="sectorName">BROKEN CORRIDOR</small></div></div>
+  <div id="instruments">
+    <div class="gauge"><span>HULL <b id="hp"></b></span><i id="hpBar"></i></div>
+    <div class="gauge"><span>LINK <b id="link"></b></span><i id="linkBar"></i></div>
+    <div id="motion"><span id="drive">IDLE</span><b id="speed">0 m/s</b></div>
+    <button class="credit" id="fitting" aria-label="Ship equipment"><span id="credits">0</span> CR</button>
+  </div>
+  <nav>
+    <button id="starsButton" aria-label="Open star map">MAP <span>X</span></button>
+    <button id="crew" aria-label="Flight mode and crew"><u></u><span id="mode">SOLO</span></button>
+    <button id="sound" aria-label="Toggle sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/><path id="slash" d="M3 3l18 18"/></svg></button>
+    <button id="menu" aria-label="Flight manual and settings"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  </nav>
+</header>
+<div id="transmission" role="status"></div>
+<section class="orders">
+  <button id="channel" aria-label="Tune pilot radio"><i></i><span id="sender">GULL-7</span><span id="frequency">DISTRESS</span><span aria-hidden="true">⌄</span></button>
+  <div id="quote"></div>
+  <h1 id="objective">Acquire the signal</h1>
+  <div id="hint"></div>
+</section>
+<button id="route" aria-label="Open sector chart"><div><span id="routeLabel">RELAY CHAIN</span><strong id="progress"></strong></div><canvas id="chart" width="540" height="156"></canvas></button>
+<div id="hatches" hidden>
+  <button id="buildShip" hidden><kbd>B</kbd>Build</button>
+  <button id="undock" hidden><kbd>Q</kbd><span>↑ Undock</span><span id="surfaceClass"></span></button>
+  <button id="latch"><kbd>E</kbd><span id="bayLabel">Dock</span></button>
+</div>
+<div id="controls"><kbd>A D</kbd> <span id="helmVerb">Turn</span> <span class="throttle"><kbd>W</kbd> Thrust <kbd>SHIFT</kbd> Boost <kbd>S</kbd> Brake / Rev</span> <kbd>SPACE</kbd> <span id="verb">Mine</span> <kbd>M</kbd> Chart</div>
+<div id="touch">
+  <div class="steering">
+    <button id="left" aria-label="Turn left">↶</button>
+    <button id="right" aria-label="Turn right">↷</button>
+  </div>
+  <div class="engines">
+    <button id="boost">Boost</button><button id="ahead">Thrust</button>
+    <button id="stop">Brake</button><button id="tool">Mine</button>
+  </div>
+</div>
+<div id="refit" hidden>
+  <button id="finishFit">Done</button>
+  <div id="joints" role="group" aria-label="Open hex joints"></div>
+  <div id="tray">
+    <strong id="partDetail"></strong>
+    <span id="fitStatus" role="status"></span>
+    <div id="parts" role="group" aria-label="Ship components"></div>
+  </div>
+</div>
+<dialog id="starmap" aria-label="Star map"></dialog>
+<dialog id="panel">
+  <div class="row"><strong>SIGNAL &nbsp; · &nbsp; STARFALL</strong><button id="close" aria-label="Resume flight">×</button></div>
+  <div class="channels">
+    <button id="shipTab">Ship</button>
+    <button id="routesTab">Routes</button>
+    <button id="logTab">Logbook</button>
+  </div>
+  <section id="map"><canvas id="largeChart" width="1200" height="570"></canvas><p id="log"></p></section>
+  <section id="routesView" hidden>
+    <div class="row"><h2>Plot a course</h2><small>RADIO</small></div>
+    <button id="mailRoute" class="contract" hidden><b>Corridor post</b><span></span><em></em></button>
+    <button id="relayRoute" class="contract"><b>Prospect</b><span></span></button>
+    <div id="contracts"></div>
+    <p>Tracking guides your flight. Deliveries count wherever you fly. Bring ferrite to the parent ring, then tow the frame out to the wreck.</p>
+  </section>
+  <section id="logView" hidden>
+    <section id="postbag" hidden><h2>Letters across the corridor</h2><div id="letters"></div></section>
+    <h2>Station records</h2>
+    <div id="register"></div>
+    <h2>Recent transmissions</h2>
+    <ol id="journal"></ol>
+  </section>
+  <section id="shipView">
+  <section id="equipment" hidden>
+    <h2>Refit the tug</h2>
+    <p id="yard"></p>
+    <div class="row"><button id="winch">Winch · 265 m</button><button id="shield">Shield · ½ damage</button></div>
+  </section>
+  <button id="chapter" class="contract"><b></b><span></span></button>
+  <h2 id="briefing">Bring the corridor back.</h2>
+  <p id="intro">Hold <b>Space</b> to cut ferrite. Release once the tether catches. Fly through Prospect’s ring with the ore. Tow the coil to the dark relay. Open Routes to follow a pilot’s call beyond the network.</p>
+  <p><b>A / D</b> turn the nose. Hold <b>W</b> to thrust. Add <b>Shift</b> for boost. The arrow keys work too. On touch, steer with the curved arrows. Boost includes thrust.</p>
+  <p>In solo flight, <b>E</b> targets the next ship. Fly into its lit bay to take command. <b>Q</b> undocks the smaller craft. Brake near rock to anchor. Thrust releases the line. Tap your ship or press <b>B</b> to snap on a part. Each placement spends stock immediately. Use the map for full redesigns.</p>
+  <p>Press X for the star map. Book a carrier, then press Space near the port to board. At a hostile drop, aim left or right with A or D. Hold Space to fire. The winged circle shows your drift. Hold <b>S</b> to brake along that path. At rest, hold <b>S</b> again to reverse. Let go of reverse to stop. Press the tool again to throw ore along your heading. Double red arcs warn of a lethal approach.</p>
+  <form id="modes"><input id="pilot" maxlength="16" placeholder="Callsign" aria-label="Callsign"><button type="submit" id="join">Join crew</button><button type="button" id="solo">Solo</button></form>
+  <p id="info"></p>
+  <p><a id="offline" href="./solo.html" download="Signal-Frontier.html">Save offline flight ↓</a></p>
+  </section>
+  <div class="row"><button id="reset">Restart solo</button><button id="resume">Resume flight</button></div>
+</dialog>
+<script type="module" src="./game.mjs"></script>
+</body>
+</html>
