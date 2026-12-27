@@ -39,6 +39,27 @@ class WorkflowContractTests(unittest.TestCase):
             [],
         )
 
+    def test_native_and_sanitizer_start_together_after_classification(self) -> None:
+        for before, after in (
+            ("    needs: classify\n    if: needs.classify.outputs.native",
+             "    needs: [classify, policy]\n    if: needs.classify.outputs.native"),
+            ("suite: [native, sanitizer]", "suite: [native]"),
+            ("make test-san TEST_SHARDS=16", "make test"),
+            ("fail-fast: false", "fail-fast: true"),
+        ):
+            with self.subTest(before=before):
+                failures = self.failures(workflow="ci.yml", before=before, after=after)
+                self.assertTrue(any("native matrix" in f for f in failures), failures)
+
+    def test_short_native_companions_wait_for_policy(self) -> None:
+        for lane in ("soak", "cross_platform", "tools"):
+            with self.subTest(lane=lane):
+                body = contract.job_block(self.sources["ci.yml"], lane)
+                self.assertIn("    needs: [classify, policy]\n", body)
+                for category in self.policy["categories"]:
+                    if lane in category["lanes"]:
+                        self.assertIn("native", category["lanes"], category["name"])
+
     def test_shipping_linux_runner_stays_on_tested_image(self) -> None:
         for workflow in ("ci.yml", "deploy-fly.yml", "replay.yml", "release.yml"):
             for runner in ("ubuntu-latest", "ubuntu-26.04", "ubuntu-slim"):

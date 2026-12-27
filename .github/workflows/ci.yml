@@ -101,8 +101,7 @@ jobs:
           python3 scripts/test_check_deployment_inputs.py
           python3 scripts/check_fly_config.py
           python3 scripts/test_check_fly_config.py
-          python3 scripts/check_soak_automation.py
-          python3 scripts/test_check_soak_automation.py
+          make soak-automation
           python3 scripts/check_doc_freshness.py
           python3 scripts/test_check_doc_freshness.py
           bash scripts/check_vendor_drift.sh
@@ -124,26 +123,34 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install native dependencies
         run: |
+          if [[ "${{ matrix.suite }}" == sanitizer ]] && command -v cmake && command -v ninja; then
+            exit 0
+          fi
           sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
-          sudo apt-get install -y clang cmake ninja-build cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
+          packages=(cmake ninja-build)
+          if [[ "${{ matrix.suite }}" == native ]]; then
+            packages+=(clang cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev)
+          fi
+          sudo apt-get install -y "${packages[@]}"
       - name: Run sanitizer tests
         if: matrix.suite == 'sanitizer'
         # Spread long simulation and persistence cases over the same 16
         # buckets as nightly Valgrind, on this one hosted runner.
         run: make test-san TEST_SHARDS=16
-      - name: Run native and policy gates
+      - name: Run native and static analysis gates
         if: matrix.suite == 'native'
         run: |
           make build-server
           make test
           make memzero-codegen
-          make cargo-trust-audit banned-apis deterministic-libm doc-freshness soak-automation vendor-drift
           mkdir -p "$RUNNER_TEMP/cppcheck"
           make cppcheck CPPCHECK="cppcheck -j$(nproc) --cppcheck-build-dir=$RUNNER_TEMP/cppcheck"
 
+  # Soak, tools and platform builds always accompany native. Let the
+  # sanitizer request a runner before those five jobs join the queue.
   soak:
     name: Functional soak
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.soak == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -296,7 +303,7 @@ jobs:
 
   cross_platform:
     name: ${{ matrix.name }} client and server
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.cross_platform == 'true'
     strategy:
       fail-fast: false
@@ -324,7 +331,7 @@ jobs:
 
   tools:
     name: Standalone tool builds and tests
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.tools == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
