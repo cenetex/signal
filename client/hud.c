@@ -9,6 +9,8 @@
 #include "inspect_anim.h"
 #include "inspect_labels.h"
 #include "onboarding.h"
+#include "input.h"
+#include "story_runtime.h"
 #include "world_draw.h"
 #include "avatar.h"
 #include "mining_client.h"
@@ -16,6 +18,7 @@
 #include "manifest.h"
 #include "module_schema.h"
 #include "signal_model.h"
+#include "broken_corridor.h"
 #include "palette.h"
 #include "contract_fit.h"
 #include "ui_clarity.h"
@@ -24,6 +27,7 @@
 #include "hud_attention.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "net_protocol.h"
 #endif
 
 #define HUD_LATENCY_WARN_MS 100.0f
@@ -629,7 +633,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     out.kind = HUD_ACTION_IDLE;
     out.grade = (int)MINING_GRADE_COMMON;
     if (LOCAL_PLAYER.docked) { out.kind = HUD_ACTION_DOCKED; return out; }
-    if (LOCAL_PLAYER.ship->tractor_active) {
+    if (local_tractor_visible()) {
         tractor_feedback_t feedback = player_tractor_feedback(&g.world, &LOCAL_PLAYER);
         if (feedback.kind == TRACTOR_FEEDBACK_FULL ||
             (ship_towed_body_count(LOCAL_PLAYER.ship) == 0 &&
@@ -688,7 +692,8 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     }
     /* Scan results take precedence over towing/fragments — the player
      * actively pointed the beam at a thing they want info about. */
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 1) {
+    bool scan_active = LOCAL_PLAYER.scan_active && local_beam_contact_current();
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 1) {
         const station_t *st = &g.world.stations[LOCAL_PLAYER.scan_target_index];
         out.kind = HUD_ACTION_SCAN_MODULE;
         out.str_a = st->name;
@@ -698,7 +703,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         }
         return out;
     }
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 2) {
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 2) {
         const npc_ship_t *npc = &g.world.npc_ships[LOCAL_PLAYER.scan_target_index];
         out.kind = HUD_ACTION_SCAN_NPC;
         out.str_a = hud_npc_role_label(npc->role);
@@ -708,7 +713,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         out.int_a = total;
         return out;
     }
-    if (LOCAL_PLAYER.scan_active && LOCAL_PLAYER.scan_target_type == 3) {
+    if (scan_active && LOCAL_PLAYER.scan_target_type == 3) {
         const NetPlayerState *np = hud_net_player_state(LOCAL_PLAYER.scan_target_index);
         out.kind = HUD_ACTION_SCAN_PILOT;
         out.int_a = LOCAL_PLAYER.scan_target_index;
@@ -719,7 +724,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
             out.int_b = (int)lroundf(g.world.players[LOCAL_PLAYER.scan_target_index].ship->hull);
         return out;
     }
-    if (LOCAL_PLAYER.scan_active &&
+    if (scan_active &&
         LOCAL_PLAYER.scan_target_type == INSPECT_TARGET_CARGO_POD) {
         int idx = LOCAL_PLAYER.scan_target_index;
         if (idx >= 0 && idx < MAX_CARGO_PODS) {
@@ -743,7 +748,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     if (towed_fragments > 0 || towed_pods > 0) {
         out.kind = HUD_ACTION_TOWING;
         out.int_a = towed_fragments + towed_pods;
-        out.int_b = LOCAL_PLAYER.ship->tractor_active ? 1 : 0;
+        out.int_b = local_tractor_visible() ? 1 : 0;
         out.tier = towed_fragments;
         out.commodity = towed_pods;
         out.grade = (int)hud_best_towed_fragment_grade();
@@ -766,13 +771,13 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
     }
     if (LOCAL_PLAYER.nearby_fragments > 0) {
         out.grade = (int)hud_best_nearby_fragment_grade();
-        if (LOCAL_PLAYER.ship->tractor_active && LOCAL_PLAYER.tractor_fragments > 0) {
+        if (local_tractor_visible() && LOCAL_PLAYER.tractor_fragments > 0) {
             out.kind = HUD_ACTION_TRACTOR_LOCK;
             out.int_a = LOCAL_PLAYER.tractor_fragments;
             out.int_b = LOCAL_PLAYER.nearby_fragments;
             return out;
         }
-        if (LOCAL_PLAYER.ship->tractor_active) {
+        if (local_tractor_visible()) {
             out.kind = HUD_ACTION_TRACTOR_REACHING;
             out.int_b = LOCAL_PLAYER.nearby_fragments;
             return out;
@@ -781,7 +786,7 @@ static hud_action_t hud_classify_action(int cargo_units, int cargo_capacity, flo
         out.int_b = LOCAL_PLAYER.nearby_fragments;
         return out;
     }
-    if (cargo_units >= cargo_capacity) {
+    if (cargo_capacity > 0 && cargo_units >= cargo_capacity) {
         out.kind = HUD_ACTION_HOLD_FULL;
         return out;
     }
@@ -1135,7 +1140,7 @@ static void hud_format_latency_label(char *out, size_t cap) {
 
 static void hud_draw_alpha_banner_and_connection(float screen_w, bool compact) {
     /* Version / connection status — top right */
-    float info_x = ui_text_pos(fmaxf(8.0f, screen_w - (compact ? 100.0f : 140.0f)));
+    float info_x = ui_text_pos(fmaxf(8.0f, screen_w - 184.0f));
     float info_y = ui_text_pos(8.0f);
     sdtx_pos(info_x, info_y);
 #ifdef GIT_HASH
@@ -1283,15 +1288,12 @@ static void hud_draw_alpha_banner_and_connection(float screen_w, bool compact) {
                  "ALPHA // v%s // solo // %s // ",
                  client_hash, latency);
     }
-    int seg_len = (int)strlen(segment);
     int pos = 0;
-    while (pos < cols && pos < (int)sizeof(banner) - 1) {
-        int left = (int)sizeof(banner) - 1 - pos;
-        int copy = seg_len < left ? seg_len : left;
-        memcpy(&banner[pos], segment, copy);
-        pos += copy;
+    while (segment[0] && pos < cols && pos < (int)sizeof(banner) - 1) {
+        for (int i = 0; segment[i] && pos < (int)sizeof(banner) - 1; i++)
+            banner[pos++] = segment[i];
     }
-    banner[pos < (int)sizeof(banner) ? pos : (int)sizeof(banner) - 1] = '\0';
+    banner[pos] = '\0';
     sdtx_pos(0.0f, 0.0f);
     sdtx_color3b(PAL_ALPHA_BANNER);
     sdtx_puts(banner);
@@ -1401,7 +1403,13 @@ static void hud_draw_module_inspect_pane(float screen_w) {
         sdtx_color3b(PAL_ACTIVE);
         sdtx_puts("ONLINE");
     }
-    if (flow != STATION_FLOW_DIAG_NONE) {
+    char cycle[64];
+    if (client_furnace_status(g.inspect_station, g.inspect_module, cycle, sizeof(cycle))) {
+        sdtx_pos(px / cell, (py + next_y) / cell);
+        sdtx_color3b(PAL_ORE_AMBER);
+        sdtx_puts(cycle);
+        next_y += 14.0f;
+    } else if (flow != STATION_FLOW_DIAG_NONE) {
         sdtx_pos(px / cell, (py + next_y) / cell);
         if (flow == STATION_FLOW_DIAG_RUNNING)
             sdtx_color3b(120, 230, 180);
@@ -1929,6 +1937,11 @@ static void hud_npc_label(const npc_ship_t *npc, int idx, char *out, size_t cap)
         char callsign[8];
         mining_callsign_from_pubkey(seed, callsign);
         snprintf(out, cap, "%.7s", callsign);
+        return;
+    }
+    if (g.worker_story.tug_tag == idx + 1 && npc->role == NPC_ROLE_TOW &&
+        npc->home_station == CORRIDOR_WORKS && npc->state == NPC_STATE_TRAVEL_TO_DEST) {
+        snprintf(out, cap, "GULL-7");
         return;
     }
     /* Everything else: runtime slot is presentation only. */
@@ -2998,15 +3011,20 @@ static void hud_draw_signal_lost_warning(float screen_w, float screen_h, float s
 
 /* Render the post-classify shared panels common to compact + wide.
  * Called once per frame after each layout's top-status section. */
-/* Directional hit indicator removed — the rendered triangle didn't
- * read well in practice. Symbol kept (no-op) so the call site doesn't
- * need surgery, and damage_dir_{x,y,timer} keep updating in case a
- * future replacement (audio panning? a 3D-style "incoming" callout?)
- * wants to consume them. The kill-feed + popup + screen shake + audio
- * already cover the "you got hit" telemetry. */
+/* Only a potentially fatal trajectory gets a text warning. Keep the
+ * ordinary approach arc local to the hull. */
 static void hud_draw_hit_indicator(float screen_w, float screen_h) {
-    (void)screen_w;
-    (void)screen_h;
+    const collision_warning_t *warn = &g.impact.warning;
+    if (!warn->lethal || LOCAL_PLAYER.docked || g.death_cinematic.active) return;
+    const char *cause = impact_cause_name(warn->cause);
+    if (!cause) return;
+    char line[48];
+    snprintf(line, sizeof(line), "EVADE // %s", cause);
+    float cell = 8.0f;
+    sdtx_canvas(screen_w, screen_h);
+    sdtx_origin(0, 0);
+    sdtx_color4b(255, 141, 80, 255);
+    sdtx_centered_text(screen_w * 0.5f, screen_h * 0.30f / cell, cell, line);
 }
 
 /* PvP kill-feed — single line at top-center, fades on the timer.
@@ -3277,15 +3295,6 @@ static bool client_ledger_balance_summary(int *strongest_idx,
     return true;
 }
 
-/* Currency label at the player's current (docked or nearby) station.
- * Falls back to "cr" when the station hasn't set a currency_name. */
-static const char *player_current_currency(void) {
-    int st = LOCAL_PLAYER.docked ? LOCAL_PLAYER.current_station : LOCAL_PLAYER.nearby_station;
-    if (st < 0 || st >= MAX_STATIONS) return "cr";
-    const char *cn = g.world.stations[st].currency_name;
-    return (cn && cn[0]) ? cn : "cr";
-}
-
 /* ------------------------------------------------------------------ */
 /* UI scaling / layout helpers                                         */
 /* ------------------------------------------------------------------ */
@@ -3313,6 +3322,9 @@ float ui_window_height(void) {
 float ui_scale(void) {
     float width = ui_window_width();
     float height = ui_window_height();
+    if (width >= 640.0f && height < 520.0f && g.input.mobile_station_top > 0)
+        return clampf((height - 74.0f) / 344.0f, 0.90f, 1.0f);
+    if (width < 560.0f) return 1.24f;
     if ((width < 900.0f) || (height < 620.0f)) {
         return UI_SCALE_TIGHT;
     }
@@ -3353,7 +3365,7 @@ float ui_text_pos(float pixel_value) {
 void draw_ui_scanlines(float x, float y, float width, float height, float spacing, float alpha) {
     begin_line_batch();
     for (float scan_y = y + 10.0f; scan_y < (y + height - 10.0f); scan_y += spacing) {
-        draw_segment_batched(v2(x + 10.0f, scan_y), v2(x + width - 10.0f, scan_y), 0.08f, 0.14f, 0.20f, alpha);
+        draw_segment_batched(v2(x + 10.0f, scan_y), v2(x + width - 10.0f, scan_y), 0.028f, 0.081f, 0.087f, alpha);
     }
     end_line_batch();
 }
@@ -3377,30 +3389,21 @@ void draw_ui_rule(float x0, float x1, float y, float r, float g0, float b, float
     draw_segment(v2(x0, y), v2(x1, y), r, g0, b, alpha);
 }
 
-void draw_ui_panel(float x, float y, float width, float height, float accent) {
-    vec2 center = v2(x + (width * 0.5f), y + (height * 0.5f));
-    float accent_r = 0.26f + (accent * 0.28f);
-    float accent_g = 0.72f + (accent * 0.20f);
-    float accent_b = 0.98f;
-
-    draw_rect_centered(center, width * 0.5f, height * 0.5f, 0.015f, 0.028f, 0.05f, 0.94f);
-    draw_rect_centered(center, (width * 0.5f) - 2.0f, (height * 0.5f) - 2.0f, 0.018f, 0.044f, 0.072f, 0.86f);
-    draw_ui_scanlines(x, y, width, height, 8.0f, 0.06f);
-    draw_rect_outline(center, width * 0.5f, height * 0.5f, 0.09f, 0.18f, 0.28f, 0.34f);
-    draw_ui_corner_brackets(x, y, width, height, accent_r, accent_g, accent_b, 0.82f);
-    draw_ui_rule(x + 14.0f, x + fminf(116.0f, width * 0.28f), y + 14.0f, accent_r, accent_g, accent_b, 0.82f);
-    draw_ui_rule(x + width - fminf(56.0f, width * 0.18f), x + width - 14.0f, y + 14.0f, 0.18f, 0.28f, 0.38f, 0.55f);
+void draw_ui_panel_colored(float x, float y, float width, float height, float ar, float ag, float ab) {
+    vec2 center = v2(x + width * 0.5f, y + height * 0.5f);
+    draw_rect_centered(center, width * 0.5f, height * 0.5f, 0.007f, 0.034f, 0.042f, 0.97f);
+    draw_ui_scanlines(x, y, width, height, 4.0f, 0.45f);
+    begin_line_batch();
+    for (float col = x + 40.0f; col < x + width - 12.0f; col += 40.0f)
+        draw_segment_batched(v2(col, y + 8.0f), v2(col, y + height - 8.0f),
+                             0.024f, 0.073f, 0.080f, 0.42f);
+    end_line_batch();
+    draw_rect_outline(center, width * 0.5f, height * 0.5f, 0.10f, 0.32f, 0.32f, 0.65f);
+    draw_ui_corner_brackets(x, y, width, height, ar, ag, ab, 0.95f);
 }
 
-void draw_ui_panel_colored(float x, float y, float width, float height, float ar, float ag, float ab) {
-    vec2 center = v2(x + (width * 0.5f), y + (height * 0.5f));
-    draw_rect_centered(center, width * 0.5f, height * 0.5f, 0.015f, 0.028f, 0.05f, 0.94f);
-    draw_rect_centered(center, (width * 0.5f) - 2.0f, (height * 0.5f) - 2.0f, 0.018f, 0.044f, 0.072f, 0.86f);
-    draw_ui_scanlines(x, y, width, height, 8.0f, 0.06f);
-    draw_rect_outline(center, width * 0.5f, height * 0.5f, 0.09f, 0.18f, 0.28f, 0.34f);
-    draw_ui_corner_brackets(x, y, width, height, ar, ag, ab, 0.82f);
-    draw_ui_rule(x + 14.0f, x + fminf(116.0f, width * 0.28f), y + 14.0f, ar, ag, ab, 0.82f);
-    draw_ui_rule(x + width - fminf(56.0f, width * 0.18f), x + width - 14.0f, y + 14.0f, 0.18f, 0.28f, 0.38f, 0.55f);
+void draw_ui_panel(float x, float y, float width, float height, float accent) {
+    draw_ui_panel_colored(x, y, width, height, 0.34f + accent * 0.20f, 0.96f, 0.82f);
 }
 
 void get_station_panel_rect(float* x, float* y, float* width, float* height) {
@@ -3421,6 +3424,27 @@ void get_station_panel_rect(float* x, float* y, float* width, float* height) {
         available_h = fmaxf(64.0f, screen_h - (hud_margin * 2.0f));
     float panel_height = fminf(compact ? STATION_PANEL_COMPACT_HEIGHT : STATION_PANEL_HEIGHT,
                                available_h);
+    if (g.input.mobile_station_top <= 0 && screen_w >= 520.0f) {
+        *width = fminf(860.0f, screen_w - 32.0f);
+        *height = fminf(570.0f, screen_h - 32.0f);
+        *x = (screen_w - *width) * 0.5f;
+        *y = (screen_h - *height) * 0.5f;
+        return;
+    }
+    if (g.input.mobile_station_top > 0) {
+        float top = (float)g.input.mobile_station_top / ui_scale();
+        float bottom = 118.0f / ui_scale();
+        if (ui_window_height() < 520.0f && ui_window_width() >= 640.0f) {
+            panel_width = fminf(panel_width, screen_w - 320.0f / ui_scale());
+            top = hud_margin;
+            bottom = 58.0f / ui_scale();
+        }
+        *x = (screen_w - panel_width) * 0.5f;
+        *y = top;
+        *width = panel_width;
+        *height = fmaxf(96.0f, screen_h - top - bottom);
+        return;
+    }
     float panel_x = (screen_w - panel_width) * 0.5f;
     float min_y = hud_margin + top_reserved;
     float max_y = screen_h - hud_margin - bottom_reserved - panel_height;
@@ -3462,9 +3486,11 @@ void get_flight_hud_rects(float* top_x, float* top_y, float* top_w, float* top_h
     float screen_w = ui_screen_width();
     float screen_h = ui_screen_height();
     bool compact = ui_is_compact();
-    float hud_margin = compact ? 16.0f : HUD_MARGIN;
-    float top_width = fminf(compact ? HUD_TOP_PANEL_COMPACT_WIDTH : HUD_TOP_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
-    float top_height = compact ? HUD_TOP_PANEL_COMPACT_HEIGHT : HUD_TOP_PANEL_HEIGHT;
+    float hud_margin = 16.0f;
+    float top_width = fminf(318.0f, screen_w - hud_margin * 2.0f);
+    float top_height = 72.0f;
+    if (LOCAL_PLAYER.ship && signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos) < SIGNAL_BAND_OPERATIONAL)
+        top_height += 15.0f;
     float bottom_width = fminf(compact ? HUD_BOTTOM_PANEL_COMPACT_WIDTH : HUD_BOTTOM_PANEL_WIDTH, screen_w - (hud_margin * 2.0f));
     float bottom_height = compact ? 28.0f : HUD_BOTTOM_PANEL_HEIGHT;
 
@@ -3828,6 +3854,35 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
     /* Plan mode */
     if (g.plan_mode_active) {
         bool ghost = (g.plan_target_station == -1);
+        vec2 fix;
+        if (ghost && g.onboarding.story_focus && LOCAL_PLAYER.ship &&
+            worker_story_beat(&g.worker_story) == WORKER_STORY_APPROACH &&
+            corridor_fix(g.world.stations, &fix)) {
+            vec2 pos = LOCAL_PLAYER.ship->pos;
+            const char *problem = outpost_plan_problem(outpost_plan_slot(&g.world, pos));
+            bool covers = corridor_site(g.world.stations, pos, OUTPOST_SIGNAL_RANGE);
+            float strength = 1.0f - v2_len(v2_sub(fix, pos)) / OUTPOST_SIGNAL_RANGE;
+            int percent = (int)clampf(strength * 100.0f, 0, 100);
+            if (problem) {
+                snprintf(label, label_size, "SITE BLOCKED");
+                snprintf(message, message_size, "%s [B] exits.", problem);
+                *r = 255; *g0 = 140; *b = 60;
+            } else if (!covers) {
+                snprintf(label, label_size, "OUTSIDE GAP");
+                snprintf(message, message_size, "Gap signal %d%%. Move closer until 50%%. [B] exits.", percent);
+                *r = 255; *g0 = 196; *b = 90;
+            } else if (g.plan_type != MODULE_SIGNAL_RELAY) {
+                snprintf(label, label_size, "COVERS GAP");
+                snprintf(message, message_size, "Gap signal %d%%. Select Signal Relay with [R]. [B] exits.", percent);
+                *r = 255; *g0 = 196; *b = 90;
+            } else {
+                snprintf(label, label_size, "COVERS GAP");
+                snprintf(message, message_size, "Gap signal %d%%. [E] locks relay. [R] changes type. [B] exits.", percent);
+                static const uint8_t mint[3] = { PAL_SIGNAL_MINT };
+                *r = mint[0]; *g0 = mint[1]; *b = mint[2];
+            }
+            return true;
+        }
         snprintf(label, label_size, "%s", ghost ? "PLAN GHOST" : "PLAN SLOT");
         if (g.placement_target_ring > 0 && g.placement_target_slot >= 0) {
             if (ghost) {
@@ -3879,8 +3934,14 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
         return true;
     }
 
-    /* Scaffold tow */
-    if (LOCAL_PLAYER.ship->towed_scaffold >= 0) {
+    /* Keep the relay destination visible during the tow. Other kits
+     * retain the generic place/release instructions. */
+    bool guiding_relay = g.onboarding.complete && g.onboarding.story_focus &&
+                         worker_story_beat(&g.worker_story) == WORKER_STORY_REWARD;
+    int tow = LOCAL_PLAYER.ship->towed_scaffold;
+    if (tow >= 0 && !(guiding_relay && !g.worker_story.scaffold_placed &&
+                      tow < MAX_SCAFFOLDS && g.world.scaffolds[tow].active &&
+                      g.world.scaffolds[tow].module_type == MODULE_SIGNAL_RELAY)) {
         snprintf(label, label_size, "SCAFFOLD TOW");
         snprintf(message, message_size, "Towing scaffold. [E] place, tap [Space] release.");
         *r = 160; *g0 = 150; *b = 100;
@@ -3889,7 +3950,7 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
 
     /* Active pickup feedback also belongs in the subtitle: the guide panel
      * hides the action row on both desktop and touch layouts. */
-    if (!LOCAL_PLAYER.docked && LOCAL_PLAYER.ship->tractor_active) {
+    if (!LOCAL_PLAYER.docked && local_tractor_visible()) {
         hud_action_t action = hud_classify_action(0, 0, 0.0f);
         if (action.kind == HUD_ACTION_TRACTOR_FEEDBACK) {
             snprintf(label, label_size, "TRACTOR");
@@ -3920,6 +3981,14 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
                  hud_station_short_name(blocked.station_idx),
                  module_type_name(blocked.type));
         *r = 255; *g0 = 140; *b = 60;
+        return true;
+    }
+
+    /* Nearby plans must not displace a selected founder's own job. */
+    if ((guiding_relay || (g.onboarding.complete && g.onboarding.story_focus && g.worker_story.beacon)) &&
+        onboarding_hint(label, label_size, message, message_size)) {
+        static const uint8_t mint[3] = { PAL_SIGNAL_MINT };
+        *r = mint[0]; *g0 = mint[1]; *b = mint[2];
         return true;
     }
 
@@ -3966,7 +4035,7 @@ static bool build_hud_message_raw(char* label, size_t label_size, char* message,
     {
         int cargo = (int)lroundf(ship_total_cargo(LOCAL_PLAYER.ship));
         int cap = (int)lroundf(ship_cargo_capacity(LOCAL_PLAYER.ship));
-        if (cargo >= cap) {
+        if (cap > 0 && cargo >= cap) {
             label[0] = '\0';
             snprintf(message, message_size, "Hold full. Dock to sell.");
             *r = 180; *g0 = 150; *b = 80;
@@ -4128,6 +4197,29 @@ enum {
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_INPUT = 59,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_FOREIGN = 60,
     SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED = 61,
+    SMOKE_LOOP_STATE_STOCKED_YARD = 62,
+    SMOKE_LOOP_STATE_BUILDER_YARD = 63,
+    SMOKE_LOOP_STATE_TRIANGLE_YARD = 64,
+    SMOKE_LOOP_STATE_EMPTY_FURNACE = 65,
+    SMOKE_LOOP_STATE_CORRIDOR_COVERED = 66,
+    SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE = 67,
+    SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE = 68,
+    SMOKE_LOOP_STATE_CORRIDOR_BLOCKED = 69,
+    SMOKE_LOOP_STATE_CORRIDOR_CROSSED = 70,
+    SMOKE_LOOP_STATE_CORRIDOR_HEADING = 71,
+    SMOKE_LOOP_STATE_RELAY_ORDER = 72,
+    SMOKE_LOOP_STATE_RELAY_LOOSE = 73,
+    SMOKE_LOOP_STATE_RELAY_TOW = 74,
+    SMOKE_LOOP_STATE_RELAY_COLLECT = 75,
+    SMOKE_LOOP_STATE_RELAY_SUPPLY = 76,
+    SMOKE_LOOP_STATE_RELAY_UNVERIFIED = 77,
+    SMOKE_LOOP_STATE_RELAY_DOCK = 78,
+    SMOKE_LOOP_STATE_RESCUE = 79,
+    SMOKE_LOOP_STATE_RESCUE_GATE = 80,
+    SMOKE_LOOP_STATE_RESCUED = 81,
+    SMOKE_LOOP_STATE_RESCUE_TAKEN = 82,
+    SMOKE_LOOP_STATE_INCOMING_ROCK = 83,
+    SMOKE_LOOP_STATE_PASSING_ROCK = 84,
 };
 
 static int smoke_remembered_work_mode = -1;
@@ -4446,7 +4538,9 @@ void smoke_apply_loop_state_for_frame(void) {
     /* Most fixtures intentionally allow input and timers to evolve after
      * setup. Interaction fixtures must overwrite streamed state at the
      * render boundary to keep their visual telemetry stable. */
-    if ((smoke_loop_state_override >= SMOKE_LOOP_STATE_GUIDE_FIRST_ROCK &&
+    if (smoke_loop_state_override == SMOKE_LOOP_STATE_INCOMING_ROCK ||
+        smoke_loop_state_override == SMOKE_LOOP_STATE_PASSING_ROCK ||
+        (smoke_loop_state_override >= SMOKE_LOOP_STATE_GUIDE_FIRST_ROCK &&
          smoke_loop_state_override <= SMOKE_LOOP_STATE_TRACTOR_RECEIVED_MIXED) ||
         smoke_loop_state_override ==
             SMOKE_LOOP_STATE_MODULE_CARGO_TRACTOR ||
@@ -4501,6 +4595,7 @@ static void smoke_set_onboarding_economy_progress(bool earned,
 }
 
 static void smoke_clear_loop_state(void) {
+    mining_client_tick(mining_client_get()->fracture_search_timer);
     server_player_t *sp = &LOCAL_PLAYER;
     float max_hull = ship_max_hull(sp->ship);
 
@@ -4685,6 +4780,68 @@ static int smoke_apply_loop_state(int state) {
     switch (state) {
     case SMOKE_LOOP_STATE_CLEAR:
         return 1;
+    case SMOKE_LOOP_STATE_INCOMING_ROCK:
+    case SMOKE_LOOP_STATE_PASSING_ROCK: {
+        g.local_server.active = false;
+        sp->ship->pos = g.camera_pos = v2(2100, 2400);
+        sp->ship->vel = v2(0, 0);
+        sp->ship->hull = 5;
+        float offset = state == SMOKE_LOOP_STATE_INCOMING_ROCK ? 0 : 120;
+        smoke_seed_asteroid(0, ASTEROID_TIER_M, COMMODITY_FERRITE_ORE,
+                            v2_add(sp->ship->pos, v2(160, offset)), 30, 1, 42);
+        g.world.asteroids[0].vel = v2(-300, 0);
+        return 1;
+    }
+    case SMOKE_LOOP_STATE_STOCKED_YARD:
+    case SMOKE_LOOP_STATE_BUILDER_YARD:
+    case SMOKE_LOOP_STATE_TRIANGLE_YARD: {
+        sp->ship->hull_class = state == SMOKE_LOOP_STATE_STOCKED_YARD ? HULL_CLASS_MINER
+            : state == SMOKE_LOOP_STATE_BUILDER_YARD ? HULL_CLASS_BUILDER : HULL_CLASS_TRIANGLE;
+        sp->ship->hull = ship_max_hull(sp->ship);
+        g.local_server.active = false;
+        station_t *st = &g.world.stations[0];
+        st->signal_range = 6000.0f;
+        st->signal_connected = true;
+        st->module_count = 1;
+        st->modules[0] = (station_module_t){.type = MODULE_SHIPYARD, .ring = 1};
+        st->pending_ship_build_count = 0;
+        shipyard_bill_t bill = {0};
+        hull_class_t target = state == SMOKE_LOOP_STATE_STOCKED_YARD ? HULL_CLASS_DRONE_CARGO
+            : state == SMOKE_LOOP_STATE_BUILDER_YARD ? HULL_CLASS_HEAVY : HULL_CLASS_MINER;
+        if (!shipyard_bill_for_ship(sp->ship, target, &bill)) return 0;
+        if (state == SMOKE_LOOP_STATE_BUILDER_YARD) bill.units[COMMODITY_LASER_MODULE] = 1;
+        g.station_stock_summary_valid[0] = true;
+        memset(g.station_manifest_summary[0], 0, sizeof(g.station_manifest_summary[0]));
+        for (int c = 0; c < COMMODITY_COUNT; c++) {
+            int n = bill.units[c];
+            g.station_stock_summary[0][c] = (float)n;
+            if (!n) continue;
+            g.station_manifest_summary[0][c][MINING_GRADE_COMMON] = (uint16_t)n;
+            int slot = st->module_count++;
+            st->modules[slot] = (station_module_t){
+                .type = MODULE_HOPPER, .commodity = (commodity_t)c, .ring = 1, .slot = slot,
+            };
+        }
+        smoke_set_onboarding_economy_progress(true, true, true);
+        sp->ship->pos = st->pos;
+        sp->docked = true;
+        g.was_docked = true;
+        g.station_view = STATION_VIEW_YARD;
+        g.dock_settle_timer = 0.0f;
+        return 1;
+    }
+    case SMOKE_LOOP_STATE_EMPTY_FURNACE: {
+        if (!g.world.station_count) return 0;
+        station_t *st = &g.world.stations[0];
+        for (int i = 0; i < st->module_count; i++) {
+            station_module_t *module = &st->modules[i];
+            if (module->type != MODULE_FURNACE) continue;
+            module->active_pulse = 0.0f;
+            module->flow_diag = STATION_FLOW_DIAG_NO_INPUT;
+            return 1;
+        }
+        return 0;
+    }
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_ACTIVE:
     case SMOKE_LOOP_STATE_REFIT_SUPPLY_INACTIVE:
         if (g.world.station_count <= 2 ||
@@ -4865,6 +5022,9 @@ static int smoke_apply_loop_state(int state) {
         st->modules[press_idx].craft_progress = 0.55f;
         st->modules[press_idx].flow_diag = STATION_FLOW_DIAG_RUNNING;
 
+        if (station_has_yard_berths(st))
+            st->arm_rotation[0] -= module_angle_ring(
+                st, st->modules[hopper_idx].ring, st->modules[hopper_idx].slot);
         vec2 hopper = module_world_pos_ring(
             st, st->modules[hopper_idx].ring,
             st->modules[hopper_idx].slot);
@@ -5016,30 +5176,39 @@ static int smoke_apply_loop_state(int state) {
         station_t *st = &g.world.stations[0];
         int source_modules[2] = {-1, -1};
         for (int m = 0; m < st->module_count; m++) {
-            if (st->modules[m].scaffold) continue;
-            if (source_modules[0] < 0) {
+            station_module_t *module = &st->modules[m];
+            if (!module->scaffold && module->type == MODULE_FURNACE &&
+                module_instance_input_ore(module) == COMMODITY_FERRITE_ORE) {
                 source_modules[0] = m;
-            } else {
-                source_modules[1] = m;
+                source_modules[1] = station_furnace_hopper(st, m);
                 break;
             }
         }
         if (source_modules[0] < 0 || source_modules[1] < 0) return 0;
 
+        for (int i = 0; i < 2; i++) {
+            int arm = st->modules[source_modules[i]].ring - 1;
+            st->arm_rotation[arm] = -st->ring_offset[arm];
+        }
         vec2 source_a = module_world_pos_ring(
             st, st->modules[source_modules[0]].ring,
             st->modules[source_modules[0]].slot);
         vec2 source_b = module_world_pos_ring(
             st, st->modules[source_modules[1]].ring,
             st->modules[source_modules[1]].slot);
-        vec2 midpoint = v2_scale(v2_add(source_a, source_b), 0.5f);
+        vec2 midpoint = station_smelt_cradle(st, source_modules[0], source_modules[1]);
         vec2 axis = v2_norm(v2_sub(source_b, source_a));
         vec2 normal = v2(-axis.y, axis.x);
-        vec2 target = v2_add(midpoint, v2_scale(normal, 115.0f));
+        vec2 target = midpoint;
         smoke_seed_asteroid(0, ASTEROID_TIER_S,
                             COMMODITY_FERRITE_ORE, target,
                             14.0f, 1.0f, 607.0f);
         g.world.asteroids[0].fracture_child = true;
+        g.world.asteroids[0].smelt_progress = 0.55f;
+        station_module_t *furnace = &st->modules[source_modules[0]];
+        furnace->last_smelt_commodity = COMMODITY_FERRITE_ORE;
+        furnace->active_pulse = 1.0f;
+        furnace->flow_diag = STATION_FLOW_DIAG_RUNNING;
 
         g.world.interactions.count = 0;
         for (int beam = 0; beam < 2; beam++) {
@@ -5120,6 +5289,138 @@ static int smoke_apply_loop_state(int state) {
         g.hail_credits = 123.0f;
         g.hail_timer = 6.0f;
         g.hail_station_index = 0;
+        return 1;
+    case SMOKE_LOOP_STATE_RELAY_ORDER:
+    case SMOKE_LOOP_STATE_RELAY_LOOSE:
+    case SMOKE_LOOP_STATE_RELAY_TOW:
+    case SMOKE_LOOP_STATE_RELAY_COLLECT:
+    case SMOKE_LOOP_STATE_RELAY_SUPPLY:
+    case SMOKE_LOOP_STATE_RELAY_UNVERIFIED:
+    case SMOKE_LOOP_STATE_RELAY_DOCK: {
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        g.local_server.active = false;
+        bool placed = state >= SMOKE_LOOP_STATE_RELAY_COLLECT;
+        station_t *site = &g.world.stations[SMOKE_OUTPOST_INDEX];
+        site->pos = v2(0, 9000);
+        site->planned = !placed;
+        site->scaffold = placed;
+        sp->docked = state == SMOKE_LOOP_STATE_RELAY_DOCK;
+        sp->current_station = sp->docked ? SMOKE_OUTPOST_INDEX : 0;
+        sp->ship->pos = sp->docked ? site->pos : v2(0, 5000);
+        g.camera_pos = sp->ship->pos;
+        g.camera_initialized = true;
+        vec2 expected = g.world.stations[CORRIDOR_YARD].pos;
+        if (state == SMOKE_LOOP_STATE_RELAY_LOOSE || state == SMOKE_LOOP_STATE_RELAY_TOW) {
+            bool towing = state == SMOKE_LOOP_STATE_RELAY_TOW;
+            g.world.scaffolds[0] = (scaffold_t){
+                .active = true, .module_type = MODULE_SIGNAL_RELAY, .owner = g.local_player_slot,
+                .state = towing ? SCAFFOLD_TOWING : SCAFFOLD_LOOSE,
+                .pos = towing ? sp->ship->pos : v2_add(expected, v2(300, 0)),
+            };
+            if (towing) sp->ship->towed_scaffold = 0;
+            expected = towing ? site->pos : g.world.scaffolds[0].pos;
+        }
+        NetManifestSummaryEntry frames = {
+            .commodity = COMMODITY_FRAME, .grade = MINING_GRADE_COMMON,
+            .count = state == SMOKE_LOOP_STATE_RELAY_SUPPLY || sp->docked ? 12 : 0,
+        };
+        apply_remote_player_manifest(&frames, 1, NULL, 0);
+        if (frames.count) expected = site->pos;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED |
+                               WORKER_STORY_OUTPOST_PLACED;
+        story_runtime_bulletin(&(sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = g.local_player_slot,
+            .operator_post = {
+                .station = CORRIDOR_WORKS, .npc = UINT8_MAX, .phase = CORRIDOR_REPORT,
+                .site = CORRIDOR_PLANNED, .scaffold_placed = placed,
+                .site_tag = state == SMOKE_LOOP_STATE_RELAY_UNVERIFIED ? 0 : SMOKE_OUTPOST_INDEX + 1,
+                .frames_needed = 48, .frames_supplied = placed ? 18 : 0,
+            },
+        });
+        /* Check the actual compass target independently of the subtitle. */
+        vec2 target;
+        bool found = story_runtime_target(&target);
+        if (state == SMOKE_LOOP_STATE_RELAY_UNVERIFIED) return !found;
+        return found && v2_dist_sq(target, expected) < 1.0f;
+    }
+    case SMOKE_LOOP_STATE_CORRIDOR_COVERED:
+    case SMOKE_LOOP_STATE_CORRIDOR_OUTSIDE:
+    case SMOKE_LOOP_STATE_CORRIDOR_BLOCKED:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_PLAN_GHOST)) return 0;
+        g.worker_story = (worker_story_state_t){.loaded = true};
+        g.onboarding.story_focus = true;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        sp->ship->pos = state == SMOKE_LOOP_STATE_CORRIDOR_BLOCKED
+            ? g.world.stations[SIGNAL_FREEPORT_STATION_INDEX].pos
+            : state == SMOKE_LOOP_STATE_CORRIDOR_COVERED ? v2(0, 9000) : v2(0, 7000);
+        return 1;
+    case SMOKE_LOOP_STATE_RESCUE:
+    case SMOKE_LOOP_STATE_RESCUE_GATE:
+    case SMOKE_LOOP_STATE_RESCUED:
+    case SMOKE_LOOP_STATE_RESCUE_TAKEN: {
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE)) return 0;
+        g.local_server.active = false;
+        sp->docked = false;
+        sp->ship->pos = v2(0, 10200);
+        sp->ship->angle = 0;
+        sp->ship->mining_level = 0;
+        sim_event_t survey = {
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = g.local_player_slot,
+            .operator_post = {.station = CORRIDOR_WORKS, .npc = 0, .phase = CORRIDOR_REPORT,
+                .site = CORRIDOR_ONLINE, .rescue_contract_tag = 1, .flights = 12},
+        };
+        story_runtime_bulletin(&survey);
+        vec2 rock = v2_add(sp->ship->pos, v2(0, 350));
+        sim_event_t beacon = survey;
+        beacon.operator_post.phase = CORRIDOR_BEACON;
+        beacon.operator_post.blocker = rock;
+        beacon.operator_post.laser_level = state == SMOKE_LOOP_STATE_RESCUE_GATE ? 2 : 0;
+        story_runtime_bulletin(&beacon);
+        vec2 target;
+        if (!story_runtime_target(&target) || v2_dist_sq(target, rock) > 1.0f ||
+            g.worker_story.flights != 12) return 0;
+        if (state == SMOKE_LOOP_STATE_RESCUE_TAKEN) {
+            story_runtime_bulletin(&survey);
+            return !story_runtime_target(&target) && !g.worker_story.remembered;
+        }
+        if (state == SMOKE_LOOP_STATE_RESCUED) {
+            uint16_t before = g.worker_story.flags;
+            beacon.operator_post.phase = CORRIDOR_RESCUED;
+            beacon.player_id = (g.local_player_slot + 1) % MAX_PLAYERS;
+            story_runtime_bulletin(&beacon);
+            if (!g.worker_story.beacon || g.worker_story.remembered) return 0;
+            beacon.player_id = g.local_player_slot;
+            story_runtime_bulletin(&beacon);
+            g.notice_timer = 0;
+            return g.worker_story.remembered && !story_runtime_target(&target) &&
+                   g.worker_story.flags == before;
+        }
+        return 1;
+    }
+    case SMOKE_LOOP_STATE_CORRIDOR_HEADING:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        sp->docked = false;
+        sp->ship->pos = v2(0, 6000);
+        sp->ship->angle = 0;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED;
+        return 1;
+    case SMOKE_LOOP_STATE_CORRIDOR_CROSSED:
+    case SMOKE_LOOP_STATE_CORRIDOR_SHUTTLE:
+        if (!smoke_apply_loop_state(SMOKE_LOOP_STATE_STORY_CALL)) return 0;
+        g.worker_story.flags = WORKER_STORY_HELIOS_HAILED | WORKER_STORY_KEPLER_HAILED |
+                               WORKER_STORY_SIGNAL_GAP_CROSSED | WORKER_STORY_BLACKGLASS_HAILED;
+        worker_story_survey(&g.worker_story, false, CORRIDOR_ONLINE);
+        story_runtime_bulletin(&(sim_event_t){
+            .type = SIM_EVENT_OPERATOR_POST, .player_id = -1,
+            .operator_post = {
+                .station = CORRIDOR_WORKS, .npc = 0, .frames = 2,
+                .phase = state == SMOKE_LOOP_STATE_CORRIDOR_CROSSED
+                    ? CORRIDOR_CROSSED : CORRIDOR_DEPARTED,
+            },
+        });
+        g.notice_timer = 0.0f;
         return 1;
     case SMOKE_LOOP_STATE_PLAN_GHOST:
         g.plan_mode_active = true;
@@ -5365,8 +5666,7 @@ static int smoke_apply_loop_state(int state) {
         sp->docked = true;
         g.station_view = STATION_VIEW_TRADE;
         g.onboarding.welcomed = true;
-        g.worker_story.flags = 0u;
-        g.worker_story.loaded = true;
+        g.worker_story = (worker_story_state_t){.loaded = true};
         g.onboarding.story_focus = true;
         return 1;
     case SMOKE_LOOP_STATE_SCAN_LASER_FAB: {
@@ -5554,6 +5854,39 @@ int set_smoke_loop_state(int state) {
     int ok = smoke_apply_loop_state(state);
     smoke_loop_state_override = ok ? state : 0;
     return ok;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_impact_warning(void) {
+    if (!smoke_hooks_enabled()) return -1;
+    const collision_warning_t *warn = &g.impact.warning;
+    if (warn->damage <= 0) return 0;
+    return warn->lethal && warn->direction.x > 0.99f && warn->cause == DEATH_CAUSE_ASTEROID ? 2 : 1;
+}
+
+/* Exercise the actual packet decoder and event dispatch in one browser
+ * turn. A soft bump must not alter HP. Confirmation must keep its age. */
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_impact_packets(void) {
+    if (!smoke_hooks_enabled() || smoke_loop_state_override != SMOKE_LOOP_STATE_PASSING_ROCK)
+        return 0;
+    uint8_t buf[NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE];
+    int slot = g.local_player_slot;
+    g.impact = (impact_feedback_t){0};
+    g.world.bumps[slot] = (ship_bump_t){v2(-1, 0), 45, DEATH_CAUSE_RAM};
+    int len = serialize_owner_bump_v2(buf, &g.world, slot);
+    if (len <= 0) return 0;
+    net_loopback_receive(buf, len);
+    if (g.impact.strength <= 0 || g.impact.confirmed || g.impact.direction.x > -0.99f) return 0;
+    g.impact.age = 0.08f;
+    sim_event_t hit = {
+        .type = SIM_EVENT_DAMAGE, .player_id = slot,
+        .damage = {.amount = 3, .direction = v2(-1, 0), .cause = DEATH_CAUSE_RAM},
+    };
+    serialize_event_record_v2(buf + NET_EVENT_V2_HEADER_SIZE, &hit);
+    net_loopback_receive(buf, len);
+    return g.impact.confirmed && g.impact.age == 0.08f &&
+           g.impact.direction.x < -0.99f && LOCAL_PLAYER.ship->hull == 5;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -5867,22 +6200,12 @@ void draw_hud_panels(void) {
         draw_ui_panel(panel_x, panel_y, panel_w, panel_h, 0.18f);
         return;
     }
-    float top_x = 0.0f, top_y = 0.0f, top_w = 0.0f, top_h = 0.0f;
-    float bottom_x = 0.0f, bottom_y = 0.0f, bottom_w = 0.0f, bottom_h = 0.0f;
-    get_flight_hud_rects(&top_x, &top_y, &top_w, &top_h, &bottom_x, &bottom_y, &bottom_w, &bottom_h);
-
-    /* Top flight HUD panel — suppressed while docked so the station terminal
-     * is the only status surface in view. */
-    if (!(LOCAL_PLAYER.docked && g.dock_settle_timer <= 0.0f)) {
-        draw_ui_panel(top_x, top_y, top_w, top_h, 0.03f);
-    }
 
     if (LOCAL_PLAYER.docked && g.dock_settle_timer <= 0.0f) {
         float panel_x = 0.0f;
         float panel_y = 0.0f;
         float panel_w = 0.0f;
         float panel_h = 0.0f;
-        bool compact = ui_is_compact();
         station_ui_state_t ui = { 0 };
         build_station_ui_state(&ui);
         get_station_panel_rect(&panel_x, &panel_y, &panel_w, &panel_h);
@@ -5893,84 +6216,7 @@ void draw_hud_panels(void) {
             station_role_color(ui.station, &sr, &sg, &sb);
             draw_ui_panel_colored(panel_x, panel_y, panel_w, panel_h, sr, sg, sb);
         }
-
-        float inner_x = panel_x + 18.0f;
-
-        /* Divider rule below the persistent header band (drawn by
-         * station_ui.c at panel_y + 26/42/58). The rule visually separates
-         * the always-visible header (name/role/balance/hull/hold/ticker)
-         * from the per-view content body below. */
-        draw_ui_rule(inner_x, panel_x + panel_w - 18.0f, panel_y + 72.0f,
-            0.14f, 0.26f, 0.38f, 0.70f);
-
-        /* Content body draws directly on the outer panel — no nested frame. */
-
-        /* Ship status strip -- persistent labeled ship state.
-         * Layout: "HULL" label, hull meter, "HULL N/N", gap, "CARGO" label,
-         * cargo meter, "CARGO N/N", then "LSR N HLD N TRC N" on the right.
-         * Pip rows replaced by inline text chips to match the terminal voice. */
-        {
-            float strip_y = panel_y + panel_h - (compact ? 32.0f : 38.0f);
-            float label_y = strip_y + 6.0f;     /* text baseline inside strip */
-            float meter_y = strip_y + 10.0f;    /* meter top */
-            float meter_h = 8.0f;
-            float meter_w = compact ? 80.0f : 100.0f;
-            const float cell_w = 8.0f;
-
-            const ship_t *ship = LOCAL_PLAYER.ship;
-            int hull_n = (int)lroundf(ship->hull);
-            int hull_m = (int)lroundf(ship_max_hull(ship));
-            int carg_n = (int)lroundf(ship_total_cargo(ship));
-            int carg_m = (int)lroundf(ship_cargo_capacity(ship));
-
-            float x = inner_x + 6.0f;
-
-            /* HULL label */
-            sdtx_color3b(PAL_TEXT_FADED);
-            sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
-            sdtx_puts("HULL");
-            x += 5.0f * cell_w;
-            /* Hull meter */
-            draw_ui_meter(x, meter_y, meter_w, meter_h,
-                ship->hull / ship_max_hull(ship), 0.96f, 0.54f, 0.28f);
-            x += meter_w + 6.0f;
-            /* Hull numeric */
-            char hull_buf[20];
-            snprintf(hull_buf, sizeof(hull_buf), "%d/%d", hull_n, hull_m);
-            sdtx_color3b(PAL_TEXT_SECONDARY);
-            sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
-            sdtx_puts(hull_buf);
-            x += ((float)strlen(hull_buf) + 2.0f) * cell_w;
-
-            /* CARGO label */
-            sdtx_color3b(PAL_TEXT_FADED);
-            sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
-            sdtx_puts("CARGO");
-            x += 6.0f * cell_w;
-            draw_ui_meter(x, meter_y, meter_w, meter_h,
-                (float)carg_n / fmaxf(1.0f, (float)carg_m), 0.26f, 0.90f, 0.72f);
-            x += meter_w + 6.0f;
-            char carg_buf[20];
-            snprintf(carg_buf, sizeof(carg_buf), "%d/%d", carg_n, carg_m);
-            sdtx_color3b(PAL_TEXT_SECONDARY);
-            sdtx_pos(ui_text_pos(x), ui_text_pos(label_y));
-            sdtx_puts(carg_buf);
-
-            /* Upgrade chips — right-aligned inside the panel. */
-            if (!compact) {
-                char chips[32];
-                snprintf(chips, sizeof(chips), "LSR %d  HLD %d  TRC %d",
-                         ship->mining_level, ship->hold_level, ship->tractor_level);
-                float chips_w = (float)strlen(chips) * cell_w;
-                sdtx_color3b(PAL_NAV_BLUE);
-                sdtx_pos(ui_text_pos(panel_x + panel_w - 22.0f - chips_w),
-                         ui_text_pos(label_y));
-                sdtx_puts(chips);
-            }
-        }
     }
-
-    /* Message panel background removed — text only now */
 }
 
 /* ------------------------------------------------------------------ */
@@ -6021,6 +6267,15 @@ static bool draw_death_overlay(float screen_w, float screen_h) {
     /* Title. */
     sdtx_color4b(PAL_DEATH_TITLE, a8);
     sdtx_centered_text(cx, (cy - 60.0f) / cell, cell, "SHIP DESTROYED");
+    const char *cause = impact_cause_name(g.impact.fatal_cause);
+    if (cause) {
+        char line[56];
+        if (g.impact.fatal_damage > 0)
+            snprintf(line, sizeof(line), "%s  //  %.1f DAMAGE", cause, g.impact.fatal_damage);
+        else snprintf(line, sizeof(line), "%s", cause);
+        sdtx_color4b(PAL_DEATH_PROMPT, a8);
+        sdtx_centered_text(cx, (cy - 39.0f) / cell, cell, line);
+    }
 
     /* Stats. */
     float row = (cy - 16.0f) / cell;
@@ -6134,6 +6389,55 @@ static void draw_save_status(void) {
 #endif
 }
 
+static void hud_instruments(float x, float y, float width) {
+    const ship_t *ship = LOCAL_PLAYER.ship;
+    int values[] = { (int)lroundf(ship->hull), ship_towed_body_count(ship),
+                     (int)lroundf(ship_total_cargo(ship)) };
+    int limits[] = { (int)lroundf(ship_max_hull(ship)), ship_tow_body_capacity(ship),
+                     (int)lroundf(ship_cargo_capacity(ship)) };
+    const char *labels[] = { "HULL", "TOW", "CARGO" };
+    const char *short_labels[] = { "H", "TOW", "C" };
+    uint8_t colors[][3] = { { PAL_SIGNAL_MINT }, { 255, 207, 93 }, { 123, 195, 255 } };
+    if (values[0] * 3 < limits[0]) {
+        colors[0][0] = 255;
+        colors[0][1] = 98;
+        colors[0][2] = 77;
+    }
+    int count = limits[2] > 0 ? 3 : 2;
+    float gap = width < 250.0f ? 6.0f : 12.0f;
+    float slot = (width + gap) / count - gap;
+    float cell = slot >= 84.0f ? 9.0f : fminf(8.0f, slot / 9.0f);
+    sdtx_canvas(ui_screen_width() * 8.0f / cell, ui_screen_height() * 8.0f / cell);
+    for (int i = 0; i < count; i++) {
+        float left = x + i * (slot + gap);
+        char units[32];
+        snprintf(units, sizeof(units), "%d/%d", values[i], limits[i]);
+        const char *label = (strlen(labels[i]) + 1 + strlen(units)) * cell <= slot
+            ? labels[i] : short_labels[i];
+        uint8_t *c = colors[i];
+        sdtx_color3b(c[0], c[1], c[2]);
+        sdtx_pos(left / cell, y / cell);
+        sdtx_puts(label);
+        sdtx_pos((left + slot) / cell - (float)strlen(units), y / cell);
+        sdtx_color3b(PAL_TEXT_PRIMARY);
+        sdtx_puts(units);
+        int ticks = i == 1 && limits[i] > 0 ? limits[i] : 10;
+        float pitch = slot / ticks;
+        float fill = limits[i] > 0 ? (float)values[i] * ticks / limits[i] : 0.0f;
+        for (int j = 0; j < ticks; j++) {
+            float start = left + j * pitch;
+            float w = pitch - 1.5f;
+            float lit = w * clampf(fill - j, 0.0f, 1.0f);
+            draw_rect_centered(v2(start + w * 0.5f, y + 15.0f), w * 0.5f, 2.0f,
+                               0.09f, 0.22f, 0.24f, 0.97f);
+            if (lit > 0.0f)
+                draw_rect_centered(v2(start + lit * 0.5f, y + 15.0f), lit * 0.5f, 2.0f,
+                                   c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f, 0.98f);
+        }
+    }
+    sdtx_canvas(ui_screen_width() / ui_text_zoom(), ui_screen_height() / ui_text_zoom());
+}
+
 void draw_hud(void) {
     draw_save_status();
     float screen_w = ui_screen_width();
@@ -6177,11 +6481,6 @@ void draw_hud(void) {
     float message_w = 0.0f;
     float message_h = 0.0f;
     get_flight_hud_rects(&top_x, &top_y, &top_w, &top_h, &bottom_x, &bottom_y, &bottom_w, &bottom_h);
-    float top_text_x = ui_text_pos(top_x + 16.0f);
-    float top_row_0 = ui_text_pos(top_y + 16.0f);
-    float top_row_1 = ui_text_pos(top_y + (compact ? 24.0f : 30.0f));
-    float top_row_2 = ui_text_pos(top_y + (compact ? 32.0f : 44.0f));
-    float top_row_3 = ui_text_pos(top_y + (compact ? 40.0f : 58.0f));
     char message_label[32] = { 0 };
     char message_text[320] = { 0 };
     /* Up to 4 wrapped lines for the subtitle. Long station hails land
@@ -6191,20 +6490,10 @@ void draw_hud(void) {
     uint8_t message_r = 164;
     uint8_t message_g = 177;
     uint8_t message_b = 205;
-    int hull_units = (int)lroundf(LOCAL_PLAYER.ship->hull);
-    int hull_capacity = (int)lroundf(ship_max_hull(LOCAL_PLAYER.ship));
-
-    /* --- Low HP warning: pulsing red text in message area instead of vignette --- */
-    /* (hull warning state is used by build_hud_message to show HULL INTEGRITY FAILING) */
     int cargo_units = (int)lroundf(ship_total_cargo(LOCAL_PLAYER.ship));
-    int credits = (int)lroundf(player_current_balance());
     int cargo_capacity = (int)lroundf(ship_cargo_capacity(LOCAL_PLAYER.ship));
     const station_t* current_station = current_station_ptr();
     const station_t* navigation_station = navigation_station_ptr();
-    station_ui_state_t ui = { 0 };
-    if (LOCAL_PLAYER.docked) {
-        build_station_ui_state(&ui);
-    }
     int station_distance = 0;
 
     vec2 forward = v2_from_angle(LOCAL_PLAYER.ship->angle);
@@ -6228,20 +6517,39 @@ void draw_hud(void) {
     sdtx_font(0);
     sdtx_origin(0.0f, 0.0f);
     sdtx_home();
+    float sig_quality = signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos);
+    if (LOCAL_PLAYER.docked) {
+        if (g.dock_settle_timer <= 0.0f) {
+            station_ui_state_t ui = { 0 };
+            build_station_ui_state(&ui);
+            draw_station_services(&ui);
+            float x, y, w, h;
+            get_station_panel_rect(&x, &y, &w, &h);
+            float footer = y + h - 34.0f;
+            draw_ui_rule(x + 12, x + w - 12, footer, 0.10f, 0.32f, 0.32f, 0.8f);
+            hud_instruments(x + 14, footer + 7, w - 28 - (w >= 580 ? 184 : 0));
+            if (w >= 580) {
+                const ship_t *ship = LOCAL_PLAYER.ship;
+                sdtx_pos((x + w - 182) / 8, (footer + 11) / 8);
+                sdtx_color3b(PAL_NAV_BLUE);
+                sdtx_printf("LSR %d  HLD %d  TRC %d", ship->mining_level, ship->hold_level, ship->tractor_level);
+            }
+        }
+        hud_draw_shared_panels(screen_w, screen_h, sig_quality, compact);
+        return;
+    }
     bool message_panel_visible = hud_should_draw_message_panel();
     if (message_panel_visible) {
         int message_cols = 0;
         get_hud_message_panel_rect(&message_x, &message_y, &message_w, &message_h);
         build_hud_message(message_label, sizeof(message_label), message_text, sizeof(message_text), &message_r, &message_g, &message_b);
         message_cols = (int)((message_w - 28.0f) / (HUD_CELL * ui_text_zoom()));
-        /* Wrap into up to HUD_MSG_LINES word-wrapped lines. Long station
-         * hails ("Station: MOTD  (balance N cur)") fit fully now; the
-         * old 2-line splitter dropped everything past line 1. */
-        wrap_hud_message_lines(message_text, message_cols, message_lines,
-                               HUD_MSG_LINE_CAP, HUD_MSG_LINES);
+        onboarding_compact_guide(message_text);
+        char full[360];
+        snprintf(full, sizeof(full), "%s%s%s", message_label, message_label[0] ? " :: " : "", message_text);
+        wrap_hud_message_lines(full, message_cols, message_lines, HUD_MSG_LINE_CAP, HUD_MSG_LINES);
     }
 
-    float sig_quality = signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos);
     int sig_pct = (int)lroundf(sig_quality * 100.0f);
     const char* sig_band = signal_band_name(sig_quality);
     uint8_t sig_r, sig_g, sig_b;
@@ -6256,60 +6564,55 @@ void draw_hud(void) {
         sig_r = c[0]; sig_g = c[1]; sig_b = c[2];
     }
 
+    float left = top_x + 12.0f;
+    float content_w = top_w - 24.0f;
+    draw_ui_panel(top_x, top_y, top_w, top_h + (message_panel_visible ? 0 : 15), 0.03f);
+    char band[24];
+    snprintf(band, sizeof(band), "%s %d%%", sig_band, sig_pct);
+    const char *cs = net_local_callsign();
+    const char *tag = (cs && *cs) ? cs : "SHIP";
+    float header_cell = content_w >= 255.0f ? 9.0f : 8.0f;
+    sdtx_canvas(screen_w * 8 / header_cell, screen_h * 8 / header_cell);
+    sdtx_pos(left / header_cell, (top_y + 10) / header_cell);
+    sdtx_color3b(PAL_SIGNAL_MINT);
+    int cols = (int)(content_w / header_cell) - (int)strlen(band) - 1;
+    sdtx_printf("%.*s", cols, tag);
+    if ((int)strlen(tag) + 10 < cols) {
+        sdtx_color3b(PAL_TEXT_SECONDARY);
+        sdtx_puts(" // FLIGHT");
+    }
+    sdtx_pos((left + content_w) / header_cell - strlen(band), (top_y + 10) / header_cell);
+    sdtx_color3b(sig_r, sig_g, sig_b);
+    sdtx_puts(band);
+    hud_instruments(left, top_y + 28, content_w);
+    float row = top_y + 54;
+    if (sig_quality < SIGNAL_BAND_OPERATIONAL) {
+        sdtx_pos(left / 8, row / 8);
+        sdtx_color3b(sig_r, sig_g, sig_b);
+        sdtx_printf("MINE %d%% CTRL %d%%", (int)lroundf(signal_mining_efficiency(sig_quality) * 100),
+                    (int)lroundf(signal_control_scale(sig_quality) * 100));
+        row += 15;
+    }
+    sdtx_pos(left / 8, row / 8);
+    if (LOCAL_PLAYER.in_dock_range) {
+        sdtx_color3b(PAL_SIGNAL_MINT);
+        sdtx_puts(message_panel_visible ? "DOCK RANGE" : "DOCK RANGE // E dock");
+    } else {
+        sdtx_color3b(PAL_NAV_BLUE);
+        const char *role = navigation_station ? station_role_short_name(navigation_station) : "STN";
+        sdtx_printf("%s %d u // %d %s", role, station_distance, bearing_degrees, bearing_side);
+    }
+    if (!message_panel_visible) {
+        sdtx_pos(left / 8, (row + 15) / 8);
+        hud_action_t act = hud_classify_action(cargo_units, cargo_capacity, sig_quality);
+        if (compact)
+            hud_render_action_compact(&act, current_station ? station_role_short_name(current_station) : "STN");
+        else
+            hud_render_action_wide(&act, current_station);
+    }
+
     if (compact) {
-        const char* nav_role = navigation_station != NULL ? station_role_short_name(navigation_station) : "STN";
-        const char* dock_role = current_station != NULL ? station_role_short_name(current_station) : "STN";
-        const char* bearing_mark = "A";
-        if (bearing > 0.12f) {
-            bearing_mark = "L";
-        } else if (bearing < -0.12f) {
-            bearing_mark = "R";
-        }
-
-        if (!LOCAL_PLAYER.docked) {
-            sdtx_pos(top_text_x, top_row_0);
-            sdtx_color3b(PAL_TEXT_PRIMARY);
-            {
-                /* Use the SESSION callsign (sent over the wire and echoed
-                 * back in highscores + remote ship labels) — NOT the local
-                 * mining-keypair callsign, which is cryptographic-only and
-                 * doesn't match what other players or the death-screen
-                 * leaderboard see. */
-                const char *cs = net_local_callsign();
-                const char *tag = (cs && cs[0] != '\0') ? cs : "SHIP";
-                sdtx_puts(tag);
-            }
-
-            sdtx_pos(top_text_x, top_row_1);
-            sdtx_color3b(PAL_TEXT_SECONDARY);
-            sdtx_printf("H %d/%d  C %d/%d  ", hull_units, hull_capacity, cargo_units, cargo_capacity);
-            sdtx_color3b(sig_r, sig_g, sig_b);
-            sdtx_printf("%s %d%%", sig_band, sig_pct);
-            if (sig_quality < SIGNAL_BAND_OPERATIONAL) {
-                int mine_pct = (int)lroundf(signal_mining_efficiency(sig_quality) * 100.0f);
-                int ctrl_pct = (int)lroundf(signal_control_scale(sig_quality) * 100.0f);
-                sdtx_printf(" M%d%% CTRL%d%%", mine_pct, ctrl_pct);
-            }
-
-            sdtx_pos(top_text_x, top_row_2);
-            if (LOCAL_PLAYER.in_dock_range) {
-                sdtx_color3b(PAL_SIGNAL_MINT);
-                sdtx_puts(message_panel_visible
-                    ? "DOCK RANGE"
-                    : "DOCK RANGE // E dock");
-            } else {
-                sdtx_color3b(PAL_NAV_BLUE);
-                sdtx_printf("%s %d u // %d %s", nav_role, station_distance, bearing_degrees, bearing_mark);
-            }
-
-            if (!message_panel_visible) {
-                sdtx_pos(top_text_x, top_row_3);
-                hud_action_t act = hud_classify_action(cargo_units, cargo_capacity, sig_quality);
-                hud_render_action_compact(&act, dock_role);
-            }
-        }
-
-        if (!LOCAL_PLAYER.docked && message_panel_visible) {
+        if (message_panel_visible) {
             /* Subtitle: up to HUD_MSG_LINES wrapped lines, stacked bottom-up. */
             float cell = HUD_CELL * ui_text_zoom();
             int first_line_with_content = -1;
@@ -6324,92 +6627,24 @@ void draw_hud(void) {
                         ? (last_line_with_content - first_line_with_content + 1) : 0;
             for (int vi = 0; vi < count; vi++) {
                 int li = first_line_with_content + vi;
-                char full_msg[256];
-                if (vi == 0 && message_label[0] != '\0')
-                    snprintf(full_msg, sizeof(full_msg), "%s: %s",
-                             message_label, message_lines[li]);
-                else
-                    snprintf(full_msg, sizeof(full_msg), "%s", message_lines[li]);
+                const char *full_msg = message_lines[li];
                 float msg_w = (float)strlen(full_msg) * cell;
                 float msg_x = (screen_w * 0.5f - msg_w * 0.5f) / cell;
-                /* Stack upward so the newest line sits at the panel bottom. */
-                /* Touch actions occupy the lower sides of the screen. Keep
-                 * the guide above them in portrait; landscape has a clear
-                 * center lane above its bottom controls. Values are CSS px. */
-                float bottom_gap = onboarding_uses_touch_controls()
-                    ? (ui_window_height() < 520.0f ? 100.0f : 285.0f) / ui_scale()
-                    : 32.0f;
-                float msg_y = (screen_h - bottom_gap - (float)(count - 1 - vi) * cell * 1.25f) / cell;
+                bool touch = onboarding_uses_touch_controls();
+                float bottom_gap = touch ? 100.0f / ui_scale() : 32.0f;
+                float msg_y = (screen_h - bottom_gap) / cell - (float)(count - 1 - vi) * 1.25f;
+                if (touch && ui_window_height() >= 520.0f) {
+                    msg_x = ui_text_pos(top_x);
+                    msg_y = ui_text_pos(top_y + top_h + 34.0f) + (float)vi * 2.0f;
+                }
                 sdtx_pos(msg_x, msg_y);
                 sdtx_color3b(message_r, message_g, message_b);
                 sdtx_puts(full_msg);
             }
         }
 
-        draw_station_services(&ui);
-        /* Shared post-classify panels also fire in compact mode so a
-         * narrow window doesn't lose signal-lost warnings, net status,
-         * the hail sigil, etc. (Previously the compact early-return
-         * hid them entirely.) */
         hud_draw_shared_panels(screen_w, screen_h, sig_quality, true);
         return;
-    }
-
-    sdtx_pos(top_text_x, top_row_0);
-    sdtx_color3b(PAL_TEXT_PRIMARY);
-    {
-        /* SESSION callsign — see compact_top above for why we ignore
-         * mining_client_get()->player_callsign here. */
-        const char *cs = net_local_callsign();
-        const char *fallback = LOCAL_PLAYER.docked ? "DOCK STATUS" : "SHIP STATUS";
-        if (cs && cs[0] != '\0')
-            sdtx_printf("%s // %s", cs, LOCAL_PLAYER.docked ? "DOCKED" : "FLIGHT");
-        else
-            sdtx_puts(fallback);
-    }
-
-    sdtx_pos(top_text_x, top_row_1);
-    sdtx_color3b(PAL_TEXT_SECONDARY);
-    if (LOCAL_PLAYER.docked) {
-        sdtx_printf("%d %s  H %d/%d  C %d/%d  ",
-                    credits, player_current_currency(),
-                    hull_units, hull_capacity, cargo_units, cargo_capacity);
-    } else {
-        sdtx_printf("H %d/%d  C %d/%d  ",
-                    hull_units, hull_capacity, cargo_units, cargo_capacity);
-    }
-    sdtx_color3b(sig_r, sig_g, sig_b);
-    sdtx_printf("%s %d%%", sig_band, sig_pct);
-    if (sig_quality < SIGNAL_BAND_OPERATIONAL) {
-        int mine_eff = (int)lroundf(signal_mining_efficiency(sig_quality) * 100.0f);
-        int ctrl_eff = (int)lroundf(signal_control_scale(sig_quality) * 100.0f);
-        sdtx_printf("  MINE %d%% CTRL %d%%", mine_eff, ctrl_eff);
-    }
-
-    sdtx_pos(top_text_x, top_row_2);
-    if (LOCAL_PLAYER.docked && current_station) {
-        sdtx_color3b(PAL_SIGNAL_MINT);
-        sdtx_printf("%s // docked // %s", current_station->name,
-                    client_waiting_for_replacement_ship()
-                        ? "awaiting loaner" : "E launch");
-    } else if (LOCAL_PLAYER.in_dock_range) {
-        sdtx_color3b(PAL_SIGNAL_MINT);
-        sdtx_puts(message_panel_visible
-            ? "In dock range."
-            : "In dock range. [E] to dock.");
-    } else {
-        sdtx_color3b(PAL_NAV_BLUE);
-        sdtx_printf("%s %d u // %d deg %s",
-            navigation_station != NULL ? navigation_station->name : "Station",
-            station_distance,
-            bearing_degrees,
-            bearing_side);
-    }
-
-    if (!message_panel_visible) {
-        sdtx_pos(top_text_x, top_row_3);
-        hud_action_t act = hud_classify_action(cargo_units, cargo_capacity, sig_quality);
-        hud_render_action_wide(&act, current_station);
     }
 
     /* Subtitle: one clean line, centered at bottom-center.
@@ -6524,16 +6759,7 @@ void draw_hud(void) {
             ? screen_h - 285.0f / ui_scale() - (float)(count - 1) * cell * 1.25f
             : screen_h * 0.82f;
         for (int li = 0; li < count; li++) {
-            /* 512 (was 256): GCC -Werror=format-truncation traces the
-             * message_label (32) + ": " + a wrapped line (HUD_MSG_LINE_CAP)
-             * and decides 256 might overflow. Bumping silences the warning
-             * without forcing an explicit length check. */
-            char line_buf[512];
-            if (li == 0 && message_label[0] != '\0')
-                snprintf(line_buf, sizeof(line_buf), "%s :: %s",
-                         message_label, message_lines[li]);
-            else
-                snprintf(line_buf, sizeof(line_buf), "%s", message_lines[li]);
+            const char *line_buf = message_lines[li];
             float w = (float)strlen(line_buf) * cell;
             float x = screen_w * 0.5f - w * 0.5f;
             float y = msg_y + (float)li * cell * 1.25f;
@@ -6543,21 +6769,9 @@ void draw_hud(void) {
         }
     }
 
-    /* --- [E] context prompt — only when docked. [E] is always LAUNCH. --- */
-    if (!g.death_cinematic.active && LOCAL_PLAYER.docked) {
-        float ex = ui_text_pos(message_x + 16.0f);
-        float ey = ui_text_pos(message_y + message_h + 6.0f);
-        sdtx_pos(ex, ey);
-        sdtx_color3b(PAL_TEXT_GREY);
-        sdtx_puts(client_waiting_for_replacement_ship()
-            ? "[E] check replacement" : "[E] launch");
-    }
-
     /* Shared post-classify panels: connection indicator + alpha banner, nav
      * label, hail sigil, module inspect pane, signal-lost warning.
      * Same call also fires from the compact path so a narrow window
      * doesn't silently lose any of these. */
     hud_draw_shared_panels(screen_w, screen_h, sig_quality, compact);
-
-    draw_station_services(&ui);
 }

@@ -34,8 +34,36 @@ const char* ship_loadout_name(hull_class_t hull_class) {
     return hull_def_for_class(hull_class)->name;
 }
 
+int ship_hull_grade(hull_class_t hull_class) {
+    switch (hull_class) {
+    case HULL_CLASS_TRIANGLE: return 0;
+    case HULL_CLASS_MINER: return 1;
+    case HULL_CLASS_HAULER_2: return 2;
+    case HULL_CLASS_BUILDER:
+    case HULL_CLASS_HAULER: return 3;
+    case HULL_CLASS_TENDER:
+    case HULL_CLASS_HEAVY: return 4;
+    default: return -1;
+    }
+}
+
+bool ship_hull_can_upgrade(hull_class_t from, hull_class_t to) {
+    if ((unsigned)from >= HULL_CLASS_COUNT || (unsigned)to >= HULL_CLASS_COUNT ||
+        to == HULL_CLASS_TRIANGLE) return false;
+    int grade = ship_hull_grade(from);
+    int target = ship_hull_grade(to);
+    if (target < 0) return from != HULL_CLASS_TRIANGLE;
+    if (grade < 0) grade = 1;
+    return target <= grade + 1;
+}
+
 cell_layout_kind_t ship_cell_layout_kind(hull_class_t hull_class) {
     switch (hull_class) {
+    case HULL_CLASS_TRIANGLE: return CELL_LAYOUT_TRIANGLE;
+    case HULL_CLASS_HAULER_2: return CELL_LAYOUT_HAULER_2;
+    case HULL_CLASS_BUILDER: return CELL_LAYOUT_BUILDER;
+    case HULL_CLASS_TENDER: return CELL_LAYOUT_TENDER;
+    case HULL_CLASS_HEAVY: return CELL_LAYOUT_HEAVY;
     case HULL_CLASS_HAULER:
         return CELL_LAYOUT_LIGHT_FREIGHTER;
     case HULL_CLASS_DRONE_CARGO:
@@ -113,8 +141,7 @@ vec2 ship_cell_center_of_mass(const ship_t *ship) {
      * deterministic node order before asking the shared graph calculator. */
     float remaining = ship_total_cargo(ship);
     for (uint8_t i = 0; i < graph.count; i++) {
-        int capacity = cell_shape_payload_capacity(
-            (cell_shape_t)graph.nodes[i].shape);
+        int capacity = cell_node_payload_capacity(&graph, &graph.nodes[i]);
         float held = fminf(remaining, (float)capacity);
         graph.nodes[i].payload_units = (uint16_t)held;
         remaining -= held;
@@ -128,16 +155,24 @@ vec2 ship_tow_hardpoint_local(const ship_t *ship) {
     if (!ship_cell_graph(ship, &graph)) return v2(0.0f, 0.0f);
     vec2 center = ship_cell_center_of_mass(ship);
 
+    if (graph.kind == CELL_LAYOUT_TRIANGLE)
+        return v2(CELL_EDGE_LENGTH * CELL_PILOT_LENGTH * (2.0f / 3.0f), 0.0f);
+
     /* An explicit tow triangle owns the attachment when fitted. */
     for (uint8_t i = 0; i < graph.count; i++) {
         const cell_node_t *node = &graph.nodes[i];
         if (node->shape != CELL_SHAPE_TRIANGLE ||
             node->role != CELL_ROLE_TOW) continue;
-        cell_point_t host = cell_coord_world(node->coord, CELL_EDGE_LENGTH);
+        cell_coord_t coord = node->coord;
+        if (graph.kind == CELL_LAYOUT_LIGHT_FREIGHTER)
+            coord = graph.nodes[2].coord;
+        cell_point_t host = cell_coord_world(coord, CELL_EDGE_LENGTH);
+        float reach = ship_hull_grade(ship->hull_class) > 0
+            ? 0.8660254f + CELL_PILOT_LENGTH : 1.7320508f;
         float angle = (float)node->orientation * 1.0471975511965976f;
         vec2 tip = v2_add(v2(host.x, host.y),
                           v2_scale(v2_from_angle(angle),
-                                   CELL_EDGE_LENGTH * 1.7320508f));
+                                   CELL_EDGE_LENGTH * reach));
         return v2_sub(tip, center);
     }
 
@@ -184,7 +219,7 @@ float npc_max_hull(const npc_ship_t* npc) {
 }
 
 float ship_cargo_capacity(const ship_t* ship) {
-    if (!ship) return 0.0f;
+    if (!ship || ship->hull_class == HULL_CLASS_TRIANGLE) return 0.0f;
     return ship_bulk_capacity(ship) +
            ((float)ship->hold_level * SHIP_HOLD_UPGRADE_STEP);
 }
@@ -202,7 +237,9 @@ float ship_collect_radius(const ship_t* ship) {
 }
 
 int ship_tow_body_capacity(const ship_t *ship) {
+    if (ship && ship->hull_class == HULL_CLASS_TRIANGLE) return 1;
     int cap = 2 + (ship ? ship->tractor_level : 0) * 2;
+    if (ship && ship->hull_class == HULL_CLASS_TENDER) cap += 2;
     if (cap < 0) cap = 0;
     if (cap > 10) cap = 10;
     return cap;
@@ -264,6 +301,8 @@ int ship_upgrade_level(const ship_t* ship, ship_upgrade_t upgrade) {
 }
 
 bool ship_upgrade_maxed(const ship_t* ship, ship_upgrade_t upgrade) {
+    if (ship->hull_class == HULL_CLASS_TRIANGLE && upgrade == SHIP_UPGRADE_HOLD)
+        return true;
     return ship_upgrade_level(ship, upgrade) >= SHIP_UPGRADE_MAX_LEVEL;
 }
 

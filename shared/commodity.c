@@ -201,12 +201,17 @@ float station_buy_price(const station_t* station, commodity_t commodity) {
  * Scales up from base as stock depletes.
  * Full=1× base, empty=2× base. */
 float station_sell_price(const station_t* station, commodity_t commodity) {
+    return station_sell_price_for_stock(station, commodity,
+                                        station_inventory_amount(station, commodity));
+}
+
+float station_sell_price_for_stock(const station_t *station, commodity_t commodity, float stock) {
     if (!station) return 0.0f;
     float base = station->base_price[commodity];
     if (base < FLOAT_EPSILON) return 0.0f;
     float capacity = (commodity < COMMODITY_RAW_ORE_COUNT)
         ? REFINERY_HOPPER_CAPACITY : MAX_PRODUCT_STOCK;
-    float fill = station_inventory_amount(station, commodity) / capacity;
+    float fill = stock / capacity;
     if (fill > 1.0f) fill = 1.0f;
     float deficit = 1.0f - fill;
     /* Sell expensive when scarce: 1× at full, 2× at empty */

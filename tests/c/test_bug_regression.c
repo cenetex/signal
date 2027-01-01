@@ -1,5 +1,7 @@
 #include "test_harness.h"
 #include "net_input_lead.h"
+#include "net_turn.h"
+#include "remote_playback.h"
 #include "net_latency.h"
 #include "sim_physics.h"
 
@@ -22,6 +24,120 @@ static bool bug_test_spawn_towed_exact_pod(world_t *w,
         w, sp->ship->pos, v2(0.0f, 0.0f), c, units, count, CARGO_POD_CARGO);
     if (pod_idx < 0) return false;
     return world_cargo_pod_set_player_tractor(w, pod_idx, (int)sp->id);
+}
+
+TEST(test_remote_playback_nearby_drone_priority) {
+    SERVER_PLAYER_DECL(sp);
+    vec2 vel = v2(10, 0);
+    npc_motion_note_sent(&sp, 3, 1, v2(10, 0), vel, 0, 100);
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), vel, 0.3f, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(11, 0), v2(0, 0), 0, 112));
+    ASSERT(npc_near_motion_due(&sp, 3, v2(20, 0), vel, 0, 220));
+    ASSERT(!npc_near_motion_due(&sp, 3, v2(700, 0), vel, 0, 220));
+}
+
+TEST(test_remote_playback_tow_generation) {
+    remote_tow_path_t tow = {0};
+    tow_link_t link = {
+        .source = {.kind = ENTITY_KIND_SHIP, .index = 2, .generation = 1},
+        .target = {.kind = ENTITY_KIND_ASTEROID, .index = 5, .generation = 1},
+        .attached_tick = 120
+    };
+    remote_tow_bind(&tow, &link);
+    tow.path.count = 2;
+    link.revision++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 2);
+    link.target.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.source.generation++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+    tow.path.count = 1;
+    link.attached_tick++;
+    remote_tow_bind(&tow, &link);
+    ASSERT_EQ_INT(tow.path.count, 0);
+}
+
+TEST(test_remote_playback_tow_sparse_coast) {
+    remote_clock_t clock = {0};
+    remote_path_t ship = {0}, pod = {0};
+    for (int frame = 0; frame <= 240; frame++) {
+        if (frame) remote_clock_advance(&clock, SIM_DT);
+        remote_path_advance(&ship, SIM_DT);
+        remote_path_advance(&pod, SIM_DT);
+        if (frame % 12 == 0) {
+            remote_pose_t pose = {
+                .tick = (uint32_t)frame + 10, .pos = {(float)frame, 0}, .vel = {120, 0}
+            };
+            ASSERT(remote_path_push(&ship, &clock, pose, 2.25f, false));
+            if (frame % 120 == 0) {
+                pose.pos.x -= 40;
+                ASSERT(remote_path_push(&pod, &clock, pose, 2.2f, false));
+            }
+        }
+        float x = remote_path_sample(&ship, &clock, 2.25f).pos.x;
+        float y = remote_path_sample(&pod, &clock, 2.2f).pos.x;
+        ASSERT_EQ_FLOAT(x - y, 40, 0.01f);
+    }
+}
+
+TEST(test_remote_playback_jitter_and_burst) {
+    remote_clock_t clock = {0};
+    remote_path_t path = {0};
+    const int arrivals[] = {0, 12, 36, 36, 49, 61, 74, 96, 96, 108};
+    unsigned next = 0;
+    float last = 0.0f;
+    for (int frame = 0; frame < 130; frame++) {
+        if (frame) remote_clock_advance(&clock, SIM_DT);
+        remote_path_advance(&path, SIM_DT);
+        while (next < sizeof(arrivals) / sizeof(arrivals[0]) &&
+               frame == arrivals[next]) {
+            remote_pose_t pose = {
+                .tick = UINT32_MAX - 30u + 12u * next,
+                .pos = {10.0f * next, 0}, .vel = {100, 0}
+            };
+            ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+            next++;
+        }
+        float x = remote_path_sample(&path, &clock, 2.25f).pos.x;
+        ASSERT(x >= last && x - last < 0.9f);
+        if (frame > 20) ASSERT(x - last > 0.75f);
+        last = x;
+    }
+    ASSERT_EQ_FLOAT(last, (129 * SIM_DT - REMOTE_BUFFER_SEC) * 100, 1.0f);
+}
+
+TEST(test_remote_playback_stale_warp_and_reset) {
+    remote_clock_t clock = {0};
+    remote_path_t path = {0};
+    remote_pose_t pose = {.tick = 100, .vel = {100, 0}, .angle = 3.1f};
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    pose.tick += 12;
+    pose.pos.x = 10;
+    pose.angle = -3.1f;
+    remote_clock_advance(&clock, 0.1f);
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    remote_clock_advance(&clock, 0.1f);
+    remote_pose_t shown = remote_path_sample(&path, &clock, 2.25f);
+    ASSERT_EQ_FLOAT(shown.pos.x, 5.0f, 0.01f);
+    ASSERT_EQ_FLOAT(fabsf(shown.angle), PI_F, 0.01f);
+    pose.tick--;
+    ASSERT(!remote_path_push(&path, &clock, pose, 2.25f, false));
+    pose.tick = 124;
+    pose.pos.x = 1000;
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, false));
+    ASSERT_EQ_INT(path.count, 1);
+    remote_clock_advance(&clock, 10);
+    ASSERT_EQ_FLOAT(remote_path_sample(&path, &clock, 2.25f).pos.x, 1225, 0.01f);
+    pose.tick += 1200;
+    pose.pos.x = 1300;
+    pose.vel.x = 0;
+    ASSERT(remote_path_push(&path, &clock, pose, 2.25f, true));
+    ASSERT_EQ_FLOAT(remote_path_sample(&path, &clock, 2.25f).pos.x, 1300, 0.01f);
 }
 
 TEST(test_bug2_angle_lerp_wraparound) {
@@ -856,6 +972,81 @@ TEST(test_latency_unacked_age_recovery_uses_rtt_floor) {
         0.501f, 0.200f, 0.250f, 2.5f));
 }
 
+TEST(test_net_turn_replays_after_acknowledged_step) {
+    net_turn_t history = {0};
+    float angle = 3.05f;
+    float authority = angle;
+    for (int i = 0; i < 98; i++) {
+        float delta = i % 2 == 0 ? 0.02f : 0.03f;
+        angle = net_turn_predict(&history, (uint16_t)(10 + i / 20),
+            1.0f, angle, wrap_angle(angle + delta), 0.03f);
+        if (i == 24) authority = angle;
+    }
+    float result = net_turn_reconcile(&history, 11, 400, 404, angle,
+                                      authority, authority);
+    ASSERT_EQ_FLOAT(result, angle, 0.00001f);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.00001f);
+    net_turn_reconcile(&history, 11, 400, 404, angle, authority - 0.1f, authority);
+    ASSERT_EQ_FLOAT(history.correction, -0.1f, 0.00001f);
+    float next = net_turn_predict(&history, 15, 1.0f, angle, angle + 0.03f, 0.03f);
+    ASSERT(next > angle);
+    ASSERT(next < angle + 0.03f);
+}
+
+TEST(test_net_turn_reversal_and_release_converge_to_authority) {
+    net_turn_t history = {0};
+    float angle = net_turn_predict(&history, 65535, 1.0f, 0.0f, 0.03f, 0.03f);
+    angle = net_turn_predict(&history, 1, -1.0f, angle, 0.0f, 0.03f);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 65535, 300, 320,
+        angle, 1.7f, 1.7f), angle, 0.00001f);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.00001f);
+    for (int i = 0; i < 75; i++) {
+        float before = angle;
+        angle = net_turn_reconcile(&history, 1, 330, 330, angle, 1.7f, 1.7f);
+        angle = net_turn_predict(&history, 1, -1.0f, angle, angle - 0.03f, 0.03f);
+        ASSERT(wrap_angle(angle - before) < 0.0f);
+    }
+    float released = net_turn_predict(&history, 2, 0.0f, angle, angle, 0.03f);
+    ASSERT_EQ_FLOAT(released, angle, 0.00001f);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 1, 330, 360,
+        angle, 0.1f, 0.1f), angle, 0.00001f);
+    angle = net_turn_reconcile(&history, 2, 401, 401, angle, -2.4f, -2.4f);
+    for (int i = 0; i < 100; i++)
+        angle = net_turn_predict(&history, 2, 0.0f, angle, angle, 0.03f);
+    ASSERT_EQ_FLOAT(angle, -2.4f, 0.00001f);
+}
+
+TEST(test_net_turn_motion_ack_boundary) {
+    ASSERT(!net_input_step_pending(9, 20, 10, 0));
+    ASSERT(!net_input_step_pending(10, 0, 10, 0));
+    ASSERT(!net_input_step_pending(10, 4, 10, 4));
+    ASSERT(net_input_step_pending(10, 5, 10, 4));
+    ASSERT(net_input_step_pending(11, 0, 10, 4));
+    ASSERT(net_input_step_pending(1, 0, 65535, 4));
+    ASSERT(!net_input_step_pending(65535, 8, 1, 4));
+}
+
+TEST(test_net_turn_long_hold_and_rebase) {
+    net_turn_t history = {0};
+    float angle = 0.0f;
+    float authority = 0.0f;
+    for (int i = 0; i < 700; i++) {
+        angle = net_turn_predict(&history, 3, 1.0f, angle,
+            wrap_angle(angle + 0.02f), 0.02f);
+        if (i == 624) authority = angle;
+    }
+    net_turn_reconcile(&history, 3, 100, 724, angle, authority, authority);
+    ASSERT_EQ_FLOAT(history.correction, 0.0f, 0.0001f);
+    net_turn_reconcile(&history, 3, 100, 724, angle, authority + 0.3f, authority);
+    ASSERT_EQ_FLOAT(history.correction, 0.3f, 0.0001f);
+    net_turn_reset(&history);
+    ASSERT_EQ_INT(history.count, 0);
+    ASSERT_EQ_FLOAT(net_turn_reconcile(&history, 3, 100, 725, angle,
+        authority, 0.9f), 0.9f, 0.00001f);
+    ASSERT_EQ_FLOAT(net_turn_predict(&history, 4, 0.0f, 0.9f,
+        0.9f, 0.02f), 0.9f, 0.00001f);
+}
+
 TEST(test_input_lead_policy_adapts_to_apply_error) {
     int32_t margin = NET_INPUT_LEAD_DEFAULT_MARGIN_TICKS;
     uint32_t exact = 0;
@@ -1569,39 +1760,30 @@ TEST(test_asteroid_collision_uses_deterministic_length_reference) {
     ASSERT_EQ_FLOAT(w.asteroids[1].vel.y, 4.0f, 0.001f);
 }
 
-TEST(test_asteroid_station_corridor_uses_deterministic_angle_reference) {
+TEST(test_asteroid_station_corridor_uses_deterministic_normal) {
     WORLD_DECL;
     world_reset(&w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w.asteroids[i].active = false;
-    for (int s = 1; s < MAX_STATIONS; s++) w.stations[s].pos = v2(100000.0f, 100000.0f);
+    for (int s = 0; s < MAX_STATIONS; s++) if (s != 1) w.stations[s].pos = v2(100000.0f, 100000.0f);
 
-    station_geom_t geom;
-    station_build_geom(&w.stations[0], &geom);
-    const geom_corridor_t *picked = NULL;
-    const float radius = 5.0f;
-    for (int i = 0; i < geom.corridor_count; i++) {
-        const geom_corridor_t *cor = &geom.corridors[i];
-        float angular_size = (STATION_MODULE_COL_RADIUS + radius) / cor->ring_radius;
-        if (cor->arc_delta * 0.5f > angular_size + 0.05f) {
-            picked = cor;
-            break;
-        }
-    }
-    ASSERT(picked != NULL);
-
-    float angle = picked->angle_a + picked->arc_delta * 0.5f;
-    vec2 radial = v2_from_angle(angle);
+    const station_t *st = &w.stations[1];
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 midpoint = v2_scale(v2_add(st->pos, relay), 0.5f);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 normal = v2(-axis.y, axis.x);
     asteroid_t *a = &w.asteroids[0];
     a->active = true;
     a->tier = ASTEROID_TIER_M;
-    a->radius = radius;
-    a->pos = v2_add(geom.center, v2_scale(radial, picked->ring_radius + 5.0f));
-    a->vel = v2_scale(radial, -8.0f);
+    a->radius = 5.0f;
+    a->pos = v2_add(midpoint, v2_scale(normal, 5.0f));
+    a->vel = v2_scale(normal, -8.0f);
 
     resolve_asteroid_station_collisions(&w);
 
-    float expected_r = picked->ring_radius + STATION_CORRIDOR_HW + radius + 1.0f;
-    ASSERT_EQ_FLOAT(v2_len(v2_sub(a->pos, geom.center)), expected_r, 0.001f);
+    float edge = STATION_CORRIDOR_HW + a->radius + 1.0f;
+    vec2 expected = v2_add(midpoint, v2_scale(normal, edge));
+    ASSERT_EQ_FLOAT(a->pos.x, expected.x, 0.001f);
+    ASSERT_EQ_FLOAT(a->pos.y, expected.y, 0.001f);
     ASSERT_EQ_FLOAT(v2_len(a->vel), 0.0f, 0.001f);
     ASSERT(a->net_dirty);
 }
@@ -1684,6 +1866,26 @@ TEST(test_bug45_player_only_still_mines) {
     ASSERT_EQ_FLOAT(w.asteroids[target].hp, hp_before, 0.01f);
 }
 
+TEST(test_player_only_boost_does_not_repeat_hull_cost) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = true;
+    sp->docked = false;
+    sp->ship->pos = v2(5000.0f, 0.0f);
+    sp->input.boost = true;
+    sp->input.thrust = 1.0f;
+    sp->input.turn = 1.0f;
+    float hull = sp->ship->hull;
+    for (int i = 0; i < 12; i++)
+        world_sim_step_player_only(&w, 0, SIM_DT);
+    ASSERT(sp->boost_hold_timer > 0.0f);
+    ASSERT_EQ_FLOAT(sp->ship->hull, hull, 0.00001f);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->ship->hull < hull);
+}
+
 TEST(test_bug46_player_only_advances_time) {
     WORLD_DECL;
     world_reset(&w);
@@ -1749,6 +1951,12 @@ TEST(test_player_only_predicts_asteroid_collision_geometry) {
     ASSERT_EQ_FLOAT(w.asteroids[0].vel.x, asteroid_vel_before.x, 0.001f);
     ASSERT_EQ_FLOAT(w.asteroids[0].vel.y, asteroid_vel_before.y, 0.001f);
     ASSERT(w.asteroids[0].net_dirty == asteroid_dirty_before);
+    ASSERT(w.bumps[0].speed > 250.0f);
+    ASSERT_EQ_INT(w.bumps[0].cause, DEATH_CAUSE_ASTEROID);
+    ASSERT(w.bumps[0].direction.x > 0.99f);
+    w.asteroids[0].active = false;
+    world_sim_step_player_only(&w, 0, SIM_DT);
+    ASSERT_EQ_FLOAT(w.bumps[0].speed, 0.0f, 0.001f);
 }
 
 TEST(test_player_only_predicts_station_collision_geometry) {
@@ -2787,6 +2995,11 @@ TEST(test_bug90_station_bounce_no_extra_energy) {
 
 void register_bug_regression_batch1_tests(void) {
     TEST_SECTION("\nBug regression tests:\n");
+    RUN(test_remote_playback_tow_generation);
+    RUN(test_remote_playback_tow_sparse_coast);
+    RUN(test_remote_playback_nearby_drone_priority);
+    RUN(test_remote_playback_jitter_and_burst);
+    RUN(test_remote_playback_stale_warp_and_reset);
     RUN(test_bug2_angle_lerp_wraparound);
     RUN(test_bug3_event_buffer_too_small);
     RUN(test_bug4_pending_action_lost);
@@ -2840,6 +3053,10 @@ void register_bug_regression_batch4_tests(void) {
     RUN(test_latency_stale_window_miss_count_tracks_elapsed_windows);
     RUN(test_latency_ack_recovery_tier_escalates_from_gap_and_misses);
     RUN(test_latency_unacked_age_recovery_uses_rtt_floor);
+    RUN(test_net_turn_replays_after_acknowledged_step);
+    RUN(test_net_turn_reversal_and_release_converge_to_authority);
+    RUN(test_net_turn_motion_ack_boundary);
+    RUN(test_net_turn_long_hold_and_rebase);
     RUN(test_input_lead_policy_adapts_to_apply_error);
     RUN(test_bug37_mine_inactive_asteroid);
     RUN(test_bug38_dock_dampening_framerate_dependent);
@@ -2868,10 +3085,11 @@ void register_bug_regression_batch5_tests(void) {
     RUN(test_static_circle_coincident_centers_keep_unit_normal);
     RUN(test_asteroid_collision_coincident_centers_keep_bounded_impulse);
     RUN(test_asteroid_collision_uses_deterministic_length_reference);
-    RUN(test_asteroid_station_corridor_uses_deterministic_angle_reference);
+    RUN(test_asteroid_station_corridor_uses_deterministic_normal);
     RUN(test_bug43_fracture_children_inside_station);
     RUN(test_bug44_gravity_collision_oscillation);
     RUN(test_bug45_player_only_still_mines);
+    RUN(test_player_only_boost_does_not_repeat_hull_cost);
     RUN(test_bug46_player_only_advances_time);
     RUN(test_bug47_interference_uses_world_rng);
     RUN(test_player_only_predicts_asteroid_collision_geometry);

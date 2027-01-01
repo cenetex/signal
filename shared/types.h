@@ -179,6 +179,11 @@ typedef enum {
     HULL_CLASS_DRONE_TRACTOR,
     HULL_CLASS_DRONE_LASER,
     HULL_CLASS_DRONE_CARGO,
+    HULL_CLASS_TRIANGLE,
+    HULL_CLASS_HAULER_2,
+    HULL_CLASS_BUILDER,
+    HULL_CLASS_TENDER,
+    HULL_CLASS_HEAVY,
     HULL_CLASS_COUNT,
 } hull_class_t;
 
@@ -737,7 +742,8 @@ typedef struct {
     float   active_pulse;
     float   craft_progress;
     uint8_t flow_diag;      /* station_flow_diag_t */
-    uint8_t _runtime_pad[3];
+    bool    processing;
+    uint8_t _runtime_pad[2];
 } station_module_t;
 
 enum {
@@ -1083,6 +1089,7 @@ typedef struct {
     /* Nascent state: built at station center while NASCENT */
     int built_at_station;       /* station building this scaffold (-1 if not nascent) */
     float build_amount;         /* material accumulated, complete at module_build_cost() */
+    actor_principal_t pending_tow;
 } scaffold_t;
 
 static inline int scaffold_tractor_player(const scaffold_t *scaffold) {
@@ -1194,6 +1201,26 @@ typedef struct {
     uint16_t custody_charge_units_processed;
     uint8_t custody_charge_manifest_digest[32];
 } cargo_pod_t;
+
+#define BILLET_COOL_SECONDS 12.0f
+
+static inline bool cargo_pod_hot_billet(const cargo_pod_t *pod, double world_time) {
+    if (!pod || !pod->active || pod->kind != CARGO_POD_CARGO ||
+        pod->commodity < COMMODITY_FERRITE_INGOT || pod->commodity > COMMODITY_CRYSTAL_INGOT ||
+        !pod->manifest_count || pod->manifest_count > CARGO_POD_MANIFEST_CAP ||
+        pod->manifest_count != pod->quantity || pod->age >= BILLET_COOL_SECONDS)
+        return false;
+    /* Dock security can reset a carrier's age. Metal keeps its cast tick. */
+    double now = world_time * 120.0;
+    for (uint16_t i = 0; i < pod->manifest_count; i++) {
+        const cargo_unit_t *u = &pod->manifest_units[i];
+        double ticks = now - (double)u->mined_block;
+        if (u->commodity != pod->commodity || !u->mined_block ||
+            ticks < 0 || ticks >= BILLET_COOL_SECONDS * 120.0)
+            return false;
+    }
+    return true;
+}
 
 static inline void cargo_pod_clear_module_tractor(cargo_pod_t *pod) {
     if (!pod) return;
@@ -1556,6 +1583,10 @@ typedef struct {
     int pickup_station;
     commodity_t pickup_commodity;
     uint8_t pickup_action;
+    bool corridor_crossed; /* Current loaded shuttle trip, runtime only. */
+    float corridor_stall; /* Independent of travel and cargo handling timers. */
+    uint8_t rescue_contract_tag; /* Active distress job + 1. Runtime only. */
+    uint8_t shuttle_pod_tag; /* Runtime pickup index + 1. Re-select on reload. */
     float state_timer;
     bool thrusting;
     float tint_r, tint_g, tint_b;  /* manifest rarity display tint */
@@ -1809,6 +1840,20 @@ typedef enum {
 
 enum { SIM_MAX_EVENTS = 64 };
 
+/* Structured Helios operator bulletins. Phase zero is a plain post. */
+enum {
+    CORRIDOR_REPORT = 1,  /* private pilot survey and relay status */
+    CORRIDOR_DEPARTED,
+    CORRIDOR_CROSSED,
+    CORRIDOR_ARRIVED,
+    CORRIDOR_POD_PAID,
+    CORRIDOR_DISTRESS,
+    CORRIDOR_BEACON, /* current rock position for pilots who can take the call */
+    CORRIDOR_RESCUED, /* private acknowledgement to the verified miner */
+};
+
+enum { CORRIDOR_NO_SITE, CORRIDOR_PLANNED, CORRIDOR_ONLINE };
+
 typedef enum {
     SIM_EVENT_FRACTURE,
     SIM_EVENT_PICKUP,
@@ -1833,6 +1878,7 @@ typedef enum {
     SIM_EVENT_ORDER_REJECTED,
     SIM_EVENT_NPC_KILL,
     SIM_EVENT_OPERATOR_POST,  /* Station operator (persona) authored message: e.g., motd */
+    SIM_EVENT_BUMP,         /* optional owner-only contact, separate from damage */
     SIM_EVENT_COUNT,        /* sentinel — keep last; sized for dispatch tables */
 } sim_event_type_t;
 
@@ -1846,7 +1892,14 @@ typedef enum {
     DEATH_CAUSE_ASTEROID    = 3,  /* unattributed asteroid collision */
     DEATH_CAUSE_STATION     = 4,  /* corridor / module crush */
     DEATH_CAUSE_SELF        = 5,  /* X-key reset / self-destruct */
+    DEATH_CAUSE_CRUSH       = 6,  /* simultaneous contacts, no single bearing */
 } death_cause_t;
+
+typedef struct {
+    vec2 direction;
+    float speed;
+    uint8_t cause;
+} ship_bump_t;
 
 typedef enum {
     HAIL_DECISION_MODE_NONE = 0,
@@ -1872,12 +1925,15 @@ typedef struct {
         struct { asteroid_tier_t tier; int asteroid_id; } fracture;
         struct { float ore; int fragments; } pickup;
         struct { ship_upgrade_t upgrade; } upgrade;
-        /* SIM_EVENT_DAMAGE: source_x/source_y let the client pick a
-         * world-space direction for the directional hit indicator
-         * (chevron at the screen edge pointing toward the threat).
-         * Both zero = unknown source (legacy callers, environmental
-         * hits) — client renders a center-screen pulse instead. */
-        struct { float amount; float source_x; float source_y; } damage;
+        /* The hit bearing is sampled before emergency recovery can move
+         * the pilot. Retain source coordinates for older clients. */
+        struct {
+            float amount, source_x, source_y;
+            vec2 direction;
+            uint8_t cause;
+            bool fatal;
+        } damage;
+        ship_bump_t bump;
         /* SIM_EVENT_SELL: a physical handoff or smelt payout. grade is
          * mining_grade_t; base_cr is the ordinary value and bonus_cr is the
          * extra multiplier value. by_contract colors contract payouts.
@@ -1905,7 +1961,7 @@ typedef struct {
         struct { int station; int module_idx; int module_type; } module_activated;
         struct { int slot; npc_role_t role; int home_station; } npc_spawned;
         struct { int connected_count; } station_connected;
-        struct { contract_action_t action; } contract_complete;
+        struct { contract_action_t action; bool corridor_paid; } contract_complete;
         struct {
             float ore_mined;
             float credits_earned;
@@ -1937,7 +1993,17 @@ typedef struct {
         struct { uint8_t reason; } order_rejected;
         /* SIM_EVENT_OPERATOR_POST: station operator authored content (e.g. motd).
          * text field carries the posted text content. */
-        struct { int station; char text[256]; } operator_post;
+        struct {
+            int station;
+            char text[256];
+            uint8_t phase, npc, site, frames;
+            bool in_lane;
+            uint8_t site_tag, rescue_contract_tag;
+            uint16_t frames_needed, frames_supplied, flights;
+            bool scaffold_placed, remembered;
+            vec2 blocker;
+            uint8_t laser_level;
+        } operator_post;
     };
 } sim_event_t;
 
@@ -2051,6 +2117,7 @@ typedef struct {
     /* Non-zero binds an ambiguous legacy claimant to ownership_quarantine.
      * A quarantined contract is not open even though its principal is NONE. */
     uint64_t claimed_by_quarantine_record_id;
+    uint8_t rescue_tug_tag; /* Paired with npc_ship_t.rescue_contract_tag. Runtime only. */
 } contract_t;
 
 /* Physical one-size carrier mass, complete-edge hardpoints, and hex hull. */

@@ -333,6 +333,7 @@ typedef struct {
     uint64_t observed_recovery_events;
     uint64_t initial_started_ms;
     uint64_t backpressure_close_deadline_ms;
+    station_ring_baseline_t station_rings[MAX_STATIONS];
     uint64_t initial_station_identity_generation[MAX_STATIONS];
     uint64_t initial_station_diag_generation[MAX_STATIONS];
     uint64_t initial_station_manifest_generation[MAX_STATIONS];
@@ -376,6 +377,7 @@ typedef struct {
 static void ws_backpressure_snapshot(ws_backpressure_snapshot_t *snapshot);
 static uint64_t net_tx_packets_total = 0;
 static uint64_t net_tx_bytes_total = 0;
+static uint32_t ws_ack_queue_max_ms;
 static uint64_t net_tx_packets_by_msg[256];
 static uint64_t net_tx_bytes_by_msg[256];
 static uint64_t net_tx_suppressed_packets_total = 0;
@@ -894,13 +896,14 @@ static void analytics_emit_emf(uint64_t now_ms) {
            "{\"Name\":\"WsQueueDisconnects\",\"Unit\":\"Count\"},"
            "{\"Name\":\"WsQueueCoalescedPackets\",\"Unit\":\"Count\"},"
            "{\"Name\":\"WsQueueSuppressedPackets\",\"Unit\":\"Count\"},"
+           "{\"Name\":\"WsAckQueueMaxMs\",\"Unit\":\"Milliseconds\"},"
            "{\"Name\":\"WsInitialSyncActive\",\"Unit\":\"Count\"}]}]},"
            "\"Service\":\"signal-relay\",\"Build\":\"%s\","
            "\"WsQueueBytes\":%llu,\"WsQueueHighWaterBytes\":%llu,"
            "\"WsQueueWarnings\":%llu,\"WsQueueDisconnects\":%llu,"
            "\"WsQueueCoalescedPackets\":%llu,"
            "\"WsQueueSuppressedPackets\":%llu,"
-           "\"WsInitialSyncActive\":%u}\n",
+           "\"WsAckQueueMaxMs\":%u,\"WsInitialSyncActive\":%u}\n",
            (unsigned long long)analytics_epoch_ms(),
            analytics_build_hash(),
            (unsigned long long)ws_metrics.current_bytes,
@@ -909,7 +912,8 @@ static void analytics_emit_emf(uint64_t now_ms) {
            (unsigned long long)ws_metrics.disconnect_events,
            (unsigned long long)ws_metrics.coalesced_packets,
            (unsigned long long)ws_metrics.suppressed_packets,
-           ws_metrics.initial_active);
+           (unsigned)ws_ack_queue_max_ms, ws_metrics.initial_active);
+    ws_ack_queue_max_ms = 0;
 
     net_tx_last_packets_total = net_tx_packets_total;
     net_tx_last_bytes_total = net_tx_bytes_total;
@@ -1268,11 +1272,30 @@ static void ws_close_for_backpressure(struct mg_connection *c,
     }
 }
 
+static size_t ws_ack_stamp_offset(uint8_t type, size_t len) {
+    if (type == NET_MSG_INPUT_APPLIED && len == NET_INPUT_APPLIED_SIZE)
+        return NET_INPUT_APPLIED_SIZE - 4u;
+    if (type == NET_MSG_STATE && len == NET_STATE_AUTH_SIZE)
+        return NET_STATE_AUTH_SERVER_SEND_MS_OFFSET;
+    return 0;
+}
+
 static bool ws_transport_send(void *user,
                               const uint8_t *data,
                               size_t len) {
     struct mg_connection *c = (struct mg_connection *)user;
     if (!c || !data || len == 0u) return false;
+    uint8_t stamped[NET_STATE_AUTH_SIZE];
+    size_t offset = ws_ack_stamp_offset(data[0], len);
+    uint32_t queued = offset ? read_u32_le(data + offset) : 0;
+    if (queued) {
+        uint32_t now = (uint32_t)mg_millis();
+        uint32_t delay = now - queued;
+        if (delay > ws_ack_queue_max_ms) ws_ack_queue_max_ms = delay;
+        memcpy(stamped, data, len);
+        write_u32_le(stamped + offset, now);
+        data = stamped;
+    }
     if (mg_ws_send(c, data, len, WEBSOCKET_OP_BINARY) == 0u)
         return false;
     uint8_t msg = data[0];
@@ -1465,7 +1488,7 @@ static bool ws_send_station_identity_if_changed(struct mg_connection *c,
         return ws_send(c, data, len);
     }
     int station_idx = data[1];
-    if (station_idx < 0 || station_idx >= MAX_STATIONS) {
+    if (sp->id >= MAX_PLAYERS || station_idx < 0 || station_idx >= MAX_STATIONS) {
         return ws_send(c, data, len);
     }
     uint8_t compact[STATION_IDENTITY_Q_MAX_SIZE];
@@ -1478,16 +1501,21 @@ static bool ws_send_station_identity_if_changed(struct mg_connection *c,
         wire_len = (size_t)compact_len;
     }
     net_payload_cache_t *cache = &sp->replication->station_identity_cache[station_idx];
+    station_ring_baseline_t *rings = &ws_clients[sp->id].station_rings[station_idx];
+    const station_t *st = &world.stations[station_idx];
     uint64_t hash = net_station_identity_semantic_hash(data, (int)len);
     if (cache->valid &&
         cache->conn == c &&
         cache->len == (uint16_t)wire_len &&
-        cache->hash == hash) {
+        cache->hash == hash && !station_ring_refresh_due(rings, st, world.tick)) {
         net_tx_record_suppressed(wire_data, wire_len);
         return false;
     }
     if (!ws_send(c, wire_data, wire_len))
         return false;
+    rings->tick = world.tick;
+    memcpy(rings->rotation, st->arm_rotation, sizeof(rings->rotation));
+    memcpy(rings->omega, st->arm_omega, sizeof(rings->omega));
     cache->valid = true;
     cache->conn = c;
     cache->len = (uint16_t)wire_len;
@@ -1517,7 +1545,8 @@ static void ws_send_world_stations_if_changed(struct mg_connection *c,
 
 static void invalidate_player_authoritative_caches(server_player_t *sp) {
     if (!sp) return;
-    server_player_reset_authoritative_ack_state(sp);
+    if (sp->replication->input_ack_state_tick != world.tick)
+        server_player_reset_authoritative_ack_state(sp);
     sp->replication->player_ship_cache.valid = false;
     sp->replication->player_manifest_cache.valid = false;
     sp->replication->inspect_snapshot_cache.valid = false;
@@ -1598,7 +1627,7 @@ static void force_player_authoritative_resync(server_player_t *sp) {
 }
 
 /*
- * The paced sync commits asteroid visibility late and must preserve that
+ * The paced sync commits asteroid visibility and must preserve that
  * baseline. Private state is emitted first and can age while the remaining
  * phases drain, so only those early recipient-local caches are invalidated
  * for the one normal reconciliation pass after completion.
@@ -1799,20 +1828,12 @@ static void broadcast_contracts_if_changed(const uint8_t *data, size_t len,
 static void ws_packet_sink(void *user, const uint8_t *data, int len) {
     struct mg_connection *c = (struct mg_connection *)user;
     if (!c || !data || len <= 0) return;
-    if (data[0] == NET_MSG_INPUT_APPLIED && len >= NET_INPUT_APPLIED_SIZE) {
-        uint8_t stamped[NET_INPUT_APPLIED_SIZE];
-        memcpy(stamped, data, sizeof(stamped));
-        write_u32_le(&stamped[19], (uint32_t)mg_millis());
-        ws_send(c, stamped, sizeof(stamped));
-        return;
-    }
-    if (data[0] == NET_MSG_STATE && len >= NET_STATE_AUTH_SIZE) {
-        uint8_t stamped[NET_STATE_AUTH_SIZE];
-        memcpy(stamped, data, sizeof(stamped));
-        write_u32_le(&stamped[NET_STATE_AUTH_SERVER_SEND_MS_OFFSET],
-                     (uint32_t)mg_millis());
-        ws_send(c, stamped, sizeof(stamped));
-        return;
+    uint8_t stamped[NET_STATE_AUTH_SIZE];
+    size_t offset = ws_ack_stamp_offset(data[0], (size_t)len);
+    if (offset) {
+        memcpy(stamped, data, (size_t)len);
+        write_u32_le(stamped + offset, (uint32_t)mg_millis());
+        data = stamped;
     }
     ws_send(c, data, (size_t)len);
 }
@@ -2266,6 +2287,111 @@ static void ws_service_initial_station_catchup(
     }
 }
 
+static bool ws_sync_asteroids(struct mg_connection *c,
+                              ws_client_runtime_t *runtime,
+                              server_player_t *sp,
+                              uint64_t now_ms,
+                              int background_budget, bool refresh_motion) {
+    ws_asteroid_sync_baseline_scratch_t *baseline =
+        &ws_asteroid_sync_baseline_scratch;
+    ws_asteroid_sync_baseline_copy_from_player(baseline, sp);
+    if (refresh_motion) {
+        /* During catch-up the client has much less wall time to extrapolate
+         * than the simulation advances. Refresh closing rocks every batch. */
+        for (int i = 0; i < MAX_ASTEROIDS; ++i) {
+            const asteroid_t *a = &world.asteroids[i];
+            if (a->active && v2_len_sq(a->vel) > ASTEROID_NET_MOVING_SPEED_SQ &&
+                v2_dist_sq(a->pos, sp->ship->pos) <= ASTEROID_NET_INTERACTION_RADIUS_SQ)
+                baseline->motion_sent_tick[i] = 0u;
+        }
+    }
+    int asteroids_q_len = 0;
+    int asteroids8_q_len = 0;
+    int sync_len =
+        serialize_asteroids_for_player_split_ext_state_budget_at_tick(
+            world_snapshot_scratch.asteroids,
+            world_snapshot_scratch.asteroids_q, &asteroids_q_len,
+            world_snapshot_scratch.asteroids8_q, &asteroids8_q_len,
+            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+            world.asteroids, sp->ship->pos,
+            baseline->sent,
+            baseline->motion_sent_tick,
+            baseline->motion_sent_pos,
+            baseline->motion_sent_vel,
+            baseline->identity_sent_sig,
+            NULL, NULL, NULL, world.tick,
+            background_budget);
+    const uint8_t *payloads[3];
+    size_t payload_lengths[3];
+    size_t payload_count = 0u;
+    if (sync_len > ASTEROID_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids;
+        payload_lengths[payload_count++] = (size_t)sync_len;
+    }
+    if (asteroids8_q_len > ASTEROID8_Q_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids8_q;
+        payload_lengths[payload_count++] =
+            (size_t)asteroids8_q_len;
+    }
+    if (asteroids_q_len > ASTEROID_Q_MSG_HEADER) {
+        payloads[payload_count] =
+            world_snapshot_scratch.asteroids_q;
+        payload_lengths[payload_count++] =
+            (size_t)asteroids_q_len;
+    }
+    size_t aggregate_wire = 0u;
+    for (size_t i = 0u; i < payload_count; i++) {
+        size_t wire = ws_outbox_wire_bytes(payload_lengths[i]);
+        if (wire == SIZE_MAX ||
+            aggregate_wire > SIZE_MAX - wire) {
+            return false;
+        }
+        aggregate_wire += wire;
+    }
+    if (payload_count > 0u) {
+        if (!ws_sync_pacer_can_send(
+                &runtime->initial_sync.pacer, now_ms,
+                aggregate_wire) ||
+            !ws_outbox_can_admit_reliable_batch(
+                &runtime->outbox, payloads, payload_lengths,
+                payload_count, c->send.len)) {
+            return false;
+        }
+        for (size_t i = 0u; i < payload_count; i++) {
+            if (!ws_send(c, payloads[i], payload_lengths[i]))
+                return false;
+        }
+        if (!ws_sync_pacer_charge(
+                &runtime->initial_sync.pacer, now_ms,
+                aggregate_wire)) {
+            return false;
+        }
+    }
+    ws_asteroid_sync_baseline_commit_to_player(sp, baseline);
+    runtime->initial_sync.next_asteroid_ms = now_ms + WORLD_TICK_MS;
+    return true;
+}
+
+/* A pilot can launch as soon as the docked state arrives. Send the
+ * nearby field first, including after a move to a respawn station. */
+static void ws_prime_nearby_rocks(struct mg_connection *c,
+                                 ws_client_runtime_t *runtime,
+                                 server_player_t *sp, uint64_t now) {
+    if (ws_outbox_should_suppress(&runtime->outbox, c->send.len) ||
+        !ws_sync_asteroids(c, runtime, sp, now, 0, true)) return;
+    /* Each pump drains at most one of the three bulk rock encodings. */
+    for (int i = 0; i < 3 && runtime->outbox.frame_count; i++) {
+        if (!ws_outbox_pump(
+                &runtime->outbox, c->send.len,
+                WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
+                ws_pump_scratch, sizeof(ws_pump_scratch),
+                ws_transport_send, c)) break;
+    }
+}
+
 static void ws_service_initial_sync(struct mg_connection *c,
                                     int pid,
                                     uint64_t now_ms) {
@@ -2283,16 +2409,23 @@ static void ws_service_initial_sync(struct mg_connection *c,
     uint16_t station_index = 0u;
     ws_initial_sync_step_t step = ws_initial_sync_current(
         &runtime->initial_sync, &station_index);
+    /* Collision simulation continues while the station pages drain. */
+    if (!sp->docked && step != WS_INITIAL_SYNC_ASTEROIDS &&
+        now_ms >= runtime->initial_sync.next_asteroid_ms) {
+        if (!ws_sync_asteroids(c, runtime, sp, now_ms, 0, false) ||
+            ws_outbox_should_suppress(&runtime->outbox, c->send.len))
+            return;
+    }
     if (step == WS_INITIAL_SYNC_CATCHUP) {
         ws_service_initial_station_catchup(c, runtime, pid, now_ms);
         return;
     }
-    if (step >= WS_INITIAL_SYNC_STATION_IDENTITY &&
-        step <= WS_INITIAL_SYNC_STATION_MANIFEST &&
-        (station_index >= MAX_STATIONS ||
-         !station_exists(&world.stations[station_index]))) {
+    while (step >= WS_INITIAL_SYNC_STATION_IDENTITY &&
+           step <= WS_INITIAL_SYNC_STATION_MANIFEST &&
+           (station_index >= MAX_STATIONS ||
+            !station_exists(&world.stations[station_index]))) {
         ws_initial_sync_skip_station(&runtime->initial_sync);
-        return;
+        step = ws_initial_sync_current(&runtime->initial_sync, &station_index);
     }
 
     if (step == WS_INITIAL_SYNC_PRIVATE) {
@@ -2380,79 +2513,10 @@ static void ws_service_initial_sync(struct mg_connection *c,
         payload = compact_len > 0 ? compact_contracts : contracts;
         payload_len = (size_t)(compact_len > 0 ? compact_len : full_len);
     } else if (step == WS_INITIAL_SYNC_ASTEROIDS) {
-        if (sp->docked) {
-            ws_initial_sync_commit_for_player(runtime, pid, now_ms);
+        if (!sp->docked &&
+            !ws_sync_asteroids(c, runtime, sp, now_ms,
+                asteroid_net_background_identity_budget_at_tick(world.tick), false))
             return;
-        }
-        ws_asteroid_sync_baseline_scratch_t *baseline =
-            &ws_asteroid_sync_baseline_scratch;
-        ws_asteroid_sync_baseline_copy_from_player(baseline, sp);
-        int asteroids_q_len = 0;
-        int asteroids8_q_len = 0;
-        int sync_len =
-            serialize_asteroids_for_player_split_ext_state_budget_at_tick(
-                world_snapshot_scratch.asteroids,
-                world_snapshot_scratch.asteroids_q, &asteroids_q_len,
-                world_snapshot_scratch.asteroids8_q, &asteroids8_q_len,
-                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                world.asteroids, sp->ship->pos,
-                baseline->sent,
-                baseline->motion_sent_tick,
-                baseline->motion_sent_pos,
-                baseline->motion_sent_vel,
-                baseline->identity_sent_sig,
-                NULL, NULL, NULL, world.tick,
-                asteroid_net_background_identity_budget_at_tick(world.tick));
-        const uint8_t *payloads[3];
-        size_t payload_lengths[3];
-        size_t payload_count = 0u;
-        if (sync_len > ASTEROID_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids;
-            payload_lengths[payload_count++] = (size_t)sync_len;
-        }
-        if (asteroids8_q_len > ASTEROID8_Q_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids8_q;
-            payload_lengths[payload_count++] =
-                (size_t)asteroids8_q_len;
-        }
-        if (asteroids_q_len > ASTEROID_Q_MSG_HEADER) {
-            payloads[payload_count] =
-                world_snapshot_scratch.asteroids_q;
-            payload_lengths[payload_count++] =
-                (size_t)asteroids_q_len;
-        }
-        size_t aggregate_wire = 0u;
-        for (size_t i = 0u; i < payload_count; i++) {
-            size_t wire = ws_outbox_wire_bytes(payload_lengths[i]);
-            if (wire == SIZE_MAX ||
-                aggregate_wire > SIZE_MAX - wire) {
-                return;
-            }
-            aggregate_wire += wire;
-        }
-        if (payload_count > 0u) {
-            if (!ws_sync_pacer_can_send(
-                    &runtime->initial_sync.pacer, now_ms,
-                    aggregate_wire) ||
-                !ws_outbox_can_admit_reliable_batch(
-                    &runtime->outbox, payloads, payload_lengths,
-                    payload_count, c->send.len)) {
-                return;
-            }
-            for (size_t i = 0u; i < payload_count; i++) {
-                if (!ws_send(c, payloads[i], payload_lengths[i]))
-                    return;
-            }
-            if (!ws_sync_pacer_charge(
-                    &runtime->initial_sync.pacer, now_ms,
-                    aggregate_wire)) {
-                return;
-            }
-        }
-        ws_asteroid_sync_baseline_commit_to_player(sp, baseline);
         ws_initial_sync_commit_for_player(runtime, pid, now_ms);
         return;
     } else if (step == WS_INITIAL_SYNC_HIGHSCORES) {
@@ -2496,6 +2560,12 @@ static void ws_service_connection(struct mg_connection *c,
     int pid = -1;
     ws_client_runtime_t *runtime = ws_runtime_for_connection(c, &pid);
     if (!runtime || c->is_closing) return;
+    server_player_t *sp = &world.players[pid];
+    if (sp->connection->resume_deadline_ms &&
+        now_ms >= sp->connection->resume_deadline_ms) {
+        sp->connection->resume_deadline_ms = 0;
+        force_player_authoritative_resync(sp);
+    }
     if (c->is_draining) {
         if (runtime->backpressure_close_deadline_ms != 0u &&
             now_ms >= runtime->backpressure_close_deadline_ms) {
@@ -2567,6 +2637,18 @@ static void server_note_npc_identity_packet_sent(server_player_t *sp,
                                                  size_t len,
                                                  uint32_t world_tick);
 
+static bool ws_send_actor_snapshot(struct mg_connection *c, const uint8_t *data,
+                                   size_t len, uint32_t tick) {
+    enum { max_len = ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE };
+    _Static_assert(max_len >= 2 + MAX_NPC_SHIPS * NPC_RECORD_SIZE, "NPC snapshot");
+    _Static_assert(max_len >= 2 + MAX_CARGO_PODS * CARGO_POD_RECORD_SIZE, "pod snapshot");
+    if (len > max_len) return false;
+    static uint8_t stamped[max_len + MOTION_TICK_SUFFIX];
+    memcpy(stamped, data, len);
+    write_u32_le(stamped + len, tick);
+    return ws_send(c, stamped, len + MOTION_TICK_SUFFIX);
+}
+
 static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
                                           server_player_t *sp,
                                           const uint8_t *data,
@@ -2574,13 +2656,13 @@ static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
                                           uint32_t world_tick) {
     if (!c || !sp || !data) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
         server_note_npc_identity_packet_sent(sp, data, len, world_tick);
         sp->replication->world_npcs_last_sent_tick = world_tick;
         return true;
     }
-    if (ws_defer_snapshot_if_backpressured(c, data, len))
+    if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
         return false;
     uint64_t hash = net_world_npcs_semantic_hash(data, (int)len);
     bool semantic_changed = !sp->replication->world_npcs_semantic_valid ||
@@ -2598,7 +2680,7 @@ static bool ws_send_world_npcs_if_changed(struct mg_connection *c,
         net_tx_record_suppressed(data, len);
         return false;
     }
-    if (!ws_send(c, data, len)) {
+    if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
         sp->replication->world_npcs_cache = cache_before;
         return false;
     }
@@ -2713,6 +2795,15 @@ static size_t server_filter_npc_motion_packet(server_player_t *sp,
         server_npc_motion_sample_t sample;
         if (!server_decode_npc_motion_sample(record, type, &sample))
             continue;
+        if (npc_near_motion_due(sp, sample.index, sample.pos, sample.vel,
+                                sample.angle, world_tick)) {
+            memcpy(&out[header + (size_t)out_count * record_size], record, record_size);
+            out_count++;
+            continue;
+        }
+        if (sample.index >= MAX_NPC_SHIPS) continue;
+        uint32_t last = sp->replication->npc_motion_sent_tick[sample.index];
+        if (last && world_tick - last < WORLD_NPC_MOTION_REPEAT_TICKS) continue;
         if (!npc_motion_should_send(sp,
                                     sample.index,
                                     sample.flags,
@@ -2961,10 +3052,10 @@ static bool ws_send_npc_motion_payload(struct mg_connection *c,
                                        uint32_t world_tick) {
     if (!c || !sp || !data || len <= NPC_MOTION_MSG_HEADER) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
     } else {
-        if (ws_defer_snapshot_if_backpressured(c, data, len))
+        if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
             return false;
         net_payload_cache_t cache_before =
             sp->replication->world_npc_motion_cache;
@@ -2974,7 +3065,7 @@ static bool ws_send_npc_motion_payload(struct mg_connection *c,
             net_tx_record_suppressed(data, len);
             return false;
         }
-        if (!ws_send(c, data, len)) {
+        if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
             sp->replication->world_npc_motion_cache =
                 cache_before;
             return false;
@@ -2999,12 +3090,6 @@ static void ws_send_world_npc_motion_if_changed(struct mg_connection *c,
                                                 uint32_t world_tick) {
     if (!c || !sp || !data || len <= NPC_MOTION_MSG_HEADER) return;
     if (sp->replication->world_npcs_last_sent_tick == world_tick) return;
-    if (sp->replication->world_npc_motion_last_sent_tick != 0 &&
-        (uint32_t)(world_tick - sp->replication->world_npc_motion_last_sent_tick) <
-            WORLD_NPC_MOTION_REPEAT_TICKS) {
-        net_tx_record_suppressed(data, len);
-        return;
-    }
     uint8_t filtered[NPC_MOTION_MSG_HEADER +
                      MAX_NPC_SHIPS * NPC_MOTION_RECORD_SIZE];
     uint8_t pos_filtered[NPC_POS_Q_MSG_HEADER +
@@ -3418,13 +3503,13 @@ static bool ws_send_world_cargo_pods_if_changed(struct mg_connection *c,
                                                 uint32_t world_tick) {
     if (!c || !sp || !data) return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
         server_note_cargo_pod_identity_packet_sent(sp, data, len, world_tick);
         sp->replication->world_cargo_pods_last_sent_tick = world_tick;
         return true;
     }
-    if (ws_defer_snapshot_if_backpressured(c, data, len))
+    if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
         return false;
     uint64_t hash = net_world_cargo_pods_semantic_hash(data, (int)len);
     bool semantic_changed = !sp->replication->world_cargo_pods_semantic_valid ||
@@ -3443,7 +3528,7 @@ static bool ws_send_world_cargo_pods_if_changed(struct mg_connection *c,
         net_tx_record_suppressed(data, len);
         return false;
     }
-    if (!ws_send(c, data, len)) {
+    if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
         sp->replication->world_cargo_pods_cache = cache_before;
         return false;
     }
@@ -3462,10 +3547,10 @@ static bool ws_send_cargo_pod_motion_payload(struct mg_connection *c,
     if (!c || !sp || !data || len <= CARGO_POD_MOTION_MSG_HEADER)
         return false;
     if (len > UINT16_MAX) {
-        if (!ws_send(c, data, len))
+        if (!ws_send_actor_snapshot(c, data, len, world_tick))
             return false;
     } else {
-        if (ws_defer_snapshot_if_backpressured(c, data, len))
+        if (ws_defer_snapshot_if_backpressured(c, data, len + MOTION_TICK_SUFFIX))
             return false;
         net_payload_cache_t cache_before =
             sp->replication->world_cargo_pod_motion_cache;
@@ -3475,7 +3560,7 @@ static bool ws_send_cargo_pod_motion_payload(struct mg_connection *c,
             net_tx_record_suppressed(data, len);
             return false;
         }
-        if (!ws_send(c, data, len)) {
+        if (!ws_send_actor_snapshot(c, data, len, world_tick)) {
             sp->replication->world_cargo_pod_motion_cache =
                 cache_before;
             return false;
@@ -3578,6 +3663,19 @@ static void ws_world_packet_sink(void *user, const uint8_t *data, int len) {
     }
     net_payload_cache_t *cache = NULL;
     switch (data[0]) {
+    case NET_MSG_WORLD_ASTEROIDS:
+    case NET_MSG_WORLD_ASTEROIDS_Q:
+    case NET_MSG_WORLD_ASTEROIDS8_Q:
+    case NET_MSG_WORLD_ASTEROID_MOTION:
+    case NET_MSG_WORLD_ASTEROID_MOTION_Q:
+    case NET_MSG_WORLD_ASTEROID_POS_Q:
+    case NET_MSG_WORLD_ASTEROID_POS8_Q:
+    case NET_MSG_WORLD_ASTEROID_POSD_Q:
+    case NET_MSG_WORLD_ASTEROID_POSD8_Q:
+        if (!ws_defer_snapshot_if_backpressured(sink->conn, data,
+                                                (size_t)len + MOTION_TICK_SUFFIX))
+            ws_send_actor_snapshot(sink->conn, data, (size_t)len, sink->world_tick);
+        return;
     case NET_MSG_WORLD_SCAFFOLDS:
         cache = &sink->player->replication->world_scaffolds_cache;
         break;
@@ -3960,6 +4058,9 @@ static bool finalize_verified_pubkey_identity(struct mg_connection *c, int pid,
     sp->preserve_live_state_on_pubkey_finalize = false;
 
     if (keep_live_state) {
+        if (transferred_live_state && !sp->docked &&
+            !sp->connection->resume_deadline_ms)
+            sp->connection->resume_deadline_ms = now + 750;
         server_player_reset_input_stream(sp);
         force_player_authoritative_resync(sp);
         printf("[server] player %d: kept live pubkey reconnect state\n", pid);
@@ -3977,6 +4078,7 @@ static bool finalize_verified_pubkey_identity(struct mg_connection *c, int pid,
              !recovery_source_absent)) {
             return false;
         }
+        (void)player_issue_triangle(&world, sp);
         player_seed_credits(sp, &world);
     }
     return true;
@@ -4106,7 +4208,7 @@ static bool complete_ws_session_bootstrap_if_ready(
             c, pid, "session token belongs to another identity");
         return false;
     }
-    bool reattached_live_state = false;
+    bool reattached_live_state = sp->grace_period;
     if (reattach >= 0) {
         server_player_t *old = &world.players[reattach];
         struct mg_connection *old_conn =
@@ -4159,14 +4261,20 @@ static bool complete_ws_session_bootstrap_if_ready(
         reject_ws_authentication(c, pid, "missing authenticated ship");
         return false;
     }
+    sp->grace_period = false;
+    sp->grace_timer = 0;
+    if (reattached_live_state && !sp->docked &&
+        !sp->connection->resume_deadline_ms)
+        sp->connection->resume_deadline_ms = now + 750;
     server_player_reset_input_stream(sp);
     invalidate_player_authoritative_caches(sp);
+    ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
+    runtime->initial_started_ms = now;
+    ws_prime_nearby_rocks(c, runtime, sp, now);
     (void)server_emit_authoritative_player_state_snapshot(
         sp, (uint8_t)pid, world.tick, ws_packet_sink, c);
     sp->replication->force_authoritative_resync = false;
     sp->pending_action_result_valid = false;
-    ws_initial_sync_begin(&runtime->initial_sync, now, MAX_STATIONS);
-    runtime->initial_started_ms = now;
     runtime->session_bootstrap_complete = true;
     uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
     broadcast_except(pid, join_msg, 2);
@@ -4285,6 +4393,16 @@ static void handle_ws_message(struct mg_connection *c, struct mg_ws_message *wm)
         return;
     }
 
+    /* Movement is sent only after the client sees its fresh baseline.
+     * Stop waiting on any gameplay command so actions cannot use the hold. */
+    server_player_t *player = &world.players[pid];
+    if (player->connection->resume_deadline_ms &&
+        type != NET_MSG_LATENCY_PING && type != NET_MSG_CLIENT_METRICS &&
+        type != NET_MSG_REGISTER_PUBKEY && type != NET_MSG_SESSION &&
+        type != NET_MSG_PROVE_PUBKEY) {
+        player->connection->resume_deadline_ms = 0;
+        force_player_authoritative_resync(player);
+    }
     server_gameplay_packet_policy_t gameplay_policy = {
         .user = c,
         .send_packet = ws_gameplay_packet_sink,
@@ -6389,13 +6507,155 @@ static bool serve_static_http(struct mg_connection *c,
 
 #include "fly_shop_http.inc"
 
+static bool ws_send_protocol(struct mg_connection *c, bool unbound) {
+    uint8_t proto[PROTOCOL_INFO_SIZE];
+    int len = serialize_protocol_info(
+        proto, SIM_TICK_MS, STATE_TICK_MS, WORLD_TICK_MS,
+        SHIP_TICK_MS, STATION_DIAG_MIN_MS, STATION_IDENTITY_FALLBACK_MS);
+    if (len < PROTOCOL_INFO_HEADER_SIZE) return false;
+    return unbound ? ws_transport_send(c, proto, (size_t)len)
+                   : ws_send(c, proto, (size_t)len);
+}
+
+static void ws_bind_player(struct mg_connection *c, int pid, bool rejoin) {
+    server_player_t *sp = &world.players[pid];
+
+    sp->connected = true;
+    sp->id = (uint8_t)pid;
+    sp->connection->conn = c;
+    server_connection_assign_player(c, pid);
+    ws_runtime_begin(pid, mg_millis());
+    sp->connection->client_addr_key = server_connection_limit_key(c);
+    sp->connection->client_addr_key_valid = true;
+    if (!rejoin) sp->grace_timer = SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS;
+    sp->connection->analytics_connected_ms = mg_millis();
+    sp->connection->analytics_last_activity_ms = sp->connection->analytics_connected_ms;
+    analytics_log_player_event("player_connect", pid, sp,
+                               sp->connection->analytics_connected_ms, 0);
+
+    /* Send JOIN to new player (their own ID). */
+    uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
+    ws_send(c, join_msg, 2);
+
+    if (!rejoin) (void)ws_send_protocol(c, false);
+
+    /* Tell new player about existing gameplay-ready players. Others learn
+     * about this slot after SESSION is accepted. */
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        if (i == pid || !server_player_is_gameplay_ready(&world.players[i]))
+            continue;
+        uint8_t exist_msg[] = { NET_MSG_JOIN, (uint8_t)i };
+        ws_send(c, exist_msg, 2);
+    }
+
+    /* Send server version hash. */
+    {
+#ifdef GIT_HASH
+        const char *hash = GIT_HASH;
+#else
+        const char *hash = "dev";
+#endif
+        size_t hlen = strlen(hash);
+        uint8_t info_msg[12] = { NET_MSG_SERVER_INFO };
+        if (hlen > 11) hlen = 11;
+        memcpy(&info_msg[1], hash, hlen);
+        ws_send(c, info_msg, 1 + hlen);
+    }
+
+    printf("[server] player %d joined\n", pid);
+}
+
+/* Full worlds have no free player to host a challenge. These candidates
+ * have no ship, registry binding, outbox or access to gameplay. */
+typedef struct {
+    struct mg_connection *conn;
+    uint64_t deadline_ms;
+    server_player_t candidate;
+} ws_rejoin_t;
+static ws_rejoin_t pending_rejoins[MAX_PLAYERS];
+
+static ws_rejoin_t *ws_pending_rejoin(struct mg_connection *c) {
+    for (int i = 0; i < MAX_PLAYERS; i++)
+        if (pending_rejoins[i].conn == c) return &pending_rejoins[i];
+    return NULL;
+}
+
+static bool ws_reclaimable(const server_player_t *sp) {
+    return sp->connected && sp->grace_period && !sp->connection->conn &&
+           sp->ship && sp->pubkey_identity_finalized &&
+           server_player_can_use_pubkey_persistence(sp);
+}
+
+static bool ws_start_rejoin(struct mg_connection *c) {
+    bool available = false;
+    ws_rejoin_t *pending = NULL;
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        if (ws_reclaimable(&world.players[i])) available = true;
+        if (!pending_rejoins[i].conn) pending = &pending_rejoins[i];
+    }
+    if (!available || !pending) return false;
+    pending->conn = c;
+    pending->deadline_ms = mg_millis() +
+        (uint64_t)(SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS * 1000);
+    pending->candidate.connected = true;
+    uint8_t marker = NET_MSG_REJOIN;
+    return ws_transport_send(c, &marker, 1) && ws_send_protocol(c, true);
+}
+
+static bool ws_handle_rejoin(ws_rejoin_t *pending, struct mg_ws_message *wm) {
+    struct mg_connection *c = pending->conn;
+    server_player_t *candidate = &pending->candidate;
+    const uint8_t *data = (const uint8_t *)wm->data.buf;
+    uint64_t now = mg_millis();
+    if (now >= pending->deadline_ms || wm->data.len < 1 ||
+        wm->data.len > PROVE_PUBKEY_MSG_SIZE) return false;
+    int len = (int)wm->data.len;
+    if (!candidate->pubkey_set) {
+        if (data[0] != NET_MSG_REGISTER_PUBKEY ||
+            len != REGISTER_PUBKEY_MSG_SIZE) return false;
+        memcpy(candidate->pubkey, data + 1, sizeof(candidate->pubkey));
+        candidate->pubkey_set = true;
+        return true;
+    }
+    if (!candidate->session_ready) {
+        server_session_message_t session;
+        if (!server_parse_session_message(data, len, &session) ||
+            !server_session_protocol_compatible(&session)) return false;
+        memcpy(candidate->session_token, session.token, sizeof(session.token));
+        candidate->session_ready = true;
+        uint8_t challenge[PUBKEY_CHALLENGE_MSG_SIZE] = { NET_MSG_PUBKEY_CHALLENGE };
+        return server_issue_player_challenge(candidate, challenge + 1) &&
+               ws_transport_send(c, challenge, sizeof(challenge));
+    }
+    server_pubkey_proof_result_t proof;
+    if (!server_verify_player_proof(candidate, data, len, &proof) ||
+        !proof.verified) return false;
+
+    for (int i = 0; i < MAX_PLAYERS; i++) {
+        server_player_t *sp = &world.players[i];
+        if (!ws_reclaimable(sp) ||
+            memcmp(sp->pubkey, candidate->pubkey, sizeof(sp->pubkey)) ||
+            memcmp(sp->session_token, candidate->session_token,
+                   sizeof(sp->session_token))) continue;
+        memcpy(sp->pubkey_proof_transcript, candidate->pubkey_proof_transcript,
+               sizeof(sp->pubkey_proof_transcript));
+        memset(pending, 0, sizeof(*pending));
+        uint64_t deadline = sp->connection->resume_deadline_ms;
+        *sp->connection = (server_connection_t){ .resume_deadline_ms = deadline };
+        memset(sp->replication, 0, sizeof(*sp->replication));
+        server_player_clear_transient_input(sp);
+        ws_bind_player(c, i, true);
+        return complete_ws_session_bootstrap_if_ready(c, i, now);
+    }
+    return false;
+}
+
 static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
-    if (ev == MG_EV_POLL) {
-        if (c->is_websocket) {
-            uint64_t now_ms = ev_data
-                ? *(uint64_t *)ev_data : mg_millis();
-            ws_service_connection(c, now_ms);
-        }
+    if (ev == MG_EV_POLL && c->is_websocket &&
+        server_connection_player_slot(c) < 0) {
+        ws_rejoin_t *pending = ws_pending_rejoin(c);
+        if (pending && mg_millis() >= pending->deadline_ms)
+            c->is_closing = 1;
     } else if (ev == MG_EV_WRITE) {
         int pid = server_connection_player_slot(c);
         if (pid >= 0 && ev_data) {
@@ -6602,7 +6862,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             int pos = 0;
             BUF_APPEND(pos, buf, HEALTH_BUFSZ,
                        "{\"status\":\"ok\",\"players\":%d,\"live_connections\":%d,"
-                       "\"world_tick\":%u,"
+                       "\"world_tick\":%u,\"sample_ms\":%llu,"
                        "\"server_bot_players\":%d,"
                        "\"frontier_virtual_pilots\":%d,"
                        "\"frontier_plans_created\":%u,"
@@ -6634,6 +6894,7 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
                        "\"externalized\":%s,\"external_store\":\"%s\","
                        "\"state_uri\":\"",
                        count, live_connections, world.tick,
+                       (unsigned long long)mg_millis(),
                        server_bot_players_spawned,
                        world.frontier_virtual_pilots,
                        world.frontier_plans_created,
@@ -6828,6 +7089,9 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
             int ip_count = 0;
             uint64_t client_addr_key = server_connection_limit_key(c);
             for (int i = 0; i < MAX_PLAYERS; i++) {
+                if (pending_rejoins[i].conn &&
+                    server_connection_limit_key(pending_rejoins[i].conn) ==
+                        client_addr_key) ip_count++;
                 if (world.players[i].connected &&
                     world.players[i].connection->conn &&
                     world.players[i].connection->client_addr_key_valid &&
@@ -6843,71 +7107,30 @@ static void ev_handler(struct mg_connection *c, int ev, void *ev_data) {
         }
         int pid = alloc_player();
         if (pid < 0) {
-            mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE);
+            if (!ws_start_rejoin(c)) {
+                if (mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE) > 0)
+                    c->is_draining = 1;
+                else c->is_closing = 1;
+            }
             return;
         }
-        server_player_t *sp = &world.players[pid];
         reset_player_slot_for_reuse(pid);
-        sp->connected = true;
-        sp->id = (uint8_t)pid;
-        sp->connection->conn = c;
-        server_connection_assign_player(c, pid);
-        ws_runtime_begin(pid, mg_millis());
-        sp->connection->client_addr_key = server_connection_limit_key(c);
-        sp->connection->client_addr_key_valid = true;
-        sp->session_ready = false;
-        sp->grace_timer = SERVER_PUBKEY_PROOF_TIMEOUT_SECONDS;
-        sp->connection->analytics_connected_ms = mg_millis();
-        sp->connection->analytics_last_activity_ms = sp->connection->analytics_connected_ms;
-        /* Ship/asset activation is deferred until authentication completes. */
-        printf("[server] player %d: awaiting session token\n", pid);
-        analytics_log_player_event("player_connect", pid, sp,
-                                   sp->connection->analytics_connected_ms, 0);
-
-        /* Send JOIN to new player (their own ID). */
-        uint8_t join_msg[] = { NET_MSG_JOIN, (uint8_t)pid };
-        ws_send(c, join_msg, 2);
-
-        /* Send protocol discovery before the large world snapshots so
-         * clients/tools can validate stream sizes and cadences up front. */
-        {
-            uint8_t proto_msg[PROTOCOL_INFO_SIZE];
-            int proto_len = serialize_protocol_info(
-                proto_msg, SIM_TICK_MS, STATE_TICK_MS, WORLD_TICK_MS,
-                SHIP_TICK_MS, STATION_DIAG_MIN_MS,
-                STATION_IDENTITY_FALLBACK_MS);
-            if (proto_len >= PROTOCOL_INFO_HEADER_SIZE)
-                ws_send(c, proto_msg, (size_t)proto_len);
-        }
-
-        /* Tell new player about existing gameplay-ready players. Others learn
-         * about this slot after SESSION is accepted. */
-        for (int i = 0; i < MAX_PLAYERS; i++) {
-            if (i == pid || !server_player_is_gameplay_ready(&world.players[i]))
-                continue;
-            uint8_t exist_msg[] = { NET_MSG_JOIN, (uint8_t)i };
-            ws_send(c, exist_msg, 2);
-        }
-
-        /* Send server version hash. */
-        {
-#ifdef GIT_HASH
-            const char *hash = GIT_HASH;
-#else
-            const char *hash = "dev";
-#endif
-            size_t hlen = strlen(hash);
-            uint8_t info_msg[12] = { NET_MSG_SERVER_INFO };
-            if (hlen > 11) hlen = 11;
-            memcpy(&info_msg[1], hash, hlen);
-            ws_send(c, info_msg, 1 + hlen);
-        }
-
-        printf("[server] player %d joined\n", pid);
+        ws_bind_player(c, pid, false);
     } else if (ev == MG_EV_WS_MSG) {
-        if (!c->is_closing && !c->is_draining)
-            handle_ws_message(c, ev_data);
+        if (c->is_closing || c->is_draining) return;
+        if (server_connection_player_slot(c) < 0) {
+            ws_rejoin_t *pending = ws_pending_rejoin(c);
+            if (!pending || !ws_handle_rejoin(pending, ev_data)) {
+                if (mg_ws_send(c, NULL, 0, WEBSOCKET_OP_CLOSE) > 0)
+                    c->is_draining = 1;
+                else c->is_closing = 1;
+            }
+            return;
+        }
+        handle_ws_message(c, ev_data);
     } else if (ev == MG_EV_CLOSE) {
+        ws_rejoin_t *pending = ws_pending_rejoin(c);
+        if (pending) memset(pending, 0, sizeof(*pending));
         for (int i = 0; i < MAX_PLAYERS; i++) {
             if (world.players[i].connection->conn == c) {
                 uint64_t now_ms = mg_millis();
@@ -6965,9 +7188,9 @@ static void broadcast_player_states(uint64_t now) {
     uint8_t buf[2 + MAX_PLAYERS * PLAYER_RECORD_SIZE];
     uint8_t dock_buf[PLAYER_DOCK_MSG_HEADER +
                      MAX_PLAYERS * PLAYER_DOCK_RECORD_SIZE];
-    uint8_t motion_buf[PLAYER_MOTION_Q_MSG_HEADER +
+    uint8_t motion_buf[MOTION_TICK_SUFFIX + PLAYER_MOTION_Q_MSG_HEADER +
                        MAX_PLAYERS * PLAYER_MOTION_Q_RECORD_SIZE];
-    uint8_t motion_mixed_buf[PLAYER_MOTIONM_Q_MSG_HEADER +
+    uint8_t motion_mixed_buf[MOTION_TICK_SUFFIX + PLAYER_MOTIONM_Q_MSG_HEADER +
                              MAX_PLAYERS *
                              PLAYER_MOTIONM_Q_MAX_RECORD_SIZE];
     uint32_t server_tick = world.tick;
@@ -7002,6 +7225,14 @@ static void broadcast_player_states(uint64_t now) {
             bool empty_motion =
                 motion_len <= PLAYER_MOTION_Q_MSG_HEADER &&
                 motion_mixed_len <= PLAYER_MOTIONM_Q_MSG_HEADER;
+            if (motion_len > PLAYER_MOTION_Q_MSG_HEADER) {
+                write_u32_le(motion_buf + motion_len, server_tick);
+                motion_len += MOTION_TICK_SUFFIX;
+            }
+            if (motion_mixed_len > PLAYER_MOTIONM_Q_MSG_HEADER) {
+                write_u32_le(motion_mixed_buf + motion_mixed_len, server_tick);
+                motion_mixed_len += MOTION_TICK_SUFFIX;
+            }
             bool sent_motion = false;
             if (ws_send_player_motion_if_changed(
                     sp->connection->conn, sp, motion_buf, (size_t)motion_len)) {
@@ -8115,6 +8346,7 @@ static bool flush_pending_input_ack_for_player(
         server_pending_input_ack_reset(pending);
         return false;
     }
+    pending->server_tick = world.tick;
     if (!server_emit_pending_input_ack_adaptive(
             pending, sp, (uint8_t)player_slot,
             sp->replication->force_authoritative_resync,
@@ -8155,12 +8387,42 @@ static void send_sim_events_to_recipients(const sim_events_t *events) {
     }
 }
 
+static void broadcast_asteroid_impulses(uint64_t now) {
+    static asteroid_impulse_reference_t refs[MAX_ASTEROIDS];
+    uint16_t indices[MAX_ASTEROIDS];
+    int count = asteroid_collect_impulses(refs, world.asteroids, indices);
+    if (!count) return;
+    for (int p = 0; p < MAX_PLAYERS; p++) {
+        server_player_t *sp = &world.players[p];
+        if (!server_player_is_gameplay_ready(sp) || sp->docked ||
+            !sp->connection || !sp->connection->conn || !sp->replication) continue;
+        struct mg_connection *c = sp->connection->conn;
+        ws_outbox_t *outbox = &ws_clients[p].outbox;
+        if (ws_outbox_should_suppress(outbox, c->send.len)) continue;
+        static uint8_t buf[ASTEROID_Q_MSG_HEADER +
+            MAX_ASTEROIDS * ASTEROID_Q_RECORD_SIZE + MOTION_TICK_SUFFIX];
+        size_t len = (size_t)asteroid_serialize_nearby_impulses(
+            buf, world.asteroids, indices, count, sp->ship->pos, world.tick);
+        const uint8_t *packet = buf;
+        if (!len || !ws_outbox_can_admit_reliable_batch(
+                outbox, &packet, &len, 1, c->send.len) || !ws_send(c, buf, len))
+            continue;
+        asteroid_commit_impulses(sp->replication, world.asteroids, buf, world.tick);
+        /* Drain in FIFO order before the higher-priority owner state. */
+        for (int i = 0; i < 3 && outbox->frame_count; i++) {
+            if (!ws_outbox_pump(outbox, c->send.len,
+                    WS_OUTBOX_TRANSPORT_LIMIT_BYTES, now,
+                    ws_pump_scratch, sizeof(ws_pump_scratch),
+                    ws_transport_send, c)) break;
+        }
+    }
+}
+
 /* Run as many fixed-step sim ticks as `sim_accum` covers, up to
  * MAX_SIM_STEPS, broadcasting per-event side effects after each tick.
  * Caller passes the running accumulator + the elapsed-since-last-call
  * seconds. Returns true if it emitted a full player-state flush. */
 static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
-    (void)now;
     uint16_t input_ack_before[MAX_PLAYERS];
     server_pending_input_ack_t pending_input_acks[MAX_PLAYERS];
     for (int i = 0; i < MAX_PLAYERS; i++) {
@@ -8171,22 +8433,55 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
     *sim_accum += elapsed;
     int steps = 0;
     while (*sim_accum >= SIM_DT && steps < MAX_SIM_STEPS) {
-        world_sim_step(&world, SIM_DT);
-        mark_station_identity_dirty_for_hull_inventory_changes();
+        vec2 before_velocity[MAX_PLAYERS];
         for (int p = 0; p < MAX_PLAYERS; p++) {
             const server_player_t *sp = &world.players[p];
+            const ship_t *ship = sp->connected
+                ? world_ship_resolve_const(&world, sp->ship_ref) : NULL;
+            before_velocity[p] = ship ? ship->vel : v2(0.0f, 0.0f);
+        }
+        world_sim_step(&world, SIM_DT);
+        broadcast_asteroid_impulses(now);
+        for (int i = 0; i < world.events.count; i++) {
+            const sim_event_t *ev = &world.events.events[i];
+            int pid = ev->player_id;
+            if (ev->type != SIM_EVENT_DEATH || pid < 0 || pid >= MAX_PLAYERS)
+                continue;
+            server_player_t *sp = &world.players[pid];
+            if (server_player_is_gameplay_ready(sp) && sp->connection->conn)
+                ws_prime_nearby_rocks(sp->connection->conn, &ws_clients[pid], sp, now);
+        }
+        mark_station_identity_dirty_for_hull_inventory_changes();
+        for (int p = 0; p < MAX_PLAYERS; p++) {
+            server_player_t *sp = &world.players[p];
             if (!server_player_is_gameplay_ready(sp)) continue;
             if (server_pending_input_ack_note(
                     &pending_input_acks[p], sp, input_ack_before[p],
                     world.tick)) {
                 input_ack_before[p] = sp->last_input_seq;
             }
+            struct mg_connection *c = sp->connection->conn;
+            if (!c) continue;
+            ws_client_runtime_t *runtime = &ws_clients[p];
+            bool allow_periodic = !ws_initial_sync_active(&runtime->initial_sync) &&
+                !ws_outbox_should_suppress(&runtime->outbox, c->send.len);
+            (void)server_emit_owner_motion(
+                &pending_input_acks[p], sp, (uint8_t)p, world.tick,
+                before_velocity[p], allow_periodic, ws_packet_sink, c);
         }
         if (run_sim_tick_has_control_barrier())
             flush_pending_input_acks(pending_input_acks);
         for (int e = 0; e < world.events.count; e++)
             srv_dispatch_sim_event(&world.events.events[e]);
         send_sim_events_to_recipients(&world.events);
+        for (int p = 0; p < MAX_PLAYERS; p++) {
+            server_player_t *sp = &world.players[p];
+            if (world.bumps[p].speed <= 0 || !server_player_is_gameplay_ready(sp) ||
+                !sp->connection->conn) continue;
+            uint8_t packet[NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE];
+            int len = serialize_owner_bump_v2(packet, &world, p);
+            if (len > 0) ws_send(sp->connection->conn, packet, (size_t)len);
+        }
         send_pending_action_results(&world.events);
         broadcast_fracture_updates();
         *sim_accum -= SIM_DT;
@@ -8197,11 +8492,11 @@ static bool run_sim_ticks(float *sim_accum, float elapsed, uint64_t now) {
 }
 
 /* Tick down per-player grace timers and session-auth timeouts. */
-static void tick_session_timers(void) {
+static void tick_session_timers(float elapsed) {
     for (int i = 0; i < MAX_PLAYERS; i++) {
         server_player_t *sp = &world.players[i];
         if (sp->connected && sp->grace_period) {
-            sp->grace_timer -= (float)SIM_TICK_MS / 1000.0f;
+            sp->grace_timer -= elapsed;
             if (sp->grace_timer <= 0.0f) {
                 (void)world_player_release_ship_asset(&world, i);
                 sp->connected = false;
@@ -8222,8 +8517,7 @@ static void tick_session_timers(void) {
             sp->pubkey_set &&
             sp->pubkey_challenge_issued &&
             (!sp->pubkey_proof_ok || !sp->pubkey_challenge_consumed);
-        if (server_player_tick_auth_timeout(
-                sp, (float)SIM_TICK_MS / 1000.0f)) {
+        if (server_player_tick_auth_timeout(sp, elapsed)) {
             struct mg_connection *conn =
                 (struct mg_connection *)sp->connection->conn;
             reject_ws_authentication(
@@ -8319,8 +8613,20 @@ static void broadcast_dirty_station_data(uint64_t now, uint64_t *last_station_id
     broadcast_dirty_station_diag(now);
     /* Re-broadcast dirty station identities only to players in signal range. */
     for (int s = 0; s < MAX_STATIONS; s++) {
-        if (!station_identity_dirty[s]) continue;
-        if (!station_exists(&world.stations[s])) continue;
+        const station_t *st = &world.stations[s];
+        if (!station_exists(st)) continue;
+        if (!station_identity_dirty[s]) {
+            for (int p = 0; p < MAX_PLAYERS; p++) {
+                const server_player_t *sp = &world.players[p];
+                if (server_player_is_gameplay_ready(sp) && sp->connection->conn &&
+                    v2_dist_sq(sp->ship->pos, st->pos) <= st->signal_range * st->signal_range &&
+                    station_ring_refresh_due(&ws_clients[p].station_rings[s], st, world.tick)) {
+                    station_identity_dirty[s] = true;
+                    break;
+                }
+            }
+            if (!station_identity_dirty[s]) continue;
+        }
         uint64_t generation = station_snapshot_advance_generation(
             &station_identity_generation[s]);
         uint8_t id_buf[STATION_IDENTITY_SIZE + 4];
@@ -8703,8 +9009,18 @@ int main(void) {
     float sim_accum = 0.0f;
 
     while (running) {
+        /* Mongoose decides write readiness before firing MG_EV_POLL. */
+        uint64_t service_now = mg_millis();
+        for (int pid = 0; pid < MAX_PLAYERS; ++pid) {
+            if (!ws_clients[pid].active) continue;
+            struct mg_connection *c = world.players[pid].connection->conn;
+            if (c && c->is_websocket) ws_service_connection(c, service_now);
+        }
         uint64_t poll_now = mg_millis();
-        mg_mgr_poll(&mgr, server_poll_timeout_ms(
+        /* Keep draining sockets between bounded batches without sleeping
+         * while fixed steps are still owed after a stall. */
+        bool catching_up = sim_accum >= SIM_DT;
+        mg_mgr_poll(&mgr, catching_up ? 0 : server_poll_timeout_ms(
             poll_now, last_sim, last_state, last_world, last_ship,
             last_analytics, last_save));
         uint64_t now = mg_millis();
@@ -8716,12 +9032,20 @@ int main(void) {
         apply_persistence_writer_result(
             background_state, &background_published, now, &last_save);
 
-        if (now - last_sim >= SIM_TICK_MS) {
+        if (catching_up || now - last_sim >= SIM_TICK_MS) {
             float elapsed = (float)(now - last_sim) / 1000.0f;
             last_sim = now;
             if (run_sim_ticks(&sim_accum, elapsed, now))
                 last_state = now;
-            tick_session_timers();
+            if (catching_up || sim_accum >= SIM_DT) {
+                for (int pid = 0; pid < MAX_PLAYERS; ++pid) {
+                    server_player_t *sp = &world.players[pid];
+                    if (server_player_is_gameplay_ready(sp) && !sp->docked &&
+                        sp->connection->conn)
+                        ws_prime_nearby_rocks(sp->connection->conn, &ws_clients[pid], sp, now);
+                }
+            }
+            tick_session_timers(elapsed);
             /* Mark econ dirty every ~1s as fallback for production changes. */
             if (now - last_econ_dirty >= 1000) {
                 station_econ_dirty = true;

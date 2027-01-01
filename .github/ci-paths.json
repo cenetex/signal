@@ -123,6 +123,7 @@
         "playwright.config.ts",
         "tests/browser-smoke.spec.ts",
         "tests/gameplay-profile.spec.ts",
+        "tests/local-checkpoint.ts",
         "tests/player-guide.spec.ts",
         "tests/save-status.spec.ts",
         "tests/post-deploy-play.config.ts",

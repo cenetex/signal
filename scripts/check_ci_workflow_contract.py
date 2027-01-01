@@ -271,7 +271,13 @@ def linux_runner_pin_failures(sources: dict[str, str]) -> list[str]:
     # These shipping lanes share the tested static OpenSSL and Playwright host.
     failures: list[str] = []
     for name in ("ci.yml", "deploy-fly.yml", "replay.yml", "release.yml"):
+        job = ""
         for lineno, line in enumerate(sources.get(name, "").splitlines(), start=1):
+            if header := re.fullmatch(r"  ([\w-]+):\s*(?:#.*)?", line):
+                job = header.group(1)
+            if (name == "ci.yml" and job == "ci-required"
+                    and line == "    runs-on: ubuntu-slim"):
+                continue
             match = re.fullmatch(
                 r"\s*(?:runs-on|(?:-\s*)?os):\s*['\"]?(ubuntu-[\w.-]+)['\"]?\s*(?:#.*)?",
                 line,
@@ -318,6 +324,10 @@ def contract_failures(
 
     classify = job_block(ci, "classify")
     aggregate = job_block(ci, "ci-required")
+    if "    runs-on: ubuntu-slim" not in aggregate.splitlines():
+        failures.append("ci.yml: ci-required must use ubuntu-slim")
+    if 'test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"' not in aggregate:
+        failures.append("ci.yml: ci-required must verify the workflow revision")
     for lane in sorted(policy_lanes):
         output = (
             f"{lane}: "
@@ -339,8 +349,17 @@ def contract_failures(
     failures.extend(
         exact_aggregate_env_failures(aggregate, policy_lanes)
     )
-    if "if: always()" not in aggregate:
-        failures.append("ci.yml: ci-required must run with if: always()")
+    events = "opened, synchronize, reopened, converted_to_draft, ready_for_review"
+    if f"  pull_request:\n    types: [{events}]\n" not in ci:
+        failures.append("ci.yml: cover every PR update and transition to ready")
+    guard = "github.event.pull_request.draft != true"
+    if f"\n    if: {guard}\n" not in classify:
+        failures.append("ci.yml: only drafts may defer classification")
+    if f"\n    if: always() && {guard}\n" not in aggregate:
+        failures.append("ci.yml: always require the aggregate on non-drafts")
+    name = "github.event.pull_request.draft && 'Draft (awaiting review)' || 'ci-required'"
+    if "    name: ${{ " + name + " }}\n" not in aggregate:
+        failures.append("ci.yml: a skipped draft must not advertise ci-required")
     if "python3 scripts/check_ci_required.py" not in aggregate:
         failures.append(
             "ci.yml: ci-required must execute its checked aggregate"
@@ -356,6 +375,11 @@ def contract_failures(
         "python3 scripts/check_cargo_trust_boundaries.py",
         "python3 scripts/test_check_cargo_trust_boundaries.py",
         "python3 scripts/check_deterministic_libm.py",
+        "make soak-automation",
+        "python3 scripts/check_doc_freshness.py",
+        "python3 scripts/test_check_doc_freshness.py",
+        "bash scripts/check_vendor_drift.sh",
+        "bash scripts/test_vendor_drift_detection.sh",
         "python3 scripts/check_deployment_inputs.py",
         "python3 scripts/test_check_deployment_inputs.py",
         "python3 scripts/test_check_client_memory_budget.py",
@@ -373,6 +397,16 @@ def contract_failures(
             )
 
     native = job_block(ci, "native")
+    for marker in (
+        "    needs: classify",
+        "    if: needs.classify.outputs.native == 'true'",
+        "      fail-fast: false",
+        "        suite: [native, sanitizer]",
+        "        if: matrix.suite == 'sanitizer'",
+        "        run: make test-san TEST_SHARDS=16",
+    ):
+        if marker not in native.splitlines():
+            failures.append(f"ci.yml: native matrix lacks {marker.strip()!r}")
     if "make memzero-codegen" not in native:
         failures.append(
             "ci.yml: native job lacks optimized explicit-wipe codegen gate"

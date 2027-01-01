@@ -16,13 +16,17 @@ async function ready(page: Page, touch: boolean) {
 }
 
 async function expectTouchClearance(page: Page) {
-  const saveBox = (await page.locator('#signal-save-status').boundingBox())!;
-  for (const control of await page.locator('.signal-touch-button:visible').all()) {
-    const box = (await control.boundingBox())!;
-    expect(saveBox.x + saveBox.width <= box.x || box.x + box.width <= saveBox.x ||
-      saveBox.y + saveBox.height <= box.y || box.y + box.height <= saveBox.y,
-      `${await control.textContent()} stays clear of save status`).toBe(true);
-  }
+  const {count, overlaps} = await page.locator('.signal-touch-button:visible').evaluateAll(buttons => {
+    const save = document.querySelector('#signal-save-status')!.getBoundingClientRect();
+    const overlaps = buttons.filter(button => {
+      const box = button.getBoundingClientRect();
+      return save.right > box.left && box.right > save.left &&
+        save.bottom > box.top && box.bottom > save.top;
+    }).map(button => button.textContent);
+    return {count: buttons.length, overlaps};
+  });
+  expect(count).toBeGreaterThan(0);
+  expect(overlaps, 'Touch controls stay clear of save status').toEqual([]);
 }
 
 for (const view of [

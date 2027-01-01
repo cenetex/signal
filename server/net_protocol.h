@@ -167,6 +167,26 @@ static inline uint64_t net_station_identity_semantic_hash(const uint8_t *data,
     return h;
 }
 
+typedef struct {
+    uint32_t tick;
+    float rotation[MAX_ARMS];
+    float omega[MAX_ARMS];
+} station_ring_baseline_t;
+
+static inline bool station_ring_refresh_due(const station_ring_baseline_t *sent,
+                                            const station_t *st, uint32_t tick) {
+    uint32_t age = tick - sent->tick;
+    if (age < 120u) return false;
+    float elapsed = (float)age * SIM_DT;
+    for (int i = 0; i < st->arm_count && i < MAX_ARMS; i++) {
+        float predicted = sent->rotation[i] + elapsed * sent->omega[i];
+        if (fabsf(st->arm_omega[i] - sent->omega[i]) >= 0.006f ||
+            fabsf(remainderf(st->arm_rotation[i] - predicted, TWO_PI_F)) >= 0.015f)
+            return true;
+    }
+    return false;
+}
+
 static inline bool net_msg_is_deferable_snapshot(uint8_t msg) {
     switch (msg) {
     case NET_MSG_WORLD_PLAYERS:
@@ -898,7 +918,9 @@ static inline void serialize_player_state_record(uint8_t *p,
      * space (no rock target). beam_hit is implied by the beam_end
      * coords matching a target. */
     p[21] = flags;
-    p[22] = (uint8_t)sp->ship->tractor_level;
+    /* The high nibble is hull identity in full peer snapshots. */
+    _Static_assert(HULL_CLASS_COUNT <= 16, "peer hull bits");
+    p[22] = (uint8_t)((sp->ship->hull_class << 4) | (sp->ship->tractor_level & 15));
     p[23] = sp->ship->towed_count;
     for (int t = 0; t < 10; t++) {
         int16_t fi = (t < sp->ship->towed_count) ? sp->ship->towed_fragments[t] : -1;
@@ -1611,11 +1633,8 @@ static inline uint64_t net_world_players_semantic_hash(const uint8_t *data,
             bool pose_byte = record_off >= 1 && record_off < 21;
             ignored_byte = input_ack_tail_byte || pose_byte;
             if (record_off == 21) {
-                h = net_fnv1a64_update(
-                    h,
-                    (uint8_t)(data[i] &
-                              (uint8_t)(UINT8_MAX ^
-                                        PLAYER_DOCK_STATUS_FLAGS_MASK)));
+                /* Thrust has a status packet. Berth transitions need a full pose. */
+                h = net_fnv1a64_update(h, (uint8_t)(data[i] & ~1u));
                 continue;
             }
         }
@@ -1962,7 +1981,9 @@ static inline uint32_t asteroid_state_q_semantic_signature(
 static inline uint32_t asteroid_identity_signature(const asteroid_t *a) {
     uint32_t h = 2166136261u;
     h = asteroid_state_q_hash_u32(h, (uint32_t)asteroid_wire_flags(a));
-    return h;
+    if (!a) return h;
+    const uint8_t *birth = a->fracture_child ? a->fracture_seed : a->rock_pub;
+    return asteroid_state_q_hash_u32(h, read_u32_le(birth));
 }
 
 static inline uint32_t asteroid_state_q_numeric_signature(
@@ -2056,6 +2077,82 @@ static inline void server_player_invalidate_asteroid_stream_caches(
            sizeof(sp->replication->asteroid_state_sent_sig));
     memset(sp->replication->asteroid_state_sent_semantic_sig, 0,
            sizeof(sp->replication->asteroid_state_sent_semantic_sig));
+}
+
+typedef struct {
+    bool active;
+    uint32_t identity;
+    vec2 velocity;
+    vec2 last_velocity;
+    vec2 pos;
+} asteroid_impulse_reference_t;
+
+/* One scan per tick, shared by all pilots. Prioritize large impulses
+ * over ordinary dirty updates. Include newly fractured slots too. */
+static inline int asteroid_collect_impulses(
+    asteroid_impulse_reference_t *refs, const asteroid_t *rocks,
+    uint16_t *indices) {
+    int count = 0;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        const asteroid_t *a = &rocks[i];
+        asteroid_impulse_reference_t *ref = &refs[i];
+        if (!a->active) {
+            ref->active = false;
+            continue;
+        }
+        uint32_t identity = asteroid_identity_signature(a);
+        if (!ref->active || ref->identity != identity ||
+            v2_dist_sq(ref->velocity, a->vel) >= ASTEROID_IMPULSE_SPEED_SQ ||
+            v2_dist_sq(ref->last_velocity, a->vel) >= ASTEROID_IMPULSE_SPEED_SQ ||
+            v2_dist_sq(ref->pos, a->pos) > 12.0f * 12.0f) {
+            indices[count++] = (uint16_t)i;
+            ref->active = true;
+            ref->identity = identity;
+            ref->velocity = a->vel;
+        }
+        ref->last_velocity = a->vel;
+        ref->pos = a->pos;
+    }
+    return count;
+}
+
+static inline int asteroid_serialize_nearby_impulses(
+    uint8_t *buf, const asteroid_t *rocks, const uint16_t *indices,
+    int count, vec2 pilot_pos, uint32_t tick) {
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        uint16_t idx = indices[i];
+        const asteroid_t *a = &rocks[idx];
+        if (v2_dist_sq(a->pos, pilot_pos) > ASTEROID_NET_INTERACTION_RADIUS_SQ)
+            continue;
+        serialize_one_asteroid_q(buf + ASTEROID_Q_MSG_HEADER +
+                                 n * ASTEROID_Q_RECORD_SIZE, idx, a, false);
+        n++;
+    }
+    if (!n) return 0;
+    buf[0] = NET_MSG_WORLD_ASTEROIDS_Q;
+    write_u16_le(buf + 1, (uint16_t)n);
+    int len = ASTEROID_Q_MSG_HEADER + n * ASTEROID_Q_RECORD_SIZE;
+    write_u32_le(buf + len, tick);
+    return len + MOTION_TICK_SUFFIX;
+}
+
+static inline void asteroid_commit_impulses(
+    server_replication_t *r, const asteroid_t *rocks,
+    const uint8_t *buf, uint32_t tick) {
+    int count = read_u16_le(buf + 1);
+    for (int i = 0; i < count; i++) {
+        int idx = read_u16_le(buf + ASTEROID_Q_MSG_HEADER + i * ASTEROID_Q_RECORD_SIZE);
+        const asteroid_t *a = &rocks[idx];
+        r->asteroid_sent[idx] = true;
+        r->asteroid_identity_sent_sig[idx] = asteroid_identity_signature(a);
+        r->asteroid_motion_sent_tick[idx] =
+            v2_len_sq(a->vel) > ASTEROID_NET_MOVING_SPEED_SQ ? tick : 0;
+        r->asteroid_motion_sent_pos[idx] = a->pos;
+        r->asteroid_motion_sent_vel[idx] = a->vel;
+        asteroid_state_q_note_sent(a, idx, r->asteroid_state_sent_tick,
+            r->asteroid_state_sent_sig, r->asteroid_state_sent_semantic_sig, tick);
+    }
 }
 
 static inline bool asteroid_net_motion_should_send(
@@ -2192,6 +2289,12 @@ static inline int serialize_asteroids_for_player_split_ext_state_budget_at_tick(
             float speed_sq = v2_len_sq(a->vel);
             bool moving = speed_sq > ASTEROID_NET_MOVING_SPEED_SQ;
             bool was_sent_moving = motion_sent_tick && motion_sent_tick[i] != 0u;
+            /* State-only records omit position, including on rocks without
+             * provenance. Refresh the full record if a resting slot moved. */
+            if (sent[i] && !moving && !was_sent_moving && motion_sent_tick &&
+                motion_sent_pos && v2_dist_sq(motion_sent_pos[i], a->pos) >
+                    ASTEROID_NET_TOWED_PREDICT_ERROR_SQ)
+                identity_matches = false;
             bool motion_only = false;
             bool settling_motion_only = false;
             bool state_q_only = false;
@@ -3936,7 +4039,7 @@ static inline void serialize_one_npc_linear_q(uint8_t *p,
         &p[7], asteroid_motion_q_encode(vel.y, NPC_MOTION_Q_VEL_SCALE));
 }
 
-#define NPC_MOTION_NET_REPEAT_TICKS 240u /* ~0.5 Hz minimum eligibility */
+#define NPC_MOTION_NET_REPEAT_TICKS 240u /* distant ships */
 #define NPC_STATUS_NET_REPEAT_TICKS 240u /* ~0.5 Hz visual status refresh */
 #define NPC_MOTION_PREDICT_ERROR_SQ (32.0f * 32.0f)
 #define NPC_MOTION_VEL_ERROR_SQ (8.0f * 8.0f)
@@ -3952,6 +4055,23 @@ static inline float npc_motion_angle_delta(float a, float b) {
     if (d < 0.0f) d = -d;
     if (d > 3.14159265358979323846f) d = two_pi - d;
     return d;
+}
+
+static inline bool npc_near_motion_due(const server_player_t *sp, uint8_t index,
+                                        vec2 pos, vec2 vel, float angle,
+                                        uint32_t tick) {
+    if (!sp || !sp->ship || !sp->replication || index >= MAX_NPC_SHIPS ||
+        v2_dist_sq(sp->ship->pos, pos) > 600.0f * 600.0f) return false;
+    const server_replication_t *r = sp->replication;
+    uint32_t last = r->npc_motion_sent_tick[index];
+    uint32_t age = tick - last;
+    if (!last) return true;
+    vec2 expected = v2_add(r->npc_motion_sent_pos[index],
+                           v2_scale(r->npc_motion_sent_vel[index], age * SIM_DT));
+    return v2_dist_sq(expected, pos) >= 6.0f * 6.0f ||
+           v2_dist_sq(r->npc_motion_sent_vel[index], vel) >= 4.0f * 4.0f ||
+           npc_motion_angle_delta(r->npc_motion_sent_angle[index], angle) >= 0.20f ||
+           (age >= 120 && v2_len_sq(vel) > 0.0f);
 }
 
 static inline bool npc_motion_should_send(
@@ -4633,7 +4753,7 @@ static inline int serialize_station_identity(uint8_t *buf, int index, const stat
      * wire. */
     memcpy(&buf[moff], st->station_pubkey, STATION_IDENTITY_PUBKEY_LEN);
     moff += STATION_IDENTITY_PUBKEY_LEN;
-    for (int h = 0; h < HULL_CLASS_COUNT; h++)
+    for (int h = 0; h < STATION_BASE_HULLS; h++)
         buf[moff++] = st->stored_hull_count[h];
     buf[moff++] = st->faction_id;
     buf[moff++] = st->faction_allegiance;
@@ -4647,8 +4767,9 @@ static inline int serialize_station_identity(uint8_t *buf, int index, const stat
     buf[moff++] = (uint8_t)policy_n;
     for (int i = 0; i < STATION_IDENTITY_POLICY_CARD_COUNT; i++)
         buf[moff++] = (i < policy_n) ? st->policy_card_ids[i] : 0;
-    (void)moff;
-    return STATION_IDENTITY_SIZE;
+    for (int h = STATION_BASE_HULLS; h < HULL_CLASS_COUNT; h++)
+        buf[moff++] = st->stored_hull_count[h];
+    return moff;
 }
 
 static inline bool station_identity_q_copy(uint8_t *buf,
@@ -4829,9 +4950,9 @@ static inline int serialize_station_identity_q_from_full(uint8_t *buf,
         return 0;
     }
     src += STATION_IDENTITY_PUBKEY_LEN;
-    if (!station_identity_q_copy(buf, &off, &full[src], HULL_CLASS_COUNT))
+    if (!station_identity_q_copy(buf, &off, &full[src], STATION_BASE_HULLS))
         return 0;
-    src += HULL_CLASS_COUNT;
+    src += STATION_BASE_HULLS;
     if (!station_identity_q_copy(buf, &off, &full[src],
                                  STATION_IDENTITY_FACTION_SIZE)) {
         return 0;
@@ -4849,6 +4970,8 @@ static inline int serialize_station_identity_q_from_full(uint8_t *buf,
         !station_identity_q_copy(buf, &off, &full[src + 1], policy_count)) {
         return 0;
     }
+    if (!station_identity_q_copy(buf, &off, &full[STATION_IDENTITY_V8_SIZE],
+                                 STATION_EXTRA_HULLS)) return 0;
     return off;
 }
 
@@ -5065,8 +5188,12 @@ static inline void cargo_pod_summary_fields(const cargo_pod_t *pod,
         if (pod->shipment_id != 0)
             flags |= CARGO_POD_SUMMARY_SHIPMENT_BOUND;
         best_grade = (uint8_t)cargo_pod_manifest_best_grade(pod);
-        if (cargo_pod_has_exact_manifest(pod, pod->commodity))
+        if (cargo_pod_has_exact_manifest(pod, pod->commodity)) {
             flags |= CARGO_POD_SUMMARY_EXACT_MATERIAL;
+            if (!pod->has_shell_frame && pod->commodity >= COMMODITY_FERRITE_INGOT &&
+                pod->commodity <= COMMODITY_CRYSTAL_INGOT)
+                flags |= CARGO_POD_SUMMARY_BILLET;
+        }
     }
     if (flags_out) *flags_out = flags;
     if (best_grade_out) *best_grade_out = best_grade;
@@ -5140,6 +5267,8 @@ static inline void serialize_one_cargo_pod(uint8_t *p, int index, const cargo_po
 static inline void serialize_one_cargo_pod_for_world(
     uint8_t *p, int index, cargo_pod_t *pod, world_t *w) {
     serialize_one_cargo_pod(p, index, pod);
+    if (w && cargo_pod_hot_billet(pod, w->time))
+        p[34] |= CARGO_POD_SUMMARY_HOT;
     memset(&p[40], 0, 32);
     uint8_t token[32] = {0};
     if (server_cargo_pod_selection_token(w, index, token))
@@ -5196,6 +5325,8 @@ static inline void serialize_one_cargo_pod_q(uint8_t *p,
 static inline void serialize_one_cargo_pod_q_for_world(
     uint8_t *p, int index, cargo_pod_t *pod, world_t *w) {
     serialize_one_cargo_pod_q(p, index, pod);
+    if (w && cargo_pod_hot_billet(pod, w->time))
+        p[24] |= CARGO_POD_SUMMARY_HOT;
     memset(&p[30], 0, 32);
     uint8_t token[32] = {0};
     if (server_cargo_pod_selection_token(w, index, token))
@@ -6039,6 +6170,10 @@ static inline void server_player_note_authoritative_ack_state(
     sp->replication->input_ack_state_flags = server_player_state_flags_for_wire(sp);
     sp->replication->input_ack_state_tractor_level = (uint8_t)sp->ship->tractor_level;
     sp->replication->input_ack_state_towed_count = sp->ship->towed_count;
+    sp->replication->input_ack_state_towed_pod_count = sp->ship->towed_pod_count;
+    sp->replication->input_ack_state_towed_scaffold = sp->ship->towed_scaffold;
+    memcpy(sp->replication->input_ack_state_towed_pods, sp->ship->towed_pods,
+           sizeof(sp->replication->input_ack_state_towed_pods));
     for (int i = 0; i < 10; i++) {
         int16_t fi = (i < sp->ship->towed_count)
             ? sp->ship->towed_fragments[i] : -1;
@@ -6058,6 +6193,9 @@ static inline bool server_emit_authoritative_player_state_snapshot(
     uint8_t buf[NET_STATE_AUTH_SIZE];
     int len = serialize_authoritative_player_state(
         buf, player_slot, sp, server_tick);
+    /* A periodic pose carries the replay cursor, not a fresh RTT sample. */
+    write_u32_le(&buf[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET], 0);
+    write_u32_le(&buf[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET], 0);
     send(user, buf, len);
     server_player_note_authoritative_ack_state(sp, server_tick);
     return true;
@@ -6072,6 +6210,45 @@ static inline bool server_player_authoritative_ack_heartbeat_required(
     }
     return (uint32_t)(server_tick - sp->replication->input_ack_state_tick) >=
            INPUT_ACK_STATE_HEARTBEAT_TICKS;
+}
+
+static inline bool server_player_tow_changed(const server_player_t *sp) {
+    const server_replication_t *r = sp->replication;
+    const ship_t *ship = sp->ship;
+    if (ship->towed_count != r->input_ack_state_towed_count ||
+        ship->towed_pod_count != r->input_ack_state_towed_pod_count ||
+        ship->towed_scaffold != r->input_ack_state_towed_scaffold)
+        return true;
+    for (int i = 0; i < ship->towed_count && i < 10; i++) {
+        int16_t fi = ship->towed_fragments[i];
+        uint16_t wire = (fi >= 0 && fi < MAX_ASTEROIDS) ? (uint16_t)fi : 0xFFFFu;
+        if (wire != r->input_ack_state_towed_fragments[i]) return true;
+    }
+    for (int i = 0; i < ship->towed_pod_count && i < 10; i++)
+        if (ship->towed_pods[i] != r->input_ack_state_towed_pods[i]) return true;
+    return false;
+}
+
+static inline bool server_owner_motion_due(const server_player_t *sp,
+                                           uint32_t tick, vec2 before_velocity,
+                                           bool allow_periodic) {
+    const server_replication_t *r = sp->replication;
+    const ship_t *ship = sp->ship;
+    if (!r || !ship) return false;
+    if (!r->input_ack_state_valid) return true;
+    uint32_t age = tick - r->input_ack_state_tick;
+    if (!age) return false;
+    if (((r->input_ack_state_flags & 4u) != 0) != sp->docked ||
+        server_player_tow_changed(sp))
+        return true;
+    if (sp->docked || !allow_periodic) return false;
+    if (v2_len_sq(v2_sub(ship->vel, before_velocity)) > 24.0f * 24.0f)
+        return true;
+    bool coupled = ship->towed_count || ship->towed_pod_count ||
+                   ship->towed_scaffold >= 0 || sp->docking_approach;
+    if (coupled) return age >= 6u;
+    return age >= 12u && (v2_len_sq(ship->vel) > 0.01f ||
+                          v2_len_sq(r->input_ack_state_vel) > 0.01f);
 }
 
 static inline bool server_player_authoritative_ack_state_required(
@@ -6098,17 +6275,7 @@ static inline bool server_player_authoritative_ack_state_required(
         sp->replication->input_ack_state_tractor_level) {
         return true;
     }
-    if (sp->ship->towed_count != sp->replication->input_ack_state_towed_count)
-        return true;
-    for (int i = 0; i < 10; i++) {
-        int16_t fi = (i < sp->ship->towed_count)
-            ? sp->ship->towed_fragments[i] : -1;
-        uint16_t wire =
-            (fi >= 0 && fi < MAX_ASTEROIDS) ? (uint16_t)fi : 0xFFFFu;
-        if (wire != sp->replication->input_ack_state_towed_fragments[i])
-            return true;
-    }
-    return false;
+    return server_player_tow_changed(sp);
 }
 
 typedef struct {
@@ -6231,6 +6398,22 @@ static inline bool server_emit_pending_input_ack_adaptive(
     }
     return server_emit_input_applied_if_changed(
         sp, previous_input_seq, server_tick, send, user);
+}
+
+static inline bool server_emit_owner_motion(
+    server_pending_input_ack_t *pending, server_player_t *sp,
+    uint8_t player_slot, uint32_t tick, vec2 before_velocity,
+    bool allow_periodic, server_packet_sink_fn send, void *user) {
+    if (!server_player_is_gameplay_ready(sp) || !send ||
+        !server_owner_motion_due(sp, tick, before_velocity, allow_periodic))
+        return false;
+    if (pending && pending->pending) {
+        pending->server_tick = tick;
+        return server_emit_pending_input_ack_adaptive(
+            pending, sp, player_slot, true, send, user);
+    }
+    return server_emit_authoritative_player_state_snapshot(
+        sp, player_slot, tick, send, user);
 }
 
 typedef struct {
@@ -6619,6 +6802,7 @@ static inline int serialize_player_ship_bal(uint8_t *buf, uint8_t id, const serv
             write_f32_le(&buf[off], path->waypoints[i].y); off += 4;
         }
     }
+    buf[off++] = (uint8_t)sp->ship->hull_class;
     return off;
 }
 
@@ -7271,12 +7455,10 @@ static inline void server_emit_private_snapshot_for_player(
     server_player_t *sp = &w->players[player_slot];
     if (!server_player_is_gameplay_ready(sp)) return;
 
-    /* This is the recipient's only periodic authoritative pose lane: the
-     * shared player stream deliberately excludes its own player. Keep the
-     * no-input path to the timed heartbeat; movement/angle thresholds belong
-     * to input acknowledgements, whose tick is the replay baseline. */
+    /* Moving pilots receive poses during simulation. Keep an idle heartbeat. */
     bool state_invalid = !sp->replication ||
-                         !sp->replication->input_ack_state_valid;
+                         !sp->replication->input_ack_state_valid ||
+                         ((sp->replication->input_ack_state_flags & 4u) != 0) != sp->docked;
     bool heartbeat_due = include_authoritative_heartbeat &&
         server_player_authoritative_ack_heartbeat_required(sp, w->tick);
     if (server_player_is_gameplay_ready(sp) &&
@@ -7482,11 +7664,10 @@ static inline void parse_input(const uint8_t *data, int len, input_intent_t *int
                     }
                 }
             }
-            else if (action >= NET_ACTION_COMMISSION_SHIP &&
-                     action < NET_ACTION_COMMISSION_SHIP + HULL_CLASS_COUNT) {
+            else if (net_commission_hull(action) != HULL_CLASS_COUNT) {
                 intent->commission_ship = true;
                 intent->commission_hull_class =
-                    (hull_class_t)(action - NET_ACTION_COMMISSION_SHIP);
+                    net_commission_hull(action);
             }
             break;
         }
@@ -7798,6 +7979,11 @@ static inline void server_process_sim_event_transport(
 static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     if (!ev) return false;
     switch (ev->type) {
+    case SIM_EVENT_OPERATOR_POST:
+        return ev->operator_post.phase == CORRIDOR_REPORT ||
+               ev->operator_post.phase == CORRIDOR_POD_PAID ||
+               ev->operator_post.phase == CORRIDOR_BEACON ||
+               ev->operator_post.phase == CORRIDOR_RESCUED;
     case SIM_EVENT_PICKUP:
     case SIM_EVENT_MINING_TICK:
     case SIM_EVENT_DOCK:
@@ -7807,6 +7993,7 @@ static inline bool sim_event_is_local_only_for_wire(const sim_event_t *ev) {
     case SIM_EVENT_REPAIR:
     case SIM_EVENT_UPGRADE:
     case SIM_EVENT_DAMAGE:
+    case SIM_EVENT_BUMP:
     case SIM_EVENT_OUTPOST_PLACED:
     case SIM_EVENT_SIGNAL_LOST:
     case SIM_EVENT_CONTRACT_COMPLETE:
@@ -7841,10 +8028,23 @@ static inline void serialize_event_record(uint8_t *p,
     case SIM_EVENT_UPGRADE:
         p[2] = (uint8_t)ev->upgrade.upgrade;
         break;
+    case SIM_EVENT_BUMP:
+        write_f32_le(&p[2], ev->bump.speed);
+        write_f32_le(&p[6], ev->bump.direction.x);
+        write_f32_le(&p[10], ev->bump.direction.y);
+        p[14] = ev->bump.cause;
+        break;
     case SIM_EVENT_DAMAGE:
         write_f32_le(&p[2],  ev->damage.amount);
         write_f32_le(&p[6],  ev->damage.source_x);
         write_f32_le(&p[10], ev->damage.source_y);
+        /* Four spare payload bytes. Zero bearing bytes mean unknown. */
+        if (v2_len_sq(ev->damage.direction) > 0.5f) {
+            p[14] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.x));
+            p[15] = (uint8_t)(128 + lroundf(127 * ev->damage.direction.y));
+        }
+        p[16] = ev->damage.cause;
+        p[17] = ev->damage.fatal;
         break;
     case SIM_EVENT_NPC_KILL:
         p[2] = ev->npc_kill.cause;
@@ -7882,6 +8082,29 @@ static inline void serialize_event_record(uint8_t *p,
         break;
     case SIM_EVENT_CONTRACT_COMPLETE:
         p[2] = (uint8_t)ev->contract_complete.action;
+        p[3] = ev->contract_complete.corridor_paid;
+        break;
+    case SIM_EVENT_OPERATOR_POST:
+        p[2] = ev->operator_post.phase;
+        p[3] = (uint8_t)ev->operator_post.station;
+        p[4] = ev->operator_post.npc;
+        p[5] = ev->operator_post.site;
+        p[6] = ev->operator_post.frames;
+        p[7] = ev->operator_post.in_lane;
+        if (ev->operator_post.phase == CORRIDOR_BEACON) {
+            write_f32_le(&p[8], ev->operator_post.blocker.x);
+            write_f32_le(&p[12], ev->operator_post.blocker.y);
+            p[16] = ev->operator_post.laser_level;
+            p[17] = ev->operator_post.rescue_contract_tag;
+            break;
+        }
+        p[8] = ev->operator_post.site_tag;
+        write_u16_le(&p[9], ev->operator_post.frames_needed);
+        write_u16_le(&p[11], ev->operator_post.frames_supplied);
+        p[13] = ev->operator_post.scaffold_placed;
+        p[14] = ev->operator_post.rescue_contract_tag;
+        p[15] = ev->operator_post.remembered;
+        write_u16_le(&p[16], ev->operator_post.flights);
         break;
     case SIM_EVENT_SCAFFOLD_READY:
         p[2] = (uint8_t)ev->scaffold_ready.station;
@@ -7996,6 +8219,19 @@ static inline void serialize_event_record_v2(
     serialize_event_record(legacy, ev);
     memcpy(&p[NET_EVENT_V2_PAYLOAD_OFFSET], &legacy[2],
            NET_EVENT_V2_PAYLOAD_SIZE);
+}
+
+/* Older clients reject an entire event batch on an unknown tag. Keep
+ * the optional contact in its own packet so gameplay still arrives. */
+static inline int serialize_owner_bump_v2(uint8_t *buf, const world_t *w, int slot) {
+    if ((unsigned)slot >= MAX_PLAYERS || !(w->bumps[slot].speed > 0)) return 0;
+    sim_event_t ev = {
+        .type = SIM_EVENT_BUMP, .player_id = slot, .bump = w->bumps[slot],
+    };
+    buf[0] = NET_MSG_EVENTS_V2;
+    buf[1] = 1;
+    serialize_event_record_v2(buf + NET_EVENT_V2_HEADER_SIZE, &ev);
+    return NET_EVENT_V2_HEADER_SIZE + NET_EVENT_V2_RECORD_SIZE;
 }
 
 static inline int serialize_events_v2(uint8_t *buf,

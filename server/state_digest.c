@@ -570,6 +570,11 @@ static void digest_player(state_digest_ctx_t *ctx,
     digest_u32(ctx, player->ship_asset_id);
     digest_entity_ref(ctx, player->ship_ref);
     digest_input_intent(ctx, &player->input);
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        if (!player->sold_pod_generation[i]) continue;
+        digest_u8(ctx, (uint8_t)(i + 1));
+        digest_u16(ctx, player->sold_pod_generation[i]);
+    }
     digest_float(ctx, player->boost_hold_timer);
     digest_i32(ctx, player->current_station);
     digest_i32(ctx, player->nearby_station);
@@ -665,6 +670,12 @@ static void digest_npc(state_digest_ctx_t *ctx, const npc_ship_t *npc)
     digest_i32(ctx, npc->pickup_station);
     digest_i32(ctx, (int32_t)npc->pickup_commodity);
     digest_u8(ctx, npc->pickup_action);
+    if (npc->shuttle_pod_tag) digest_u8(ctx, npc->shuttle_pod_tag);
+    if (npc->corridor_stall > 0 || npc->rescue_contract_tag) {
+        digest_u32(ctx, 0x47554c31u); /* GUL1 */
+        digest_float(ctx, npc->corridor_stall);
+        digest_u8(ctx, npc->rescue_contract_tag);
+    }
     digest_float(ctx, npc->state_timer);
     digest_bool(ctx, npc->thrusting);
     digest_u8(ctx, npc->brain_mode);
@@ -866,6 +877,7 @@ static void digest_contract(state_digest_ctx_t *ctx,
     digest_float(ctx, contract->age);
     digest_vec2(ctx, contract->target_pos);
     digest_i32(ctx, contract->target_index);
+    if (contract->rescue_tug_tag) digest_u8(ctx, contract->rescue_tug_tag);
     digest_actor_principal(
         ctx, &contract->claimed_by_principal);
     digest_u64(
@@ -1285,6 +1297,14 @@ void signal_authoritative_state_digest(
         }
     }
     digest_ownership_quarantine(&ctx, &world->ownership_quarantine);
+    if (world->gull.flights || world->gull.rescues) {
+        digest_u32(&ctx, 0x47554c32u); /* GUL2 */
+        digest_u16(&ctx, world->gull.flights);
+        digest_u16(&ctx, world->gull.rescues);
+        digest_u8(&ctx, world->gull.count);
+        if (world->gull.count <= sizeof(world->gull.pilots) / sizeof(world->gull.pilots[0]))
+            digest_bytes(&ctx, world->gull.pilots, world->gull.count * sizeof(world->gull.pilots[0]));
+    }
     digest_signal_channel(&ctx, &world->signal_channel);
 
     int registry_count = 0;

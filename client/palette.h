@@ -10,7 +10,13 @@
  *   sdtx_color3b(PAL_TEXT_PRIMARY);   -- direct in function args
  *   sgl_c4f(PAL_F_WARNING, 1.0f);    -- direct in function args
  *   PAL_UNPACK3(PAL_F_*, r, g, b);   -- assign to three variables/pointers
+ *
+ * UI state colors (mint, ready, info, warning, danger, critical) are aliased
+ * onto the shared RATi tokens in rati_palette.h. Station, commodity, module
+ * and world colors stay Signal's own.
  */
+
+#include "rati_palette.h"
 
 /* Unpack a 3-component palette macro into three lvalue assignments */
 #define PAL_UNPACK3(pal, a, b, c) do { \
@@ -21,7 +27,8 @@
  * TEXT COLORS
  * ================================================================ */
 
-/* Primary text (heading, status lines) */
+/* Primary text (heading, status lines). Stays cool blue-white: the one
+ * documented exception to RATI_INK, because the HUD is an instrument console. */
 #define PAL_TEXT_PRIMARY     232, 241, 255
 #define PAL_F_TEXT_PRIMARY   0.91f, 0.95f, 1.00f
 
@@ -47,16 +54,16 @@
  * ================================================================ */
 
 /* Active/mint green - docking, active scan, tractor lock */
-#define PAL_SIGNAL_MINT      112, 255, 214
-#define PAL_F_SIGNAL_MINT    0.44f, 1.00f, 0.84f
+#define PAL_SIGNAL_MINT      RATI_MINT
+#define PAL_F_SIGNAL_MINT    RATI_F_MINT
 
 /* Light blue - neutral nav info */
 #define PAL_NAV_BLUE         199, 222, 255
 #define PAL_F_NAV_BLUE       0.78f, 0.87f, 1.00f
 
 /* Bright cyan - interactive status */
-#define PAL_ACTIVE           130, 255, 235
-#define PAL_F_ACTIVE         0.51f, 1.00f, 0.92f
+#define PAL_ACTIVE           RATI_MINT
+#define PAL_F_ACTIVE         RATI_F_MINT
 
 /* Signal band colors (signal strength) */
 #define PAL_SIGNAL_OPERATIONAL 255, 220, 120
@@ -85,8 +92,8 @@
 #define PAL_F_ORE_AMBER      1.00f, 0.87f, 0.47f
 
 /* Tractor + hold colors */
-#define PAL_HOLD_CYAN        130, 255, 235
-#define PAL_F_HOLD_CYAN      0.51f, 1.00f, 0.92f
+#define PAL_HOLD_CYAN        RATI_MINT
+#define PAL_F_HOLD_CYAN      RATI_F_MINT
 
 /* Tractor off (inactive) */
 #define PAL_TRACTOR_OFF      180, 150, 120
@@ -97,8 +104,8 @@
  * ================================================================ */
 
 /* Hull critical - blood red */
-#define PAL_WARNING          255, 60, 50
-#define PAL_F_WARNING        1.00f, 0.24f, 0.20f
+#define PAL_WARNING          RATI_CRITICAL
+#define PAL_F_WARNING        RATI_F_CRITICAL
 
 /* Generic notice - grey */
 #define PAL_NOTICE           140, 140, 140
@@ -196,8 +203,8 @@
  * ================================================================ */
 
 /* Death screen title */
-#define PAL_DEATH_TITLE      255, 80, 60
-#define PAL_F_DEATH_TITLE    1.00f, 0.31f, 0.24f
+#define PAL_DEATH_TITLE      RATI_CRITICAL
+#define PAL_F_DEATH_TITLE    RATI_F_CRITICAL
 
 /* Death screen stats — earned (green) */
 #define PAL_DEATH_EARNED     120, 200, 120
@@ -208,8 +215,8 @@
 #define PAL_F_DEATH_SPENT    0.78f, 0.47f, 0.47f
 
 /* Death screen prompt (flashing red) */
-#define PAL_DEATH_PROMPT     255, 30, 20
-#define PAL_F_DEATH_PROMPT   1.00f, 0.12f, 0.08f
+#define PAL_DEATH_PROMPT     RATI_CRITICAL
+#define PAL_F_DEATH_PROMPT   RATI_F_CRITICAL
 
 /* Multiplayer sync OK */
 #define PAL_SYNC_OK          80, 180, 120
@@ -269,12 +276,12 @@
 #define PAL_F_BUILD_SUPPLYING 1.00f, 0.55f, 0.16f
 
 /* UI building status — build timer (amber) */
-#define PAL_BUILD_BUILDING   255, 180, 60
-#define PAL_F_BUILD_BUILDING 1.00f, 0.71f, 0.24f
+#define PAL_BUILD_BUILDING   RATI_WARNING
+#define PAL_F_BUILD_BUILDING RATI_F_WARNING
 
 /* UI online status (cyan) */
-#define PAL_UI_ONLINE        130, 255, 235
-#define PAL_F_UI_ONLINE      0.51f, 1.00f, 0.92f
+#define PAL_UI_ONLINE        RATI_MINT
+#define PAL_F_UI_ONLINE      RATI_F_MINT
 
 /* UI hull good */
 #define PAL_HULL_GOOD        0.96f, 0.54f, 0.28f
@@ -300,8 +307,8 @@
 #define PAL_F_INSPECT_STATION 0.57f, 0.63f, 0.74f
 
 /* Module inspect — location (bright cyan) */
-#define PAL_INSPECT_LOCATION 130, 200, 255
-#define PAL_F_INSPECT_LOCATION 0.51f, 0.78f, 1.00f
+#define PAL_INSPECT_LOCATION RATI_INFO
+#define PAL_F_INSPECT_LOCATION RATI_F_INFO
 
 /* Station console header */
 #define PAL_STATION_HEADER   232, 241, 255
@@ -318,24 +325,24 @@
 #define PAL_HAIL_PORTRAIT_BORDER 0.5f, 0.6f, 0.8f
 
 /* Hail station name text */
-#define PAL_HAIL_STATION_BYTES 130, 200, 255
-#define PAL_F_HAIL_STATION   0.51f, 0.78f, 1.00f
+#define PAL_HAIL_STATION_BYTES RATI_INFO
+#define PAL_F_HAIL_STATION   RATI_F_INFO
 
 /* Hail message text */
 #define PAL_HAIL_MESSAGE_BYTES 180, 190, 210
 #define PAL_F_HAIL_MESSAGE   0.71f, 0.75f, 0.82f
 
 /* Hail credits collected */
-#define PAL_HAIL_CREDITS_BYTES 130, 255, 235
-#define PAL_F_HAIL_CREDITS   0.51f, 1.00f, 0.92f
+#define PAL_HAIL_CREDITS_BYTES RATI_MINT
+#define PAL_F_HAIL_CREDITS   RATI_F_MINT
 
 /* ================================================================
  * READY STATES & AFFORDABILITY
  * ================================================================ */
 
 /* Delivery ready (green) */
-#define PAL_READY_GREEN      130, 255, 180
-#define PAL_F_READY_GREEN    0.51f, 1.00f, 0.71f
+#define PAL_READY_GREEN      RATI_READY
+#define PAL_F_READY_GREEN    RATI_F_READY
 
 /* Delivery pending (yellow) */
 #define PAL_READY_YELLOW     255, 240, 130
@@ -350,8 +357,8 @@
 #define PAL_F_DELIVERY_HINT  0.63f, 0.69f, 0.78f
 
 /* Can afford (bright) */
-#define PAL_AFFORD_YES       130, 255, 235
-#define PAL_F_AFFORD_YES     0.51f, 1.00f, 0.92f
+#define PAL_AFFORD_YES       RATI_MINT
+#define PAL_F_AFFORD_YES     RATI_F_MINT
 
 /* Cannot afford (dimmed) */
 #define PAL_AFFORD_NO        90, 105, 130
@@ -364,7 +371,7 @@
 #define PAL_TRADE_POLICY     170, 210, 255
 #define PAL_TRADE_TITLE      130, 210, 255
 #define PAL_TRADE_GAIN       130, 230, 150
-#define PAL_TRADE_COST       230, 110, 110
+#define PAL_TRADE_COST       RATI_DANGER
 #define PAL_TRADE_FLOW_OK    120, 220, 170
 #define PAL_TRADE_FLOW_WARN  235, 195, 95
 #define PAL_TRADE_FLOW_BAD   235, 110, 110
@@ -406,12 +413,12 @@
 #define PAL_F_SERVICE_CONTENT   0.47f, 0.55f, 0.65f
 
 /* Contract affordability — can afford (bright cyan) */
-#define PAL_CONTRACT_AFFORD     130, 255, 235
-#define PAL_F_CONTRACT_AFFORD   0.51f, 1.00f, 0.92f
+#define PAL_CONTRACT_AFFORD     RATI_MINT
+#define PAL_F_CONTRACT_AFFORD   RATI_F_MINT
 
 /* Contract item ready (green) */
-#define PAL_CONTRACT_READY      130, 255, 180
-#define PAL_F_CONTRACT_READY    0.51f, 1.00f, 0.71f
+#define PAL_CONTRACT_READY      RATI_READY
+#define PAL_F_CONTRACT_READY    RATI_F_READY
 
 /* Contract item pending (yellow) */
 #define PAL_CONTRACT_PENDING    255, 240, 130

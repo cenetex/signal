@@ -6,6 +6,7 @@
  *   find target → fly → mine → collect → return → dock → sell → launch → repeat
  */
 #include "sim_autopilot.h"
+#include "sim_production.h"
 #include "sim_nav.h"
 #include "sim_flight.h"
 #include "signal_model.h"
@@ -58,24 +59,9 @@ static bool station_can_smelt_ore_for_autopilot(const station_t *st, commodity_t
     return station_can_smelt(st, ore);
 }
 
-static bool autopilot_furnace_allowed_for_fragment(const asteroid_t *fragment,
-                                                   int station_idx,
-                                                   int module_idx) {
-    if (!fragment) return true;
-    if (fragment->commodity != COMMODITY_CRYSTAL_ORE ||
-        fragment->crystal_stage != CRYSTAL_STAGE_INTERMEDIATE) {
-        return true;
-    }
-    if (fragment->crystal_stage_station == 0xFFu ||
-        fragment->crystal_stage_module == 0xFFu) {
-        return true;
-    }
-    return !(fragment->crystal_stage_station == (uint8_t)station_idx &&
-             fragment->crystal_stage_module == (uint8_t)module_idx);
-}
-
 static float autopilot_station_outer_nav_radius(const station_t *st) {
     if (!st) return 0.0f;
+    if (station_has_yard_berths(st)) return station_collision_envelope_radius(st);
     float r = fmaxf(st->radius, st->dock_radius);
     for (int i = 0; i < st->module_count; i++) {
         const station_module_t *m = &st->modules[i];
@@ -163,47 +149,6 @@ static void autopilot_low_speed_unstick_nudge(const world_t *w,
     vec2 dir = v2_norm(away);
     sp->ship->angle = fixp_atan2f(dir.y, dir.x);
     sp->ship->vel = v2_scale(dir, 70.0f);
-}
-
-/* Compute the smelt-beam drop point for `ore` at `st`: the midpoint of a
- * matching furnace and its nearest adjacent-ring ore hopper. Mirrors the
- * pairing logic in step_furnace_smelting so the autopilot parks where
- * fragments will actually be pulled in. Falls back to the station center
- * when no furnace+silo pair exists. */
-static vec2 station_smelt_drop_point(const station_t *st, int station_idx,
-                                     commodity_t ore,
-                                     const asteroid_t *fragment) {
-    vec2 best_mid = st->pos;
-    float best_silo_d = 1e18f;
-    bool found = false;
-    for (int m = 0; m < st->module_count; m++) {
-        if (st->modules[m].scaffold) continue;
-        if (st->modules[m].type != MODULE_FURNACE) continue;
-        commodity_t furnace_ore = module_instance_input_ore(&st->modules[m]);
-        if (ore != COMMODITY_COUNT && furnace_ore != ore) continue;
-        if (!autopilot_furnace_allowed_for_fragment(fragment, station_idx, m)) continue;
-        int ring = st->modules[m].ring;
-        vec2 furnace_pos = module_world_pos_ring(st, ring, st->modules[m].slot);
-        int adj_rings[2] = { ring + 1, ring - 1 };
-        for (int ri = 0; ri < 2; ri++) {
-            int adj = adj_rings[ri];
-            if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-            for (int m2 = 0; m2 < st->module_count; m2++) {
-                if (st->modules[m2].ring != adj) continue;
-                if (st->modules[m2].scaffold) continue;
-                if (st->modules[m2].type != MODULE_HOPPER) continue;
-                if ((commodity_t)st->modules[m2].commodity != furnace_ore) continue;
-                vec2 mp2 = module_world_pos_ring(st, adj, st->modules[m2].slot);
-                float d = v2_dist_sq(furnace_pos, mp2);
-                if (d < best_silo_d) {
-                    best_silo_d = d;
-                    best_mid = v2_scale(v2_add(furnace_pos, mp2), 0.5f);
-                    found = true;
-                }
-            }
-        }
-    }
-    return found ? best_mid : st->pos;
 }
 
 /* Find the nearest active station with a dock and a furnace that can
@@ -536,14 +481,7 @@ static vec2 autopilot_station_exit_target(const station_t *st, vec2 from) {
     vec2 lane = station_exit_target(st, from);
     vec2 rel = v2_sub(lane, st->pos);
     float lane_r = v2_len(rel);
-    float outer_r = fmaxf(st->radius, st->dock_radius);
-    for (int i = 0; i < st->module_count; i++) {
-        const station_module_t *m = &st->modules[i];
-        if (m->scaffold) continue;
-        if (m->ring >= 1 && m->ring <= STATION_NUM_RINGS)
-            outer_r = fmaxf(outer_r, STATION_RING_RADIUS[m->ring]);
-    }
-
+    float outer_r = autopilot_station_outer_nav_radius(st);
     if (lane_r < outer_r + 140.0f)
         return lane;
     if (lane_r < 1.0f)
@@ -1284,7 +1222,9 @@ void step_autopilot(world_t *w, server_player_t *sp, float dt) {
                                 towed_fragment != NULL;
         bool need_repair = autopilot_needs_repair(sp->ship) && !hauling_fragment;
         bool need_dock = need_repair || !hauling_fragment;
-        vec2 smelt_pt = station_smelt_drop_point(st, s, towed_ore, towed_fragment);
+        vec2 smelt_pt = st->pos;
+        if (hauling_fragment)
+            sim_smelt_drop_point(st, s, towed_ore, towed_fragment, &smelt_pt);
 
         vec2 fly_target = need_dock
             ? autopilot_station_dock_target(w, sp->ship, st)

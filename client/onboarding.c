@@ -9,6 +9,7 @@
  * real station contract available as the economy spine.
  */
 #include "client.h"
+#include "onboarding.h"
 #include "input.h"
 #include "contract_objective.h"
 #include "story_runtime.h"
@@ -81,6 +82,18 @@ void onboarding_toggle_focus(void) {
     set_notice(g.onboarding.story_focus
         ? "Guide: Story. [G] switches to Work."
         : "Guide: Work. [G] switches to Story.");
+}
+
+void onboarding_compact_guide(char *message) {
+    const char prefix[] = "SIGNAL // GUIDE // ";
+    if (strncmp(message, prefix, sizeof(prefix) - 1) != 0) return;
+    char *body = message + sizeof(prefix) - 1;
+    memmove(message, body, strlen(body) + 1);
+    char *separator = strstr(message, ":::::");
+    if (separator) {
+        memcpy(separator, "//", 2);
+        memmove(separator + 2, separator + 5, strlen(separator + 5) + 1);
+    }
 }
 
 /* Translate the shared guide copy at its display boundary. The touch Tow
@@ -165,8 +178,16 @@ void onboarding_mark_tractored(void) {
 void onboarding_mark_threw(void) {
     complete_step(&g.onboarding.threw);
 }
-void onboarding_mark_hailed(void) {
+void onboarding_mark_hailed(int station) {
     complete_step(&g.onboarding.hailed);
+    char story_notice[192];
+    if (story_runtime_mark_hail(station, story_notice, sizeof(story_notice)))
+        set_notice("%s", story_notice);
+    if (!g.onboarding.complete) {
+        char label[64], guide[256];
+        if (onboarding_hint(label, sizeof(label), guide, sizeof(guide)))
+            set_notice("%s", guide);
+    }
 }
 void onboarding_mark_earned(void) {
     complete_step(&g.onboarding.earned);

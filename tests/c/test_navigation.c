@@ -1,5 +1,7 @@
 #include "test_harness.h"
 #include "sim_physics.h"
+#include "npc_contacts.h"
+#include "sim_production.h"
 #include <time.h>
 
 static void setup_autopilot_world(world_t *w) {
@@ -171,6 +173,53 @@ TEST(test_nav_speed_control_deadband) {
     /* In deadband = coast */
     ASSERT_EQ_FLOAT(nav_speed_control(95.0f, 100.0f), 0.0f, 0.01f);
     ASSERT_EQ_FLOAT(nav_speed_control(105.0f, 100.0f), 0.0f, 0.01f);
+}
+
+TEST(test_npc_contact_index_matches_original_slot_order) {
+    WORLD_DECL;
+    world_reset(&w);
+    npc_contacts_t contacts = {0};
+    /* Two complete layers of wrapped cells. The first fleet pass misses
+     * every rock, including those across the negative coordinate seam. */
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        float x = (float)(i % 32 - 16) * 512.0f;
+        float y = (float)(i / 32 - 32) * 512.0f;
+        seed_test_asteroid(&w.asteroids[i], ASTEROID_TIER_M, v2(x, y), 36.0f);
+    }
+    for (int n = 0; n < MAX_NPC_SHIPS; n++) {
+        vec2 pos = v2_add(w.asteroids[n].pos, v2(256, 256));
+        ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), MAX_ASTEROIDS);
+    }
+#ifdef SIGNAL_SPATIAL_GRID_TESTING
+    ASSERT_EQ_INT(contacts.probes, MAX_NPC_SHIPS * 18);
+#endif
+    /* Compare the accelerated prefix against a complete scan for nearby
+     * rocks, towed exclusions, exact tangency and overlapping slots. */
+    for (int i = 0; i < 96; i++)
+        w.asteroids[i].pos = v2((float)(i % 8) - 3, (float)(i / 8) - 5);
+    contacts.ready = false;
+    for (int n = 0; n < 512; n++) {
+        int slot = (n * 73) % MAX_ASTEROIDS;
+        vec2 pos = v2_add(w.asteroids[slot].pos, v2((float)(n % 113 - 56), 0));
+        int tow = n % 3 == 0 ? slot : -1;
+        int first = MAX_ASTEROIDS;
+        for (int i = 0; i < MAX_ASTEROIDS; i++) {
+            float reach = 20.0f + w.asteroids[i].radius;
+            if (i != tow && v2_dist_sq(pos, w.asteroids[i].pos) < reach * reach) {
+                first = i;
+                break;
+            }
+        }
+        ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, tow), first);
+    }
+    /* A newly fractured slot is visible to the very next ship. */
+    vec2 pos = v2(123, 456);
+    seed_test_asteroid(&w.asteroids[MAX_ASTEROIDS - 1], ASTEROID_TIER_S, pos, 12);
+    contacts.ready = false;
+    ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), MAX_ASTEROIDS - 1);
+    w.asteroids[MAX_ASTEROIDS - 1].radius = 900;
+    contacts.ready = false;
+    ASSERT_EQ_INT(npc_contacts_first(&contacts, w.asteroids, pos, 20, -1), 0);
 }
 
 TEST(test_spatial_grid_grows_past_initial_hash_capacity) {
@@ -585,6 +634,35 @@ TEST(test_asteroid_physics_density_benchmark) {
         }
     }
     ASSERT(observed != 0u);
+}
+
+TEST(test_asteroid_pair_refreshes_both_contact_participants) {
+    WORLD_DECL;
+    world_reset(&w);
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    asteroid_t *a = &w.asteroids[0], *b = &w.asteroids[1];
+    seed_test_asteroid(a, ASTEROID_TIER_M, v2(100, 100), 20);
+    seed_test_asteroid(b, ASTEROID_TIER_M, v2(139, 100), 20);
+    seed_test_asteroid(&w.asteroids[2], ASTEROID_TIER_M, v2(300, 100), 20);
+    spatial_grid_build(&w);
+    asteroid_pair_plan_t plan;
+    ASSERT(asteroid_pair_plan_build(&w, &plan));
+
+    /* Even a resting pair can be pushed apart without any velocity change. */
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(a->net_dirty && b->net_dirty && !w.asteroids[2].net_dirty);
+    ASSERT_EQ_FLOAT(b->pos.x - a->pos.x, 40.0f, 0.001f);
+    a->net_dirty = b->net_dirty = false;
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(!a->net_dirty && !b->net_dirty && !w.asteroids[2].net_dirty);
+
+    /* A gentle impact also changes motion below the impulse send threshold. */
+    a->pos.x += 1.0f;
+    a->vel.x = 2.0f;
+    resolve_asteroid_collisions(&w, &plan);
+    ASSERT(a->net_dirty && b->net_dirty && !w.asteroids[2].net_dirty);
+    ASSERT_EQ_FLOAT(a->vel.x, 1.0f, 0.001f);
+    ASSERT_EQ_FLOAT(b->vel.x, 1.0f, 0.001f);
 }
 
 TEST(test_asteroid_collision_includes_body_beyond_legacy_slot_budget) {
@@ -1214,26 +1292,23 @@ TEST(test_flight_station_wall_preserves_rock_avoidance) {
     ASSERT_EQ_INT(cmd.reverse_thrust, rock_avoidance.reverse_thrust);
 }
 
-TEST(test_flight_steer_to_escapes_station_ring_wall) {
+TEST(test_flight_steer_to_escapes_station_arm) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
     spatial_grid_build(w);
 
-    const station_t *kepler = &w->stations[1];
-    float ring_r = STATION_RING_RADIUS[2];
-    float start_r = ring_r + 90.0f;
-    float slot_arc = TWO_PI_F / (float)STATION_RING_SLOTS[2];
-    float wall_ang = module_angle_ring(kepler, 2, 4) + slot_arc * 0.5f;
-    float inward = wrap_angle(wall_ang + PI_F);
-    vec2 fwd = v2(cosf(inward), sinf(inward));
+    const station_t *st = &w->stations[0];
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 mid = v2_scale(v2_add(st->pos, relay), 0.5f);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 fwd = v2(axis.y, -axis.x);
 
     SHIP_DECL(ship);
     ship.hull_class = HULL_CLASS_MINER;
-    ship.pos = v2_add(kepler->pos, v2(cosf(wall_ang) * start_r,
-                                      sinf(wall_ang) * start_r));
+    ship.pos = v2_sub(mid, v2_scale(fwd, 90.0f));
     ship.vel = v2(0.0f, 0.0f);
-    ship.angle = inward;
+    ship.angle = fixp_atan2f(fwd.y, fwd.x);
 
     nav_path_t path = {0};
     path.goal = v2_add(ship.pos, v2_scale(fwd, 500.0f));
@@ -1312,38 +1387,27 @@ TEST(test_nav_forward_clearance_blocked) {
     /* w auto-freed by WORLD_HEAP cleanup */
 }
 
-TEST(test_nav_segment_clear_blocks_station_ring_wall) {
+TEST(test_nav_segment_clear_blocks_arms_and_opens_old_arc) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
     spatial_grid_build(w);
 
-    const station_t *kepler = &w->stations[1];
-    float ring_r = STATION_RING_RADIUS[2];
-    float start_r = ring_r + 90.0f;
-    float speed = 120.0f;
-    float slot_arc = TWO_PI_F / (float)STATION_RING_SLOTS[2];
+    const station_t *st = &w->stations[0];
+    vec2 relay = module_world_pos_ring(st, 1, 1);
+    vec2 mid = v2_scale(v2_add(st->pos, relay), 0.5f);
+    vec2 axis = v2_norm(v2_sub(relay, st->pos));
+    vec2 side = v2_scale(v2(-axis.y, axis.x), 80.0f);
+    vec2 start = v2_sub(mid, side);
+    vec2 end = v2_add(mid, side);
+    ASSERT(!nav_segment_clear(w, start, end, 16.0f));
+    ASSERT(!nav_station_segment_clear(w, start, end, 16.0f));
 
-    float wall_ang = module_angle_ring(kepler, 2, 4) + slot_arc * 0.5f;
-    vec2 wall_pos = v2_add(kepler->pos, v2(cosf(wall_ang) * start_r,
-                                           sinf(wall_ang) * start_r));
-    float inward = wrap_angle(wall_ang + PI_F);
-    vec2 wall_vel = v2(cosf(inward) * speed, sinf(inward) * speed);
-
-    vec2 wall_goal = v2_add(wall_pos, v2_scale(wall_vel, 100.0f / speed));
-    ASSERT(!nav_segment_clear(w, wall_pos, wall_goal, 46.0f));
-    ASSERT(!nav_station_segment_clear(w, wall_pos, wall_goal, 46.0f));
-
-    float open_ang = station_ring_open_gap_angle(kepler, 2);
-    vec2 open_pos = v2_add(kepler->pos, v2(cosf(open_ang) * start_r,
-                                           sinf(open_ang) * start_r));
-    inward = wrap_angle(open_ang + PI_F);
-    vec2 open_vel = v2(cosf(inward) * speed, sinf(inward) * speed);
-
-    vec2 open_goal = v2_add(open_pos, v2_scale(open_vel, 100.0f / speed));
-    ASSERT(nav_segment_clear(w, open_pos, open_goal, 46.0f));
-    ASSERT(nav_station_segment_clear(w, open_pos, open_goal, 46.0f));
-    /* w auto-freed by WORLD_HEAP cleanup */
+    vec2 through = v2_from_angle(module_angle_ring(st, 1, 1) + PI_F / 3.0f);
+    start = v2_add(st->pos, v2_scale(through, STATION_RING_RADIUS[1] + 90.0f));
+    end = v2_add(st->pos, v2_scale(through, STATION_RING_RADIUS[1] - 60.0f));
+    ASSERT(nav_segment_clear(w, start, end, 46.0f));
+    ASSERT(nav_station_segment_clear(w, start, end, 46.0f));
 }
 
 TEST(test_nav_find_path_direct) {
@@ -1430,47 +1494,15 @@ TEST(test_nav_waypoint_advances_after_overshoot) {
     ASSERT(v2_dist_sq(wp, path.waypoints[1]) < 1.0f);
 }
 
-static bool test_station_smelt_midpoint(const station_t *st, commodity_t ore,
-                                        vec2 *out_target) {
-    bool found = false;
-    float best_d = 1e18f;
-    for (int fm = 0; fm < st->module_count; fm++) {
-        const station_module_t *f = &st->modules[fm];
-        if (f->type != MODULE_FURNACE || f->scaffold) continue;
-        if (module_instance_input_ore(f) != ore) continue;
-        int ring = (int)f->ring;
-        vec2 furnace_pos = module_world_pos_ring(st, ring, f->slot);
-        int adj_rings[2] = { ring + 1, ring - 1 };
-        for (int ri = 0; ri < 2; ri++) {
-            int adj = adj_rings[ri];
-            if (adj < 1 || adj > STATION_NUM_RINGS) continue;
-            for (int hm = 0; hm < st->module_count; hm++) {
-                const station_module_t *h = &st->modules[hm];
-                if (h->ring != adj || h->scaffold) continue;
-                if (h->type != MODULE_HOPPER) continue;
-                if ((commodity_t)h->commodity != ore) continue;
-                vec2 hopper_pos = module_world_pos_ring(st, adj, h->slot);
-                float d = v2_dist_sq(furnace_pos, hopper_pos);
-                if (d < best_d) {
-                    best_d = d;
-                    *out_target = v2_scale(v2_add(furnace_pos, hopper_pos), 0.5f);
-                    found = true;
-                }
-            }
-        }
-    }
-    return found;
-}
-
-TEST(test_nav_routes_to_station_smelt_midpoint) {
+TEST(test_nav_routes_to_station_smelt_cradle) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
     spatial_grid_build(w);
 
     vec2 target = {0};
-    ASSERT(test_station_smelt_midpoint(&w->stations[0], COMMODITY_FERRITE_ORE,
-                                       &target));
+    ASSERT(sim_smelt_drop_point(&w->stations[0], 0, COMMODITY_FERRITE_ORE,
+                                NULL, &target));
 
     vec2 start = {0};
     bool found_blocked_start = false;
@@ -1491,89 +1523,68 @@ TEST(test_nav_routes_to_station_smelt_midpoint) {
     ASSERT(path.count > 0);
 }
 
-TEST(test_nav_routes_to_kepler_dock_through_outer_ring_gap) {
+TEST(test_nav_routes_to_kepler_dock_between_berths) {
     WORLD_HEAP w = calloc(1, sizeof(world_t));
     world_reset(w);
     for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
     spatial_grid_build(w);
+    const station_t *yard = &w->stations[1];
+    vec2 start = station_dock_lane_pos(yard, 1, 0, 900.0f);
+    vec2 target = station_approach_target(yard, start);
+    ASSERT(nav_segment_clear(w, start, target, 46.0f));
 
-    const station_t *kepler = &w->stations[1];
-    int dock_ring = 1;
-    int dock_slot = 0;
-    vec2 start = station_dock_lane_pos(kepler, dock_ring, dock_slot, 900.0f);
-    vec2 target = station_approach_target(kepler, start);
-
-    ASSERT(!nav_segment_clear(w, start, target, 46.0f));
-
+    vec2 opposite = v2_sub(yard->pos, v2_sub(start, yard->pos));
+    ASSERT(!nav_segment_clear(w, opposite, target, 46.0f));
     nav_path_t path;
-    bool found = nav_find_path(w, start, target, 46.0f, &path);
-    ASSERT(found);
-    ASSERT(path.count > 0);
-
-    float ring2_gap = module_angle_ring(kepler, 2, 5) +
-                      (TWO_PI_F / (float)STATION_RING_SLOTS[2]) * 0.5f;
-    bool saw_ring2_gap = false;
+    ASSERT(nav_find_path(w, opposite, target, 46.0f, &path));
+    ASSERT(path.count > 1);
+    vec2 from = opposite;
     for (int i = 0; i < path.count; i++) {
-        vec2 local = v2_sub(path.waypoints[i], kepler->pos);
-        float r = sqrtf(v2_len_sq(local));
-        float a = atan2f(local.y, local.x);
-        if (fabsf(r - STATION_RING_RADIUS[2]) < 120.0f &&
-            fabsf(wrap_angle(a - ring2_gap)) < 0.35f) {
-            saw_ring2_gap = true;
-            break;
+        ASSERT(nav_segment_clear(w, from, path.waypoints[i], 46.0f));
+        from = path.waypoints[i];
+    }
+    ASSERT(v2_dist_sq(from, target) < 1.0f);
+}
+
+TEST(test_station_entry_target_uses_yard_clearance) {
+    WORLD_HEAP w = calloc(1, sizeof(world_t));
+    world_reset(w);
+    const station_t *yard = &w->stations[1];
+    vec2 start = station_dock_lane_pos(yard, 1, 0, 900.0f);
+    vec2 entry = station_entry_target(yard, start);
+    float reach = station_collision_envelope_radius(yard);
+    ASSERT(reach < STATION_RING_RADIUS[2]);
+    vec2 expected = station_dock_lane_pos(yard, 1, 0, reach + 160.0f);
+    ASSERT(v2_dist_sq(expected, entry) < 1.0f);
+}
+
+TEST(test_nav_segment_clear_respects_kepler_berths) {
+    WORLD_HEAP w = calloc(1, sizeof(world_t));
+    world_reset(w);
+    for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
+    spatial_grid_build(w);
+    station_t *yard = &w->stations[1];
+    ASSERT(station_has_yard_berths(yard));
+    for (int arm = 0; arm < 3; arm++) {
+        vec2 head = module_world_pos_ring(yard, 1, arm);
+        vec2 radial = v2_norm(v2_sub(head, yard->pos));
+        vec2 start = v2_add(head, v2_scale(radial, 250));
+        ASSERT(!nav_segment_clear(w, start, head, 46.0f));
+        vec2 gap = v2_from_angle(module_angle_ring(yard, 1, arm) + PI_F / 3.0f);
+        ASSERT(nav_segment_clear(w, v2_add(yard->pos, v2_scale(gap, 450)),
+                                 v2_add(yard->pos, v2_scale(gap, 160)), 46.0f));
+    }
+    for (int i = 0; i < yard->module_count; i++) {
+        const station_module_t *a = &yard->modules[i];
+        vec2 p = module_world_pos_ring(yard, a->ring, a->slot);
+        ASSERT(v2_len(v2_sub(p, yard->pos)) + STATION_MODULE_COL_RADIUS <=
+               station_collision_envelope_radius(yard) + 0.1f);
+        for (int j = i + 1; j < yard->module_count; j++) {
+            const station_module_t *b = &yard->modules[j];
+            vec2 q = module_world_pos_ring(yard, b->ring, b->slot);
+            ASSERT(v2_len(v2_sub(p, q)) >= 2 * STATION_MODULE_COL_RADIUS);
         }
     }
-    ASSERT(saw_ring2_gap);
-}
-
-TEST(test_station_entry_target_uses_outer_roadway) {
-    WORLD_HEAP w = calloc(1, sizeof(world_t));
-    world_reset(w);
-
-    const station_t *kepler = &w->stations[1];
-    vec2 start = station_dock_lane_pos(kepler, 1, 0, 900.0f);
-    vec2 entry = station_entry_target(kepler, start);
-    vec2 local = v2_sub(entry, kepler->pos);
-    float r = sqrtf(v2_len_sq(local));
-    float a = atan2f(local.y, local.x);
-
-    int shell_ring = station_max_ring(kepler);
-    int road_ring = shell_ring;
-    while (road_ring > 1 && ring_module_count(kepler, road_ring) <= 1)
-        road_ring--;
-    float expected = station_ring_open_gap_angle(kepler, road_ring);
-    ASSERT(shell_ring == 3);
-    ASSERT(road_ring == 3);
-    ASSERT(r > STATION_RING_RADIUS[shell_ring] + 120.0f);
-    ASSERT(fabsf(wrap_angle(a - expected)) < 0.05f);
-}
-
-TEST(test_nav_segment_clear_respects_kepler_open_gap) {
-    WORLD_HEAP w = calloc(1, sizeof(world_t));
-    world_reset(w);
-    for (int i = 0; i < MAX_ASTEROIDS; i++) w->asteroids[i].active = false;
-    spatial_grid_build(w);
-
-    const station_t *kepler = &w->stations[1];
-    float ring_r = STATION_RING_RADIUS[2];
-    float open_ang = module_angle_ring(kepler, 2, 5) +
-                     (TWO_PI_F / (float)STATION_RING_SLOTS[2]) * 0.5f;
-    float wall_ang = module_angle_ring(kepler, 2, 4) +
-                     (TWO_PI_F / (float)STATION_RING_SLOTS[2]) * 0.5f;
-    float start_r = ring_r + 90.0f;
-    float end_r = ring_r - 90.0f;
-
-    vec2 open_pos = v2_add(kepler->pos, v2(cosf(open_ang) * start_r,
-                                            sinf(open_ang) * start_r));
-    vec2 open_goal = v2_add(kepler->pos, v2(cosf(open_ang) * end_r,
-                                             sinf(open_ang) * end_r));
-    ASSERT(nav_segment_clear(w, open_pos, open_goal, 46.0f));
-
-    vec2 wall_pos = v2_add(kepler->pos, v2(cosf(wall_ang) * start_r,
-                                            sinf(wall_ang) * start_r));
-    vec2 wall_goal = v2_add(kepler->pos, v2(cosf(wall_ang) * end_r,
-                                             sinf(wall_ang) * end_r));
-    ASSERT(!nav_segment_clear(w, wall_pos, wall_goal, 46.0f));
 }
 
 TEST(test_autopilot_completes_mining_cycle) {
@@ -1820,6 +1831,7 @@ void register_navigation_nav_tests(void) {
     TEST_SECTION("\nNavigation (sim_nav):\n");
     RUN(test_nav_approach_speed_basic);
     RUN(test_nav_speed_control_deadband);
+    RUN(test_npc_contact_index_matches_original_slot_order);
     RUN(test_spatial_grid_grows_past_initial_hash_capacity);
     RUN(test_spatial_grid_retains_dense_cell_asteroids);
     RUN(test_asteroid_pair_plan_self_window_covers_odd_and_even_dense_cells);
@@ -1827,6 +1839,7 @@ void register_navigation_nav_tests(void) {
     RUN(test_asteroid_pair_plan_recovers_from_cell_allocation_failure);
     RUN(test_asteroid_pair_plan_static_bound_at_full_adjacent_grid);
     RUN(test_asteroid_physics_density_benchmark);
+    RUN(test_asteroid_pair_refreshes_both_contact_participants);
     RUN(test_asteroid_collision_includes_body_beyond_legacy_slot_budget);
     RUN(test_asteroid_pair_plan_slot_permutation_preserves_complete_state);
     RUN(test_asteroid_pair_plan_anonymous_exact_ties_are_exchangeable);
@@ -1836,21 +1849,21 @@ void register_navigation_nav_tests(void) {
     RUN(test_flight_hover_near_uses_deterministic_target_heading);
     RUN(test_flight_hover_near_brakes_with_deterministic_speed);
     RUN(test_flight_station_wall_preserves_rock_avoidance);
-    RUN(test_flight_steer_to_escapes_station_ring_wall);
+    RUN(test_flight_steer_to_escapes_station_arm);
     RUN(test_autopilot_exits_station_before_mining_route);
     RUN(test_nav_forward_clearance_empty);
     RUN(test_nav_forward_clearance_blocked);
-    RUN(test_nav_segment_clear_blocks_station_ring_wall);
+    RUN(test_nav_segment_clear_blocks_arms_and_opens_old_arc);
     RUN(test_nav_find_path_direct);
     RUN(test_nav_find_path_around_asteroid);
     RUN(test_nav_follow_path_replans_on_stale);
     RUN(test_nav_force_replan);
     RUN(test_nav_waypoint_advancement);
     RUN(test_nav_waypoint_advances_after_overshoot);
-    RUN(test_nav_routes_to_station_smelt_midpoint);
-    RUN(test_nav_routes_to_kepler_dock_through_outer_ring_gap);
-    RUN(test_station_entry_target_uses_outer_roadway);
-    RUN(test_nav_segment_clear_respects_kepler_open_gap);
+    RUN(test_nav_routes_to_station_smelt_cradle);
+    RUN(test_nav_routes_to_kepler_dock_between_berths);
+    RUN(test_station_entry_target_uses_yard_clearance);
+    RUN(test_nav_segment_clear_respects_kepler_berths);
 }
 
 void register_navigation_autopilot_stress_tests(void) {

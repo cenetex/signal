@@ -24,6 +24,9 @@ bool is_key_down(sapp_keycode key);
 /* Query one-shot pressed key state. */
 bool is_key_pressed(sapp_keycode key);
 
+/* Same feedback for the live preview and the lock action. */
+const char *outpost_plan_problem(int slot);
+
 /* Sample continuous flight controls only. */
 void input_sample_movement(input_intent_t *intent);
 void input_sample_network_controls(input_intent_t *intent);

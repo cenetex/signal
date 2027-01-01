@@ -1,12 +1,13 @@
 #include "test_harness.h"
 #include "sim_ship.h"
+#include "impact_feedback.h"
 #include "fixpoint.h"
 
 TEST(test_ship_hull_def_miner) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_MINER;
     const hull_def_t* hull = ship_hull_def(&ship);
-    ASSERT_STR_EQ(hull->name, "Mining Cutter");
+    ASSERT_STR_EQ(hull->name, "Tug");
     ASSERT_EQ_FLOAT(hull->max_hull, 100.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->cargo_capacity, 24.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->mining_rate, 28.0f, 0.01f);
@@ -16,9 +17,105 @@ TEST(test_ship_hull_def_hauler) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_HAULER;
     const hull_def_t* hull = ship_hull_def(&ship);
-    ASSERT_STR_EQ(hull->name, "Frame-2 Cargo Hauler");
+    ASSERT_STR_EQ(hull->name, "Freighter");
     ASSERT_EQ_FLOAT(hull->ingot_capacity, 72.0f, 0.01f);
     ASSERT_EQ_FLOAT(hull->mining_rate, 0.0f, 0.01f);
+}
+
+TEST(test_ship_hull_grade_progression_preserves_legacy_classes) {
+    ASSERT_EQ_INT(HULL_CLASS_MINER, 0);
+    ASSERT_EQ_INT(HULL_CLASS_HAULER, 1);
+    ASSERT_EQ_INT(HULL_CLASS_DRONE_CARGO, 5);
+    ASSERT_EQ_INT(HULL_CLASS_TRIANGLE, 6);
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_COUNT, HULL_CLASS_MINER));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_COUNT));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_HAULER_2));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_DRONE_CARGO));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_TRIANGLE, HULL_CLASS_MINER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_HAULER_2));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_HAULER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_MINER, HULL_CLASS_DRONE_CARGO));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_DRONE_CARGO, HULL_CLASS_MINER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_HAULER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_BUILDER));
+    ASSERT(!ship_hull_can_upgrade(HULL_CLASS_HAULER_2, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_BUILDER, HULL_CLASS_TENDER));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HAULER, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_TENDER, HULL_CLASS_HEAVY));
+    ASSERT(ship_hull_can_upgrade(HULL_CLASS_HEAVY, HULL_CLASS_MINER));
+    for (int i = 0; i < HULL_CLASS_COUNT; i++)
+        ASSERT(!ship_hull_can_upgrade((hull_class_t)i, HULL_CLASS_TRIANGLE));
+}
+
+TEST(test_ship_pilot_triangle_stands_alone) {
+    ship_t pilot = {.hull_class = HULL_CLASS_TRIANGLE};
+    cell_graph_t graph;
+    ASSERT(ship_cell_graph(&pilot, &graph));
+    ASSERT_EQ_INT(graph.count, 1);
+    ASSERT_EQ_INT(graph.nodes[0].shape, CELL_SHAPE_TRIANGLE);
+    ASSERT_EQ_INT(graph.nodes[0].role, CELL_ROLE_CONTROL);
+    ASSERT_EQ_FLOAT(ship_cell_center_of_mass(&pilot).x, 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship_cell_center_of_mass(&pilot).y, 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship_tow_hardpoint_local(&pilot).x, 1.4f * CELL_EDGE_LENGTH, 0.001f);
+    ASSERT(ship_mining_rate(&pilot) > 0);
+    ASSERT(ship_has_module(&pilot, SHIP_MODULE_TRACTOR));
+    ASSERT(ship_has_module(&pilot, SHIP_MODULE_LASER));
+    ASSERT(!ship_has_module(&pilot, SHIP_MODULE_CARGO));
+    ASSERT(ship_upgrade_maxed(&pilot, SHIP_UPGRADE_HOLD));
+    pilot.hold_level = pilot.tractor_level = SHIP_UPGRADE_MAX_LEVEL;
+    ASSERT_EQ_FLOAT(ship_cargo_capacity(&pilot), 0.0f, 0.001f);
+    ASSERT_EQ_INT(ship_tow_body_capacity(&pilot), 1);
+    graph.nodes[0].payload_units = 1;
+    ASSERT(!cell_graph_validate(&graph));
+    graph.nodes[0].payload_units = 0;
+    graph.kind = CELL_LAYOUT_UTILITY;
+    ASSERT(!cell_graph_validate(&graph));
+}
+
+TEST(test_ship_hull_capacity_matches_authored_equipment) {
+    static const struct {
+        hull_class_t hull;
+        int hexes, cargo, drives;
+    } cases[] = {
+        {HULL_CLASS_TRIANGLE, 0, 0, 1},
+        {HULL_CLASS_MINER, 1, 24, 1},
+        {HULL_CLASS_HAULER_2, 2, 48, 1},
+        {HULL_CLASS_BUILDER, 3, 48, 2},
+        {HULL_CLASS_HAULER, 3, 72, 1},
+        {HULL_CLASS_TENDER, 7, 48, 3},
+        {HULL_CLASS_HEAVY, 7, 156, 3},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        ship_t ship = {.hull_class = cases[i].hull};
+        cell_graph_t graph, decoded;
+        ASSERT(ship_cell_graph_for_identity(&ship, 49, &graph));
+        ASSERT_EQ_FLOAT(ship_bulk_capacity(&ship), (float)cases[i].cargo, 0.001f);
+        ASSERT_EQ_FLOAT(ship_cargo_capacity(&ship), ship_hull_def(&ship)->cargo_capacity, 0.001f);
+        ASSERT_EQ_FLOAT(ship_cell_thrust_units(&ship), (float)cases[i].drives, 0.001f);
+        int hexes = 0;
+        for (uint8_t j = 0; j < graph.count; j++) {
+            cell_node_t *node = &graph.nodes[j];
+            if (node->shape == CELL_SHAPE_TRIANGLE) continue;
+            hexes++;
+            if (!cell_node_payload_capacity(&graph, node)) {
+                node->payload_units = 1;
+                ASSERT(!cell_graph_validate(&graph));
+                node->payload_units = 0;
+            }
+        }
+        ASSERT_EQ_INT(hexes, cases[i].hexes);
+        ASSERT_EQ_INT(cell_graph_role_count(&graph, CELL_ROLE_BERTH),
+                      ship.hull_class == HULL_CLASS_TENDER ? 2 : 0);
+        ASSERT_EQ_INT(cell_graph_role_count(&graph, CELL_ROLE_FAB),
+                      ship.hull_class == HULL_CLASS_BUILDER ? 1 : 0);
+        uint8_t bytes[512];
+        size_t len;
+        ASSERT(cell_graph_encode(&graph, bytes, sizeof(bytes), &len));
+        ASSERT(cell_graph_decode(bytes, len, &decoded, NULL));
+        ASSERT_EQ_INT(decoded.count, graph.count);
+        for (uint8_t j = 0; j < decoded.count; j++)
+            ASSERT(decoded.nodes[j].identity == (((uint64_t)49 << 32) | (j + 1u)));
+    }
 }
 
 TEST(test_ship_loadout_metadata_tracks_module_sockets) {
@@ -200,6 +297,51 @@ TEST(test_ship_boost_curve_uses_deterministic_exp) {
     ASSERT_EQ_FLOAT(ship_boost_thrust_mult(false, 0.5f), 1.0f, 0.0001f);
 }
 
+TEST(test_impact_approach_uses_normal_speed_and_time_of_entry) {
+    collision_warning_t warn = {0};
+    /* Receding, harmless, glancing, tangent, clear miss, too far. */
+    impact_consider_circle(&warn, v2(100, 0), v2(-300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(45, 0), v2(90, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    for (int y = 29; y <= 31; y++)
+        impact_consider_circle(&warn, v2(100, y), v2(300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(350, 0), v2(300, 0), 30, 1, 1, DEATH_CAUSE_ASTEROID);
+    ASSERT_EQ_FLOAT(warn.damage, 0, 0.001f);
+    impact_consider_circle(&warn, v2(110, 0), v2(200, 0), 30, 1, 10, DEATH_CAUSE_ASTEROID);
+    ASSERT_EQ_FLOAT(warn.seconds, 0.4f, 0.001f);
+    ASSERT_EQ_FLOAT(warn.damage, 10.2f, 0.01f);
+    ASSERT(warn.lethal && warn.direction.x > 0.99f);
+    /* A sooner scrape must not hide a fatal trajectory. */
+    impact_consider_circle(&warn, v2(0, 40), v2(0, 120), 30, 1, 10, DEATH_CAUSE_STATION);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_ASTEROID);
+    impact_consider_circle(&warn, v2(0, 60), v2(0, 200), 30, 0.7f, 10, DEATH_CAUSE_RAM);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_RAM);
+    ASSERT(warn.direction.y > 0.99f);
+}
+
+TEST(test_impact_corridor_warns_between_end_caps) {
+    collision_warning_t warn = {0};
+    geom_corridor_t arm = {.a = v2(0, 0), .b = v2(300, 0)};
+    impact_consider_corridor(&warn, v2(150, 100), v2(0, -220), 20, 50, &arm);
+    ASSERT_EQ_FLOAT(warn.seconds, (80 - STATION_CORRIDOR_HW) / 220, 0.001f);
+    ASSERT(warn.direction.y < -0.99f && !warn.lethal);
+    ASSERT_EQ_INT(warn.cause, DEATH_CAUSE_STATION);
+}
+
+TEST(test_impact_confirmation_upgrades_one_pulse) {
+    impact_feedback_t fx = {0};
+    ASSERT(impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    fx.age = 0.08f;
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 1.0f, true));
+    ASSERT(fx.confirmed);
+    ASSERT_EQ_FLOAT(fx.age, 0.08f, 0.001f);
+    ASSERT_EQ_FLOAT(fx.strength, 1.0f, 0.001f);
+    ASSERT(!impact_pulse(&fx, v2(1, 0), 0.2f, false));
+    fx.age = IMPACT_PULSE_SEC;
+    ASSERT(impact_pulse(&fx, v2(1, 0), 0.3f, false));
+    ASSERT(!fx.confirmed);
+}
+
 TEST(test_ship_circle_pushback_deterministic_reference) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_MINER;
@@ -238,20 +380,30 @@ TEST(test_ship_asteroid_pushback_deterministic_reference) {
     ASSERT(rock.net_dirty);
 }
 
-TEST(test_ship_annular_pushback_uses_deterministic_angle_margin) {
+TEST(test_ship_corridor_pushback_preserves_tangential_motion) {
     ship_t ship = {0};
     ship.hull_class = HULL_CLASS_MINER;
-    ship.pos = v2(50.0f, 0.0f);
-    ship.vel = v2(-7.0f, 0.0f);
-
-    float impact = resolve_ship_annular_pushback(&ship, v2(0.0f, 0.0f),
-                                                 50.0f, -0.2f, 0.4f);
-    float outer = 50.0f + STATION_CORRIDOR_HW +
-                  ship_hull_def(&ship)->ship_radius + SHIP_COLLISION_SKIN;
-    ASSERT(fixp_asinf(ship_hull_def(&ship)->ship_radius / 50.0f) > 0.0f);
-    ASSERT_EQ_FLOAT(impact, 7.0f, 0.001f);
-    ASSERT_EQ_FLOAT(v2_len(ship.pos), outer, 0.001f);
-    ASSERT_EQ_FLOAT(v2_len(ship.vel), 0.0f, 0.001f);
+    geom_corridor_t arm = {.a = v2(10, 20), .b = v2(110, 20)};
+    float edge = STATION_CORRIDOR_HW + ship_hull_def(&ship)->ship_radius +
+                 SHIP_COLLISION_SKIN;
+    for (int side = -1; side <= 1; side += 2) {
+        ship.pos = v2(50, 20 + side * 5);
+        ship.vel = v2(3, -7 * side);
+        float impact = resolve_ship_corridor_pushback(&ship, &arm);
+        ASSERT_EQ_FLOAT(impact, 7.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.pos.x, 50.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.pos.y, 20 + side * edge, 0.001f);
+        ASSERT_EQ_FLOAT(ship.vel.x, 3.0f, 0.001f);
+        ASSERT_EQ_FLOAT(ship.vel.y, 0.0f, 0.001f);
+    }
+    ship.pos = v2(50, 20);
+    ship.vel = v2(0, 7);
+    ASSERT_EQ_FLOAT(resolve_ship_corridor_pushback(&ship, &arm), 7.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship.pos.y, 20 - edge, 0.001f);
+    ship.pos = v2(110 + edge + 1, 20);
+    ship.vel = v2(-7, 0);
+    ASSERT_EQ_FLOAT(resolve_ship_corridor_pushback(&ship, &arm), 0.0f, 0.001f);
+    ASSERT_EQ_FLOAT(ship.vel.x, -7.0f, 0.001f);
 }
 
 TEST(test_ship_fragment_tow_applies_ship_reaction) {
@@ -270,6 +422,21 @@ TEST(test_ship_fragment_tow_applies_ship_reaction) {
 
     ASSERT(fragment.vel.x < 0.0f);
     ASSERT(ship.vel.x > 0.0f);
+}
+
+TEST(test_tender_supports_two_extra_tows_within_wire_limit) {
+    ship_t ship = {.hull_class = HULL_CLASS_TENDER};
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 4);
+    ship.towed_count = 1;
+    ship.towed_pod_count = 2;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 1);
+    ship.tractor_level = 1;
+    ASSERT_EQ_INT(ship_tow_body_space(&ship), 3);
+    ship.tractor_level = 4;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 10);
+    ship.hull_class = HULL_CLASS_HEAVY;
+    ship.tractor_level = 0;
+    ASSERT_EQ_INT(ship_tow_body_capacity(&ship), 2);
 }
 
 TEST(test_ship_tow_applies_to_ship_like_body) {
@@ -310,6 +477,11 @@ TEST(test_ship_tow_release_is_body_agnostic) {
     ASSERT_EQ_FLOAT(fragment_vel.y, pod_vel.y, 0.001f);
     ASSERT_EQ_FLOAT(fragment_vel.x, 110.0f, 0.001f);
     ASSERT_EQ_FLOAT(fragment_vel.y, -5.0f, 0.001f);
+
+    ship.vel = v2(600.0f, 0.0f);
+    ship_release_body_tow(&ship, body_pos, &pod_vel);
+    ASSERT_EQ_FLOAT(pod_vel.x, ASTEROID_MAX_SPEED, 0.01f);
+    ASSERT_EQ_FLOAT(pod_vel.y, 0.0f, 0.001f);
 }
 
 TEST(test_hex_pod_mass_hardpoints_and_polygon_are_shape_aware) {
@@ -502,6 +674,9 @@ TEST(test_product_name) {
 void register_ship_tests(void) {
     TEST_SECTION("\nShip tests:\n");
     RUN(test_ship_hull_def_miner);
+    RUN(test_ship_hull_grade_progression_preserves_legacy_classes);
+    RUN(test_ship_pilot_triangle_stands_alone);
+    RUN(test_ship_hull_capacity_matches_authored_equipment);
     RUN(test_ship_hull_def_hauler);
     RUN(test_ship_loadout_metadata_tracks_module_sockets);
     RUN(test_ship_max_hull);
@@ -516,10 +691,14 @@ void register_ship_tests(void) {
     RUN(test_npc_hull_def);
     RUN(test_npc_tow_uses_embedded_ship_only);
     RUN(test_ship_boost_curve_uses_deterministic_exp);
+    RUN(test_impact_approach_uses_normal_speed_and_time_of_entry);
+    RUN(test_impact_corridor_warns_between_end_caps);
+    RUN(test_impact_confirmation_upgrades_one_pulse);
     RUN(test_ship_circle_pushback_deterministic_reference);
     RUN(test_ship_asteroid_pushback_deterministic_reference);
-    RUN(test_ship_annular_pushback_uses_deterministic_angle_margin);
+    RUN(test_ship_corridor_pushback_preserves_tangential_motion);
     RUN(test_ship_fragment_tow_applies_ship_reaction);
+    RUN(test_tender_supports_two_extra_tows_within_wire_limit);
     RUN(test_ship_tow_applies_to_ship_like_body);
     RUN(test_ship_tow_release_is_body_agnostic);
     RUN(test_hex_pod_mass_hardpoints_and_polygon_are_shape_aware);

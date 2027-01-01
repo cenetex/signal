@@ -237,9 +237,11 @@ void audio_play_damage(audio_state_t* a, float damage) {
     audio_play_voice(a, AUDIO_WAVE_SQUARE, 130.0f, -160.0f, gain * 0.5f, 0.10f, 0.0f, 0.15f);
 }
 
-void audio_play_hit_thunk(audio_state_t* a) {
-    audio_play_voice(a, AUDIO_WAVE_SINE,     120.0f, -240.0f, 0.10f, 0.08f, 0.0f, 0.10f);
-    audio_play_voice(a, AUDIO_WAVE_TRIANGLE,  90.0f, -120.0f, 0.06f, 0.06f, 0.0f, 0.0f);
+void audio_play_hit_thunk(audio_state_t* a, float strength, float pan) {
+    float gain = clampf(strength, 0.22f, 1.0f);
+    pan = clampf(pan, -1.0f, 1.0f) * 0.65f;
+    audio_play_voice(a, AUDIO_WAVE_SINE,     120.0f, -240.0f, 0.10f * gain, 0.08f, pan, 0.10f);
+    audio_play_voice(a, AUDIO_WAVE_TRIANGLE,  90.0f, -120.0f, 0.06f * gain, 0.06f, pan, 0.0f);
 }
 
 void audio_play_tractor_lock(audio_state_t* a) {

@@ -1,5 +1,7 @@
 /* Fresh-world release route. The driver supplies player inputs each tick. */
 #include "game_sim.h"
+#include "sim_production.h"
+#include "module_schema.h"
 #include "sim_flight.h"
 #include "sim_nav.h"
 #include "pubkey_proof.h"
@@ -107,8 +109,25 @@ static bool checkpoint_roundtrip(world_t *w, const char *root,
             ok = ledger_balance_by_pubkey(&w->stations[i], pubkey) ==
                  ledger_balance_by_pubkey(&copy->stations[i], pubkey) &&
                  w->stations[i].scaffold == copy->stations[i].scaffold &&
+                 w->stations[i].scaffold_progress == copy->stations[i].scaffold_progress &&
+                 w->stations[i].pending_scaffold_count == copy->stations[i].pending_scaffold_count &&
                  memcmp(w->stations[i].outpost_founder_pubkey,
                         copy->stations[i].outpost_founder_pubkey, 32) == 0;
+        }
+        for (int i = 0; ok && i < MAX_SCAFFOLDS; i++) {
+            const scaffold_t *a = &w->scaffolds[i], *b = &copy->scaffolds[i];
+            if (!a->active && !b->active) continue;
+            ok = a->active && b->active && a->state == b->state &&
+                 a->module_type == b->module_type && a->owner == b->owner &&
+                 a->build_amount == b->build_amount && a->built_at_station == b->built_at_station &&
+                 a->pos.x == b->pos.x && a->pos.y == b->pos.y &&
+                 a->vel.x == b->vel.x && a->vel.y == b->vel.y &&
+                 a->placed_station == b->placed_station && a->placed_ring == b->placed_ring &&
+                 a->placed_slot == b->placed_slot &&
+                 scaffold_tractor_player(a) == scaffold_tractor_player(b) &&
+                 scaffold_tractor_npc(a) == scaffold_tractor_npc(b);
+            if (!ok) fprintf(stderr, "checkpoint scaffold %d state=%d/%d amount=%.0f/%.0f\n",
+                             i, a->state, b->state, a->build_amount, b->build_amount);
         }
         for (int i = 0; ok && i < before->ship->towed_pod_count; i++) {
             int lhs_index = before->ship->towed_pods[i];
@@ -165,7 +184,53 @@ static vec2 dock_route_target(const station_t *st, const ship_t *ship) {
                                   station_approach_target(st, ship->pos));
 }
 
+static vec2 frame_intake_target(const world_t *w, const station_t *st,
+                                const ship_t *ship, int hopper, vec2 goal) {
+    if (station_has_yard_berths(st)) {
+        vec2 local = v2_sub(ship->pos, st->pos);
+        float angle = fixp_atan2f(local.y, local.x);
+        const station_module_t *intake = &st->modules[hopper];
+        float delta = wrap_angle(module_angle_ring(st, intake->ring, intake->slot) - angle);
+        if (fabsf(delta) <= 0.1f) return goal;
+        float radius = station_collision_envelope_radius(st) + 160.0f;
+        vec2 lane = v2_from_angle(angle + clampf(delta, -0.4f, 0.4f));
+        return v2_add(st->pos, v2_scale(lane, radius));
+    }
+    float side = v2_dist_sq(ship->pos, st->pos) < v2_dist_sq(goal, st->pos) ? -1 : 1;
+    vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), side * 75));
+    float clearance = ship_hull_def(ship)->ship_radius + 30.0f;
+    return nav_station_segment_clear(w, ship->pos, approach, clearance)
+        ? approach : dock_route_target(st, ship);
+}
+
+/* Take the outside lane to the frame rack, then line up with the dock
+ * before engaging autopilot so it never tows a load across the core. */
+static bool yard_frame_detour(const station_t *st, const ship_t *ship, bool loaded, vec2 *goal) {
+    if (!ship->hold_level || !station_has_yard_berths(st)) return false;
+    vec2 rel = v2_sub(ship->pos, st->pos);
+    float angle = fixp_atan2f(rel.y, rel.x);
+    float lane = loaded ? module_angle_ring(st, 1, 0) :
+        station_dock_lane_angle(st, 1, 0) - TWO_PI_F / 3.0f;
+    float delta = wrap_angle(lane - angle);
+    if (fabsf(delta) < 0.16f) {
+        if (loaded) *goal = module_world_pos_ring(st, 1, 0);
+        return false;
+    }
+    float radius = station_collision_envelope_radius(st) + 170.0f;
+    vec2 direction = v2_len(rel) < radius - 80.0f
+        ? v2_norm(v2_sub(station_exit_target(st, ship->pos), st->pos))
+        : v2_from_angle(angle + clampf(delta, -0.3f, 0.3f));
+    *goal = v2_add(st->pos, v2_scale(direction, radius));
+    return true;
+}
+
 static vec2 exit_route_target(const station_t *st, const ship_t *ship) {
+    if (station_has_yard_berths(st)) {
+        vec2 exit = station_exit_target(st, ship->pos);
+        vec2 lane = v2_sub(exit, st->pos);
+        if (v2_len(lane) < STATION_RING_RADIUS[1]) return exit;
+        return v2_add(st->pos, v2_scale(v2_norm(lane), 1700));
+    }
     vec2 relative = v2_sub(ship->pos, st->pos);
     float radius = v2_len(relative);
     float angle = fixp_atan2f(relative.y, relative.x);
@@ -201,25 +266,14 @@ static int nearest_rock(const world_t *w, const ship_t *ship, bool fragment, int
     return best;
 }
 
-static vec2 drop_point(const station_t *st) {
-    float best = 1e30f;
-    vec2 target = st->pos;
-    for (int i = 0; i < st->module_count; i++) {
-        const station_module_t *f = &st->modules[i];
-        if (f->scaffold || f->type != MODULE_FURNACE ||
-            module_instance_input_ore(f) != COMMODITY_FERRITE_ORE) continue;
-        vec2 fp = module_world_pos_ring(st, f->ring, f->slot);
-        for (int j = 0; j < st->module_count; j++) {
-            const station_module_t *h = &st->modules[j];
-            if (h->scaffold || h->type != MODULE_HOPPER ||
-                h->commodity != COMMODITY_FERRITE_ORE || abs(h->ring - f->ring) != 1)
-                continue;
-            vec2 hp = module_world_pos_ring(st, h->ring, h->slot);
-            float d = v2_dist_sq(fp, hp);
-            if (d < best) { best = d; target = v2_scale(v2_add(fp, hp), 0.5f); }
-        }
+static bool delivery_in_beam(const world_t *w, const server_player_t *sp) {
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        const asteroid_t *ore = &w->asteroids[i];
+        if (ore->active && ore->smelt_progress > 0.0f &&
+            memcmp(ore->last_towed_token, sp->session_token, sizeof(ore->last_towed_token)) == 0)
+            return true;
     }
-    return target;
+    return false;
 }
 
 static flight_cmd_t steer_through_lane(const ship_t *ship, vec2 target) {
@@ -501,8 +555,10 @@ int main(int argc, char **argv) {
                     w->asteroids[target].pos, 40, 120, dt));
             } else stage = PHASE_SELECT_ROCK;
         } else if (stage == PHASE_DELIVER_ORE) {
-            flight_cmd_t cmd = flight_steer_to(w, sp->ship, &path,
-                drop_point(&w->stations[home]), 80, 120, dt);
+            vec2 intake;
+            if (!sim_smelt_drop_point(&w->stations[home], home, COMMODITY_FERRITE_ORE,
+                                      NULL, &intake)) break;
+            flight_cmd_t cmd = flight_steer_to(w, sp->ship, &path, intake, 80, 120, dt);
             flight_avoid_station_wall(w, sp->ship, &cmd);
             apply_flight(&sp->input, cmd);
             if (sp->ship->stat_credits_earned > last_payout) {
@@ -510,7 +566,7 @@ int main(int argc, char **argv) {
                 last_payout = sp->ship->stat_credits_earned;
                 fprintf(stderr, "payout %.2f earned=%.1f balance=%.1f home=%d\n", tick * dt, last_payout, ledger_balance_by_pubkey(&w->stations[home], pubkey), home);
             }
-            if (!ship_has_towed_fragments(sp->ship)) {
+            if (!ship_has_towed_fragments(sp->ship) && !delivery_in_beam(w, sp)) {
                 stage = affordable_pod(w, sp, 0, COMMODITY_FERRITE_INGOT) >= 0 ? PHASE_DOCK : PHASE_SELECT_ROCK;
                 path = (nav_path_t){0};
             }
@@ -519,11 +575,17 @@ int main(int argc, char **argv) {
             if (sp->docked && sp->current_station != home)
                 sp->input.launch = true;
             vec2 approach = dock_route_target(st, sp->ship);
+            int frames = home == 1 && sp->ship->hold_level && sp->ship->towed_pod_count
+                ? local_frame_pod(w, sp->ship, true) : -1;
+            bool detour = frames >= 0 && !sp->docking_approach &&
+                yard_frame_detour(st, sp->ship, true, &approach);
             flight_cmd_t approach_cmd = v2_dist_sq(sp->ship->pos, st->pos) < 1000 * 1000
                 ? steer_through_lane(sp->ship, approach)
                 : flight_steer_to(w, sp->ship, &path, approach, 40, 70, dt);
             apply_flight(&sp->input, approach_cmd);
-            if (sp->in_dock_range && sp->nearby_station == home) {
+            if (!detour && sp->in_dock_range && sp->nearby_station == home &&
+                (!sp->ship->towed_pod_count ||
+                 (!settling_cargo && !cargo_tow_stretched(w, sp->ship)))) {
                 sp->input.dock = true;
                 sp->input.thrust = 0;
             }
@@ -565,11 +627,6 @@ int main(int argc, char **argv) {
             } else if (!relay_ordered) {
                 sp->input.buy_scaffold_kit = true;
                 sp->input.scaffold_kit_module = MODULE_SIGNAL_RELAY;
-                if (st->pending_scaffold_count > 0 || owned_relay_scaffold(w) >= 0) {
-                    relay_ordered = true;
-                    fprintf(stderr, "ordered %.2f balance=%.1f\n", tick * dt,
-                            ledger_balance_by_pubkey(st, pubkey));
-                }
             } else {
                 int frames = local_frame_pod(w, sp->ship, true);
                 int relay = owned_relay_scaffold(w);
@@ -610,6 +667,10 @@ int main(int argc, char **argv) {
             exit = v2_add(w->stations[home].pos, v2_scale(direction, 1700));
             apply_flight(&sp->input, flight_steer_to(w, sp->ship, &path, exit, 60,
                 sp->ship->towed_pod_count ? 70 : 200, dt));
+            /* PRESENT leaves an empty frame for the originating station. */
+            if (!sp->docked && sp->ship->towed_pod_count > 0 &&
+                w->cargo_pods[sp->ship->towed_pods[0]].commodity == COMMODITY_FRAME)
+                sp->input.release_tow = true;
             if (v2_dist_sq(sp->ship->pos, w->stations[home].pos) > 1450 * 1450) {
                 home = 1; stage = PHASE_DOCK; path = (nav_path_t){0};
             }
@@ -669,10 +730,7 @@ int main(int argc, char **argv) {
             if (hopper < 0) break;
             vec2 goal = module_world_pos_ring(st, st->modules[hopper].ring,
                                               st->modules[hopper].slot);
-            vec2 approach = v2_add(goal, v2_scale(v2_norm(v2_sub(goal, st->pos)), 60));
-            float clearance = ship_hull_def(sp->ship)->ship_radius + 30.0f;
-            if (!nav_station_segment_clear(w, sp->ship->pos, approach, clearance))
-                approach = dock_route_target(st, sp->ship);
+            vec2 approach = frame_intake_target(w, st, sp->ship, hopper, goal);
             apply_flight(&sp->input, steer_through_lane(sp->ship, approach));
             sp->input.thrust = fminf(sp->input.thrust, 0.3f);
             if (pod < 0 || v2_dist_sq(w->cargo_pods[pod].pos, goal) <
@@ -691,7 +749,10 @@ int main(int argc, char **argv) {
         } else if (stage == PHASE_COLLECT_FRAMES) {
             if (sp->docked) sp->input.launch = true;
             if (local_frame_pod(w, sp->ship, true) >= 0) {
-                stage = PHASE_DOCK; path = (nav_path_t){0};
+                int relay = owned_relay_scaffold(w);
+                bool building = relay >= 0 && w->scaffolds[relay].state == SCAFFOLD_NASCENT;
+                stage = building && sp->ship->hold_level ? PHASE_EXIT_FRAMES : PHASE_DOCK;
+                path = (nav_path_t){0};
             } else if (sp->ship->towed_pod_count) {
                 sp->input.release_tow = true;
                 frame_pickup_after = tick + 60;
@@ -701,8 +762,10 @@ int main(int argc, char **argv) {
                         w->cargo_pods[pod].pos, 30, 100, dt));
             } else {
                 int pod = local_frame_pod(w, sp->ship, false);
-                if (pod >= 0) {
-                    vec2 goal = w->cargo_pods[pod].pos;
+                vec2 goal = pod >= 0 ? w->cargo_pods[pod].pos : sp->ship->pos;
+                if (pod >= 0 && yard_frame_detour(&w->stations[1], sp->ship, false, &goal)) {
+                    apply_flight(&sp->input, steer_through_lane(sp->ship, goal));
+                } else if (pod >= 0) {
                     float pickup_range = ship_tractor_range(sp->ship);
                     bool approaching_pickup = v2_dist_sq(sp->ship->pos, goal) <=
                         4.0f * pickup_range * pickup_range;
@@ -796,7 +859,31 @@ int main(int argc, char **argv) {
             previous_custody[t] = cargo_pod_custody_station(pod);
             previous_distance[t] = v2_len(v2_sub(sp->ship->pos, pod->pos));
         }
+        bool ordering = sp->input.buy_scaffold_kit;
+        float spent = sp->ship->stat_credits_spent;
         world_sim_step(w, dt);
+        if (ordering) {
+            const station_t *yard = &w->stations[home];
+            int orders = 0;
+            for (int i = 0; i < yard->pending_scaffold_count; i++)
+                if (yard->pending_scaffolds[i].owner == sp->id &&
+                    yard->pending_scaffolds[i].type == MODULE_SIGNAL_RELAY)
+                    orders++;
+            for (int i = 0; i < MAX_SCAFFOLDS; i++)
+                if (w->scaffolds[i].active && w->scaffolds[i].state != SCAFFOLD_NASCENT &&
+                    w->scaffolds[i].owner == sp->id &&
+                    w->scaffolds[i].module_type == MODULE_SIGNAL_RELAY)
+                    orders++;
+            float debit = sp->ship->stat_credits_spent - spent;
+            if (relay_ordered || orders != 1 ||
+                fabsf(debit - (float)scaffold_order_fee(MODULE_SIGNAL_RELAY)) > 0.01f) {
+                fprintf(stderr, "unexpected relay orders=%d debit=%.2f\n", orders, debit);
+                break;
+            }
+            relay_ordered = true;
+            fprintf(stderr, "ordered %.2f balance=%.1f orders=%d debit=%.2f\n", tick * dt,
+                    ledger_balance_by_pubkey(yard, pubkey), orders, debit);
+        }
         for (int t = 0; t < previous_count; t++) {
             const cargo_pod_t *pod = &w->cargo_pods[previous_pods[t]];
             if (pod->active && cargo_pod_player_tractor(pod) == 0) continue;
@@ -972,5 +1059,5 @@ int main(int argc, char **argv) {
     }
     world_cleanup(w);
     free(w);
-    return fracture && tow && payout && active_outpost && checkpoints_ok ? 0 : 1;
+    return fracture && tow && payout && relay_ordered && active_outpost && checkpoints_ok ? 0 : 1;
 }

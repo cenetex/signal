@@ -3,12 +3,13 @@
  * maintenance, and per-frame dynamics.  Extracted from game_sim.c.
  */
 #include "sim_asteroid.h"
+#include "sim_ai.h"
 #include "chunk.h"
 #include "rng.h"
 #include "mining.h"  /* fracture_seed_compute */
 #include "protocol.h"
 #include "sha256.h"  /* rock_pub derivation (#285 slice 1) */
-#include "chain_log.h" /* signed event emission (#479 C) */
+#include "cargo_receipt_issue.h"
 #include "sim_physics.h"
 #include "ship_birth_reservation.h"
 
@@ -282,9 +283,9 @@ static void fracture_commit_resolution(world_t *w, int asteroid_idx,
             payload.burst_cap = state->burst_cap;
             payload.grade = (uint8_t)best_grade;
             payload.asteroid_slot = (uint8_t)asteroid_idx;
-            (void)chain_log_emit(w, &w->stations[witness],
-                                 CHAIN_EVT_CLAIM_FRAGMENT,
-                                 &payload, (uint16_t)sizeof(payload));
+            (void)cargo_receipt_append_mining_event(
+                w, &w->stations[witness], CHAIN_EVT_CLAIM_FRAGMENT,
+                &payload, (uint16_t)sizeof(payload));
         } else {
             SIM_LOG("[chain] fracture claim resolved out of signal range — "
                     "no witness, no claim event emitted\n");
@@ -538,6 +539,7 @@ static int desired_child_count(world_t *w, asteroid_tier_t tier) {
 
 void fracture_asteroid(world_t *w, int idx, vec2 outward_dir, int8_t fractured_by) {
     asteroid_t parent = w->asteroids[idx];
+    corridor_on_fracture(w, idx, fractured_by);
     /* Permanent floating terrain (#285 slice 1): retire the parent's
      * rock_pub forever. Children inherit fracture_seed but get fresh
      * fragment_pubs once their claim resolves; the parent's pub is a
@@ -566,9 +568,9 @@ void fracture_asteroid(world_t *w, int idx, vec2 outward_dir, int8_t fractured_b
                 memcpy(payload.fracturing_player_pub, player_pub, 32);
                 memcpy(payload.station_pubkey,
                        w->stations[witness].station_pubkey, 32);
-                (void)chain_log_emit(w, &w->stations[witness],
-                                     CHAIN_EVT_ROCK_DESTROY,
-                                     &payload, (uint16_t)sizeof(payload));
+                (void)cargo_receipt_append_mining_event(
+                    w, &w->stations[witness], CHAIN_EVT_ROCK_DESTROY,
+                    &payload, (uint16_t)sizeof(payload));
             } else {
                 SIM_LOG("[chain] rock destroyed out of signal range — "
                         "no witness, no event emitted\n");
@@ -764,19 +766,17 @@ void sim_step_asteroid_dynamics(world_t *w, float dt) {
             continue;
         }
 
-        /* Cleanup old fracture children far from ALL players */
-            if (a->fracture_child && a->age >= FRACTURE_CHILD_CLEANUP_AGE) {
-                bool near_player = false;
-                for (int p = 0; p < MAX_PLAYERS; p++) {
-                    if (!server_player_is_gameplay_ready(
-                            &w->players[p])) {
-                        continue;
-                    }
+        /* Keep unattended deliveries alive through tow and furnace intake. */
+        if (a->fracture_child && a->age >= FRACTURE_CHILD_CLEANUP_AGE &&
+            !asteroid_has_tractor(a) && a->smelt_progress <= 0.0f) {
+            bool near_player = false;
+            for (int p = 0; p < MAX_PLAYERS; p++) {
+                if (!server_player_is_gameplay_ready(&w->players[p])) continue;
                 if (v2_dist_sq(a->pos, w->players[p].ship->pos) <= cleanup_d_sq) {
                     near_player = true;
                     break;
-                    }
                 }
+            }
             if (!near_player &&
                 !world_ship_birth_fragment_reserved(w, i)) {
                 clear_asteroid_slot(w, i);
@@ -815,19 +815,19 @@ void sim_step_asteroid_dynamics(world_t *w, float dt) {
         }
     }
 
-    /* Hard speed ceiling, applied after every force so tow and the
-     * intentional slingshot keep their feel below it. Instrumented: logs a
-     * capped tick at most every 2 s with the worst pre-clamp speed. */
+    sim_limit_asteroid_speeds(w);
+}
+
+void sim_limit_asteroid_speeds(world_t *w) {
     int clamped = 0;
     float max_pre = 0.0f;
     for (int i = 0; i < MAX_ASTEROIDS; i++) {
         asteroid_t *a = &w->asteroids[i];
         if (!a->active) continue;
-        float spd_sq = v2_len_sq(a->vel);
-        if (spd_sq <= ASTEROID_MAX_SPEED * ASTEROID_MAX_SPEED) continue;
-        float spd = fixp_sqrtf(spd_sq);
+        float spd = sim_limit_tow_velocity(&a->vel);
+        if (spd == 0.0f) continue;
+        a->net_dirty = true;
         if (spd > max_pre) max_pre = spd;
-        a->vel = v2_scale(a->vel, ASTEROID_MAX_SPEED / spd);
         clamped++;
     }
     if (clamped > 0) {
@@ -1126,7 +1126,7 @@ void maintain_asteroid_field(world_t *w, float dt) {
                  * back — that's the "permanent floating terrain"
                  * invariant from #285. */
                 chunk_asteroid_t rocks[CHUNK_MAX_ASTEROIDS];
-                int count = chunk_generate(&w->belt, w->rng, cx, cy,
+                int count = chunk_generate(&w->belt, w->belt_seed, cx, cy,
                                             rocks, CHUNK_MAX_ASTEROIDS);
                 bool chunk_inserted = false;
                 for (int r = 0; r < count; r++) {

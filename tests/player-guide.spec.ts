@@ -1,3 +1,4 @@
+import { checkpointInPage } from './local-checkpoint';
 import { test, expect, Page } from '@playwright/test';
 
 async function call(page: Page, name: string, result = 'number', values: number[] = []) {
@@ -17,57 +18,72 @@ async function fixture(page: Page, state: number) {
 }
 async function hint(page: Page) { return call(page, 'get_hud_hint_text', 'string'); }
 
-// Observe the IDBFS completion assignment in the page. A later autosave can
-// return storage to busy before a cross-process generation poll sees ready.
-async function checkpointInPage(): Promise<{ before: number; saved: number }> {
-  const mod = (window as any).Module;
-  const storage = mod.signalLocalPersistence;
-  const original = Object.getOwnPropertyDescriptor(storage, 'state');
-  if (!original || !('value' in original)) throw new Error('Expected local persistence state');
-  let state = original.value;
-  let pending: { resolve: (generation: number) => void; reject: (error: Error) => void } | undefined;
-  const generation = () => mod.ccall('signal_debug_local_save_generation', 'number', [], []);
-  Object.defineProperty(storage, 'state', {
-    configurable: true, enumerable: original.enumerable,
-    get: () => state,
-    set: value => {
-      state = value;
-      if (pending && value !== 2) {
-        const waiter = pending;
-        pending = undefined;
-        if (value === 1) waiter.resolve(generation());
-        else waiter.reject(new Error(`Local checkpoint failed with storage state ${value}`));
-      }
-    },
-  });
-  const ready = (): Promise<number> => {
-    if (state === 1) return Promise.resolve(generation());
-    if (state !== 2) return Promise.reject(new Error(`Local checkpoint failed with storage state ${state}`));
-    return new Promise((resolve, reject) => { pending = { resolve, reject }; });
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      (async () => {
-        const before = await ready();
-        if (mod.ccall('signal_save_local_world', 'number', [], []) !== 1)
-          throw new Error('Local checkpoint request failed');
-        const saved = await ready();
-        if (saved <= before) throw new Error('Local checkpoint generation should advance');
-        return { before, saved };
-      })(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Local checkpoint completion timed out')), 30_000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    Object.defineProperty(storage, 'state', { ...original, value: state });
-  }
-}
-
-
 for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) {
+  test(`relay construction stays on the founder's next step at ${viewport.width}px`, async ({ page }) => {
+    const touch = viewport.width < 500;
+    await page.setViewportSize(viewport);
+    await ready(page, touch);
+    // Each fixture also checks the world-space waypoint, including its absence
+    // when the public station exists but the private survey has no site tag.
+    await fixture(page, 72);
+    expect(await hint(page)).toContain('Order a Signal Relay at Kepler');
+    await fixture(page, 73);
+    expect(await hint(page)).toContain(touch ? 'TAP [Tow]' : 'HOLD [SPACE]');
+    await fixture(page, 74);
+    expect(await hint(page)).toContain(`Tow relay to Outpost 4. Place ${touch ? '[Place]' : '[E]'}`);
+    await fixture(page, 75);
+    expect(await hint(page)).toContain('frame press at Kepler. 18/48 frames. 0 aboard. 30 to collect.');
+    await fixture(page, 76);
+    expect(await hint(page)).toContain(`Dock ${touch ? '[Dock]' : '[E]'} at Outpost 4. 18/48 frames. 12 aboard. 18 to collect.`);
+    await fixture(page, 77);
+    expect(await hint(page)).toContain('Waiting for Kepler to confirm your relay site.');
+    await fixture(page, 78);
+    expect(await hint(page)).toContain(`Supply ${touch ? '[Sell]' : '[S]'} at Outpost 4`);
+  });
+
+  test(`incoming rock warns before impact at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await ready(page, viewport.width < 500);
+    await fixture(page, 83);
+    await expect.poll(() => call(page, 'signal_smoke_impact_warning')).toBe(2);
+    await fixture(page, 84);
+    await expect.poll(() => call(page, 'signal_smoke_impact_warning')).toBe(0);
+    expect(await call(page, 'signal_smoke_impact_packets')).toBe(1);
+  });
+
+  test(`GULL-7 rescue returns to the route at ${viewport.width}px`, async ({ page }) => {
+    const touch = viewport.width < 500;
+    await page.setViewportSize(viewport);
+    await ready(page, touch);
+    await fixture(page, 79);
+    expect(await hint(page)).toContain(`marked rock 350 u, 90 deg left. Hold ${touch ? '[Mine]' : '[M]'}`);
+    await fixture(page, 80);
+    expect(await hint(page)).toContain('requires L3 laser');
+    await fixture(page, 82);
+    expect(await hint(page)).toContain('Another pilot has the call');
+    await fixture(page, 81);
+    expect(await hint(page)).toContain('GULL-7 inbound');
+  });
+
+  test(`relay siting and shuttle guidance at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await ready(page, viewport.width < 500);
+    await fixture(page, 67);
+    expect(await hint(page)).toMatch(/OUTSIDE GAP .*Gap signal [0-4]?\d%.*50%/);
+    await fixture(page, 69);
+    expect(await hint(page)).toContain('SITE BLOCKED :: Too close');
+    await fixture(page, 66);
+    const preview = await hint(page);
+    expect(preview).toMatch(/COVERS GAP .*Gap signal [5-9]\d%/);
+    expect(preview).toContain(viewport.width < 500 ? '[Lock]' : '[E]');
+    await fixture(page, 68);
+    expect(await hint(page)).toContain('GULL-7 inbound');
+    await fixture(page, 70);
+    expect(await hint(page)).toContain('GULL-7 cleared Blackglass. Wait for the Helios receipt.');
+    await fixture(page, 71);
+    expect(await hint(page)).toMatch(/Weak point \d+ u, 90 deg left/);
+  });
+
   test(`chosen work and story guide at ${viewport.width}px`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     await ready(page, viewport.width < 500);
@@ -243,7 +259,7 @@ for (const viewport of [{width: 1280, height: 720}, {width: 390, height: 844}]) 
     await ready(page, viewport.width < 500);
     const cases: [number, string][] = [
       [50, 'Mine rock into small fragments first'],
-      [51, 'Move closer // target center inside 150u'],
+      [51, 'Move closer // target center inside 130u'],
       [52, 'Tow slots full // deliver or release cargo'],
       [53, 'Target held by another tractor // find a loose target'],
       [54, 'Move closer // scaffold pickup 80u'],

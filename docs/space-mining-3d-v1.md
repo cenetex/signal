@@ -240,13 +240,6 @@ Use the existing Signal clarity grammar:
 
 ## Technical Architecture
 
-Companion visual studies:
-
-- `web/3d-render-prototype.html` sketches the v1 render language for a ship,
-  asteroid, and station using dependency-free WebGL2 meshes.
-- `web/gaussian-splat-prototype.html` is a stress test showing why splats should
-  be accents/effects rather than the only object representation.
-
 Recommended shape:
 
 1. Add a 3D render path beside the current 2D world draw path.

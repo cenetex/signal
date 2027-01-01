@@ -64,6 +64,7 @@ cell_point_t cell_triangle_world(const cell_node_t *triangle,
     if (!triangle || triangle->shape != CELL_SHAPE_TRIANGLE)
         return (cell_point_t){0.0f, 0.0f};
     cell_point_t host = cell_coord_world(triangle->coord, edge_length);
+    if (triangle->role == CELL_ROLE_CONTROL) return host;
     float angle = (float)cell_orientation_normalize(triangle->orientation) *
                   1.0471975511965976f;
     /* Hex apothem + one third of an equilateral triangle altitude. */
@@ -141,15 +142,27 @@ bool cell_nodes_join(const cell_node_t *a, const cell_node_t *b) {
     return false;
 }
 
-static bool cell_node_valid(const cell_node_t *node) {
+int cell_node_payload_capacity(const cell_graph_t *graph, const cell_node_t *node) {
+    if (!graph || !node || node->role == CELL_ROLE_FAB ||
+        node->role == CELL_ROLE_BERTH || node->role == CELL_ROLE_RELAY ||
+        (graph->kind == CELL_LAYOUT_TENDER && node->role != CELL_ROLE_CARGO))
+        return 0;
+    return cell_shape_payload_capacity((cell_shape_t)node->shape);
+}
+
+static bool cell_node_valid(const cell_graph_t *graph, const cell_node_t *node) {
     if (!node || node->identity == 0) return false;
     cell_shape_t shape = (cell_shape_t)node->shape;
     cell_role_t role = (cell_role_t)node->role;
     if (shape <= CELL_SHAPE_NONE || shape > CELL_SHAPE_REINFORCED_HEX)
         return false;
-    if (role <= CELL_ROLE_NONE || role > CELL_ROLE_BRACE) return false;
+    if (role <= CELL_ROLE_NONE || role > CELL_ROLE_RELAY) return false;
     if (node->payload_units >
-        (uint16_t)cell_shape_payload_capacity(shape)) return false;
+        (uint16_t)cell_node_payload_capacity(graph, node)) return false;
+    if (graph->kind == CELL_LAYOUT_TRIANGLE)
+        return graph->count == 1 && shape == CELL_SHAPE_TRIANGLE &&
+               role == CELL_ROLE_CONTROL && node->orientation == 0 &&
+               node->coord.q == 0 && node->coord.r == 0;
     if (shape == CELL_SHAPE_TRIANGLE) {
         if (node->orientation >= CELL_ORIENTATION_COUNT) return false;
         if (!cell_role_is_directional(role)) return false;
@@ -178,7 +191,7 @@ bool cell_graph_validate(const cell_graph_t *graph) {
     if (!graph || graph->version != CELL_GRAPH_VERSION || graph->count == 0 ||
         graph->count > CELL_GRAPH_MAX_NODES) return false;
     for (uint8_t i = 0; i < graph->count; i++) {
-        if (!cell_node_valid(&graph->nodes[i])) return false;
+        if (!cell_node_valid(graph, &graph->nodes[i])) return false;
         for (uint8_t j = 0; j < i; j++)
             if (cell_nodes_conflict(&graph->nodes[i], &graph->nodes[j]))
                 return false;
@@ -231,6 +244,54 @@ bool cell_graph_authored(cell_layout_kind_t kind, cell_graph_t *out) {
     authored_push(out, authored_node(kind, out->count, (q_), (r_), \
                                      (shape_), (role_), (orientation_)))
     switch (kind) {
+    case CELL_LAYOUT_TRIANGLE:
+        PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_CONTROL, 0);
+        break;
+    case CELL_LAYOUT_HAULER_2:
+        PUSH(0, 0, CELL_SHAPE_HEX, CELL_ROLE_CONTROL, 0);
+        PUSH(-1, 0, CELL_SHAPE_HEX, CELL_ROLE_CARGO, 0);
+        PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_TOW, 0);
+        PUSH(-1, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        for (int o = 2; o <= 4; o += 2) {
+            PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, o);
+            PUSH(-1, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, o);
+        }
+        break;
+    case CELL_LAYOUT_BUILDER:
+        PUSH(0, 0, CELL_SHAPE_HEX, CELL_ROLE_CONTROL, 0);
+        PUSH(0, -1, CELL_SHAPE_HEX, CELL_ROLE_CARGO, 0);
+        PUSH(-1, 1, CELL_SHAPE_HEX, CELL_ROLE_FAB, 0);
+        PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_TOW, 0);
+        PUSH(0, -1, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        PUSH(-1, 1, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        PUSH(0, -1, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, 5);
+        PUSH(-1, 1, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, 1);
+        PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, 3);
+        break;
+    case CELL_LAYOUT_TENDER:
+    case CELL_LAYOUT_HEAVY: {
+        static const cell_role_t support[] = {
+            CELL_ROLE_CONTROL, CELL_ROLE_CARGO, CELL_ROLE_BERTH,
+            CELL_ROLE_RELAY, CELL_ROLE_BERTH, CELL_ROLE_CARGO,
+        };
+        bool tender = kind == CELL_LAYOUT_TENDER;
+        PUSH(0, 0, CELL_SHAPE_REINFORCED_HEX,
+             tender ? CELL_ROLE_HUB : CELL_ROLE_CONTROL, 0);
+        for (int o = 0; o < CELL_ORIENTATION_COUNT; o++) {
+            cell_coord_t c = cell_coord_neighbor((cell_coord_t){0, 0}, o);
+            PUSH(c.q, c.r, CELL_SHAPE_HEX, tender ? support[o] : CELL_ROLE_CARGO, 0);
+        }
+        PUSH(1, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_TOW, 0);
+        PUSH(-1, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        PUSH(0, -1, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        PUSH(-1, 1, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
+        for (int o = 1; o < CELL_ORIENTATION_COUNT; o++) {
+            if (o == 3) continue;
+            cell_coord_t c = cell_coord_neighbor((cell_coord_t){0, 0}, o);
+            PUSH(c.q, c.r, CELL_SHAPE_TRIANGLE, CELL_ROLE_BRACE, o);
+        }
+        break;
+    }
     case CELL_LAYOUT_TUG:
         PUSH(0, 0, CELL_SHAPE_HEX, CELL_ROLE_CONTROL, 0);
         PUSH(0, 0, CELL_SHAPE_TRIANGLE, CELL_ROLE_ENGINE, 3);
@@ -343,12 +404,13 @@ void cell_graph_totals(const cell_graph_t *graph, cell_graph_totals_t *out) {
         cell_shape_t shape = (cell_shape_t)node->shape;
         cell_role_t role = (cell_role_t)node->role;
         out->struts += cell_shape_strut_cost(shape);
-        out->cargo_capacity += cell_shape_payload_capacity(shape);
+        out->cargo_capacity += cell_node_payload_capacity(graph, node);
         out->payload_units += node->payload_units;
         out->shell_mass += cell_shape_shell_mass(shape);
         out->payload_mass += (float)node->payload_units;
         if (cell_role_is_directional(role)) out->active_modules++;
-        if (role == CELL_ROLE_ENGINE) out->thrust_units += 1.0f;
+        if (role == CELL_ROLE_ENGINE || graph->kind == CELL_LAYOUT_TRIANGLE)
+            out->thrust_units += 1.0f;
     }
     out->total_mass = out->shell_mass + out->payload_mass;
 }

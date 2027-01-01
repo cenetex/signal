@@ -92,23 +92,8 @@ void step_ship_motion(ship_t *s, float dt, const world_t *w,
  * surface. Both player + NPC corridor pushback now share this. */
 #define SHIP_COLLISION_SKIN 1.5f
 
-/* Push a ship out of a station corridor's annular sector if it's
- * inside one. arc_delta is the canonical forward span from the geom
- * emitter (no shortest-arc normalization). Mutates `pos` and zeroes
- * the inward component of `vel`.
- *
- * Returns the inward velocity magnitude at impact (≥ 0). 0 means no
- * contact, > 0 is the speed at which the ship hit the wall — caller
- * uses it to decide damage / nav-replan / etc. */
-float resolve_ship_annular_pushback(ship_t *ship, vec2 center,
-                                    float ring_r, float angle_a, float arc_delta);
-
-/* Push a ship out of a circle obstacle (station core, module bodies)
- * if it's overlapping. Mutates `pos` and zeroes the inward `vel`.
- *
- * Returns inward speed at impact (≥ 0). Same contract as
- * resolve_ship_annular_pushback — caller layers role-specific
- * damage/replan on top. */
+/* Push out of a station obstacle and return the inward impact speed. */
+float resolve_ship_corridor_pushback(ship_t *ship, const geom_corridor_t *cor);
 float resolve_ship_circle_pushback(ship_t *ship, vec2 center, float radius);
 
 /* Resolve ship vs asteroid contact: push-out with skin gap, mass-equal

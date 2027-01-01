@@ -6,7 +6,6 @@
 #include "sokol_gl.h"
 
 /* Batched line drawing — call between begin/end_line_batch */
-static bool _line_batch_active = false;
 static float g_render_saturation = 1.0f;
 static float g_render_min_saturation = 0.0f;
 static render_saturation_sample_fn g_render_saturation_sample = 0;
@@ -75,12 +74,10 @@ void render_set_screen_space(float screen_w, float screen_h) {
 
 void begin_line_batch(void) {
     sgl_begin_lines();
-    _line_batch_active = true;
 }
 
 void end_line_batch(void) {
     sgl_end();
-    _line_batch_active = false;
 }
 
 void draw_segment_batched(vec2 start, vec2 end, float r, float g0, float b, float a) {

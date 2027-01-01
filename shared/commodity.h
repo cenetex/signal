@@ -30,6 +30,7 @@ float commodity_volume(commodity_t commodity);
 float station_buy_price(const station_t* station, commodity_t commodity);
 /* Station sells to player at this price (higher when understocked) */
 float station_sell_price(const station_t* station, commodity_t commodity);
+float station_sell_price_for_stock(const station_t *station, commodity_t commodity, float stock);
 /* Authoritative material stored directly in the station.  Production and
  * other consumers use this view so physically held pods can affect market
  * supply without being drained as if they were unpacked inventory. */

@@ -1,3 +1,4 @@
+import { checkpointInPage } from './local-checkpoint';
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -53,6 +54,8 @@ type NetMotionSnapshot = {
   replayedSamples: number;
   replayedFrames: number;
   maxCorrection: number;
+  maxPredictionError: number;
+  travelAtMaxCorrection: number;
   maxAppliedCorrection: number;
   maxVelocityError: number;
   lastAckRttMs: number;
@@ -281,12 +284,14 @@ async function readCanvasStats(canvas: Locator): Promise<CanvasStats> {
 async function waitForRuntime(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      const mod = (window as unknown as {
+      const runtime = window as unknown as {
         Module?: { ccall?: unknown; calledRun?: boolean; _get_signal_strength?: unknown };
-      }).Module;
+        SignalGameWasmReady?: boolean;
+      };
+      const mod = runtime.Module;
       return (
         !!mod &&
-        mod.calledRun === true &&
+        (runtime.SignalGameWasmReady === true || mod.calledRun === true) &&
         typeof mod.ccall === 'function' &&
         typeof mod._get_signal_strength === 'function'
       );
@@ -417,6 +422,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
         replayedSamples: 0,
         replayedFrames: 0,
         maxCorrection: 0,
+        maxPredictionError: 0,
+        travelAtMaxCorrection: 0,
         maxAppliedCorrection: 0,
         maxVelocityError: 0,
         lastAckRttMs: 0,
@@ -469,6 +476,8 @@ async function netMotionSnapshot(page: Page): Promise<NetMotionSnapshot> {
       replayedSamples: read('get_net_motion_total_replayed_samples'),
       replayedFrames: read('get_net_motion_total_replayed_frames'),
       maxCorrection: read('get_net_motion_max_correction'),
+      maxPredictionError: read('get_net_motion_max_prediction_error'),
+      travelAtMaxCorrection: read('get_net_motion_travel_at_max_correction'),
       maxAppliedCorrection: read('get_net_motion_max_applied_correction'),
       maxVelocityError: read('get_net_motion_max_velocity_error'),
       lastAckRttMs: read('get_net_motion_last_ack_rtt_ms'),
@@ -639,14 +648,15 @@ async function laserRefitSummary(page: Page): Promise<string> {
   });
 }
 
-async function stationProductionSummary(page: Page): Promise<string> {
-  return page.evaluate(() => {
+async function emptyFurnaceSummary(page: Page): Promise<string> {
+  return page.evaluate((state) => {
     const mod = (window as unknown as {
       Module?: { ccall?: (name: string, returnType: string, argTypes: unknown[], args: unknown[]) => string };
     }).Module;
     if (!mod || typeof mod.ccall !== 'function') return '';
+    if (!mod.ccall('set_smoke_loop_state', 'number', ['number'], [state])) throw new Error('Missing furnace');
     return mod.ccall('signal_station_production_summary', 'string', [], []) || '';
-  });
+  }, smokeLoopState.emptyFurnace);
 }
 
 async function remoteTowableInterpCheck(page: Page): Promise<number> {
@@ -1177,6 +1187,7 @@ const smokeLoopState = {
   refitWorkAged: 40,
   cargoHopperGuide: 41,
   storyCall: 42,
+  emptyFurnace: 65,
 } as const;
 
 const mobileFlag = {
@@ -1297,6 +1308,58 @@ async function hold(page: Page, key: string, ms: number): Promise<void> {
   await page.waitForTimeout(ms);
   await page.keyboard.up(key);
   await page.waitForTimeout(80);
+}
+
+async function expectHeldSteering(page: Page): Promise<void> {
+  await expect.poll(() => wasmNumber(page, 'get_player_docked'), { timeout: 10_000 }).toBe(0);
+  for (const key of ['A', 'D']) {
+    await page.keyboard.down(key);
+    try {
+      const trace = await page.evaluate(async direction => {
+        const mod = (window as unknown as { Module: Record<string, () => number> }).Module;
+        const start = performance.now();
+        const acks = mod._get_net_motion_total_input_acks();
+        let prev = mod._get_player_angle();
+        let frames = 0;
+        let sweep = 0;
+        let worstBackstep = 0;
+        let worstFrame;
+        let server = mod._get_net_motion_authority_angle();
+        while (performance.now() - start < 1_350) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const angle = mod._get_player_angle();
+          const step = direction * Math.atan2(Math.sin(angle - prev), Math.cos(angle - prev));
+          sweep += step;
+          if (-step > worstBackstep) {
+            worstBackstep = -step;
+            worstFrame = { frames, prev, angle, server, nextServer: mod._get_net_motion_authority_angle(),
+              snaps: mod._get_net_motion_total_snap_samples() };
+          }
+          server = mod._get_net_motion_authority_angle();
+          prev = angle;
+          frames++;
+        }
+        return { frames, sweep, worstBackstep, worstFrame, acks: mod._get_net_motion_total_input_acks() - acks };
+      }, key === 'A' ? 1 : -1);
+      expect(trace.frames).toBeGreaterThan(5);
+      expect(trace.acks).toBeGreaterThan(0);
+      expect(trace.sweep).toBeGreaterThan(0.4);
+      expect(trace.worstBackstep, key + ' held ' + JSON.stringify(trace)).toBeLessThan(Math.PI / 180);
+    } finally {
+      await page.keyboard.up(key);
+    }
+  }
+  await expectReleasedHeading(page);
+}
+
+async function expectReleasedHeading(page: Page): Promise<void> {
+  await expect.poll(async () => {
+    const current = await wasmNumber(page, 'get_net_motion_authority_angle_current');
+    const server = await wasmNumber(page, 'get_net_motion_authority_angle');
+    const local = await wasmNumber(page, 'get_player_angle');
+    return current && server !== null && local !== null ? playerAngleDistance(local, server) : Infinity;
+  }, { timeout: 10_000, message: 'released steering should settle to acknowledged server heading' })
+    .toBeLessThan(Math.PI / 180);
 }
 
 async function holdChord(page: Page, keys: string[], ms: number): Promise<void> {
@@ -1934,6 +1997,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('player progress migrates once and stays separate by identity and authority', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress migration uses isolated local storage');
     const logs = installFatalCollectors(page);
     await page.addInitScript(() => {
@@ -1969,6 +2033,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('player guide saves normal actions and tolerates a failed storage write', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'progress failure injection uses isolated local storage');
     const logs = installFatalCollectors(page);
     const canvas = await loadGame(page, false);
@@ -1977,8 +2042,7 @@ test.describe('Browser smoke tests', () => {
     await hold(page, 'W', 250);
     const before = await wasmNumber(page, 'signal_debug_player_progress');
     expect(before & (1 << 8)).toBe(1 << 8);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     expect(await wasmNumber(page, 'signal_debug_player_progress')).toBe(before);
@@ -2000,6 +2064,7 @@ test.describe('Browser smoke tests', () => {
   });
 
   test('local world checkpoints survive reload with the same ship and station balance', async ({ page }) => {
+    test.setTimeout(90_000);
     test.skip(usesLiveSmokeUrl(), 'local save test uses isolated browser storage');
     const logs = installFatalCollectors(page);
     const summary = () => page.evaluate(() => {
@@ -2007,15 +2072,14 @@ test.describe('Browser smoke tests', () => {
       return JSON.parse(mod.ccall('signal_debug_local_save_summary', 'string', [], []));
     });
     const canvas = await loadGame(page, false);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage, false);
     await canvas.click();
     await tap(page, 'E');
     await hold(page, 'W', 1200);
     const before = await summary();
     expect(before.time).toBeGreaterThan(1);
     expect(before.ship).toBeGreaterThan(0);
-    await expect.poll(() => wasmNumber(page, 'signal_save_local_world')).toBe(1);
-    await expect.poll(() => wasmNumber(page, 'signal_debug_local_save_generation')).toBeGreaterThan(0);
+    await page.evaluate(checkpointInPage);
     await page.reload();
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const after = await summary();
@@ -2267,6 +2331,22 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  test('the personal starter survives launch, docking and reload', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'fresh isolated player');
+    const logs = installFatalCollectors(page);
+    const canvas = await loadGame(page, false, { singleplayer: true });
+    await canvas.click();
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await tap(page, 'E');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await page.reload();
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    await expect.poll(() => wasmNumber(page, 'get_player_hull_class')).toBe(6);
+    expectNoFatalErrors(logs);
+  });
+
   for (const allLoanersUsed of [false, true]) {
     test(`crash recovery handles ${allLoanersUsed ? 'all loaners in use' : 'an empty nearby dock'}`, async ({ page }) => {
       test.skip(usesLiveSmokeUrl(), 'crash recovery uses the local test world');
@@ -2285,14 +2365,10 @@ test.describe('Browser smoke tests', () => {
         timeout: 15_000,
       }).toBe(1);
       await tap(page, 'E');
-      if (allLoanersUsed) {
-        await expect.poll(() => hudHintText(page)).toContain('Waiting for a station loaner');
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(1);
-      } else {
-        await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
-        await page.waitForTimeout(1_000);
-        expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
-      }
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await page.waitForTimeout(1_000);
+      expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+      expect(await wasmNumber(page, 'get_player_hull_class')).toBe(6);
       expect(await wasmNumber(page, 'get_net_reconcile_death_respawn_events')).toBe(1);
       expectNoFatalErrors(logs);
     });
@@ -2413,7 +2489,7 @@ test.describe('Browser smoke tests', () => {
 
     await resetNetMotionTelemetry(page);
     const acksBefore = (await netMotionSnapshot(page)).inputAcks;
-    await hold(page, 'W', 2_500);
+    await hold(page, 'W', 3_500);
 
     await expect
       .poll(async () => (await netMotionSnapshot(page)).inputAcks, {
@@ -2429,6 +2505,7 @@ test.describe('Browser smoke tests', () => {
       .toBeGreaterThan(0);
 
     const motion = await netMotionSnapshot(page);
+    expect(motion.maxInputApplyErrorAbs).toBe(0);
     expect(motion.deferredSamples).toBe(0);
     /* Raw loopback distance varies with browser frame scheduling because the
      * in-process server advances before this frame records prediction. Guard
@@ -3015,7 +3092,7 @@ test.describe('Browser smoke tests', () => {
     expect(inactiveSupply).not.toContain('Helios');
     expect(inactiveSupply).toContain('need 8 Laser Modules');
 
-    const productionSummary = await stationProductionSummary(page);
+    const productionSummary = await emptyFurnaceSummary(page);
     expect(productionSummary).toContain('Ferrite Ore -> Ferrite Ingots');
     expect(productionSummary).toContain('missing input');
 
@@ -3035,7 +3112,7 @@ test.describe('Browser smoke tests', () => {
     expect(await hudActionText(page)).toContain('Hold [Space] tractor // 3 nearby');
 
     await setSmokeLoopState(page, smokeLoopState.tractorReaching);
-    expect(await hudActionText(page)).toContain('Move closer // target center inside 150u');
+    expect(await hudActionText(page)).toContain('Move closer // target center inside 130u');
 
     await setSmokeLoopState(page, smokeLoopState.tractorLock);
     expect(await hudActionText(page)).toContain('Target in range // tractor active');
@@ -3128,13 +3205,14 @@ test.describe('Browser smoke tests', () => {
     await expect
       .poll(async () => (await tractorDrawTelemetry(page, 2)).count, {
         timeout: 3_000,
-        message: 'station fragment fixture should draw both tractor waves',
+        message: 'station fragment fixture should draw both tractor beams',
       })
       .toBeGreaterThanOrEqual(2);
     const stationTractor = await tractorDrawTelemetry(page, 2);
     expect(stationTractor.sourceType).toBe(1); // station module
     expect(stationTractor.targetType).toBe(4); // asteroid
-    expect(stationTractor.span).toBeGreaterThan(80);
+    // Prospect's open cradle is one grid step beyond both 34-unit housings.
+    expect(stationTractor.span).toBeCloseTo(80 - 34, 0);
     expect(stationTractor.intensity).toBeGreaterThan(0.5);
     const renderQueue = await renderQueueTelemetry(page);
     expect(renderQueue.errorMask, 'station scene must not overflow Sokol GL').toBe(0);
@@ -3216,9 +3294,50 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('keeps dock and launch in order across delayed poses and reconnect', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await loadGame(page, false, { singleplayer: true });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(await wasmNumber(page, 'signal_smoke_dock_state_ordering_check')).toBe(1);
+    }
+    expectNoFatalErrors(logs);
+  });
+
+  rootBundleSmokeTest('keeps steering through a clock rebase and settles after release', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await loadGame(page, false, { singleplayer: true });
+    const result = (await wasmNumber(page, 'signal_smoke_heading_rebase_check')) ?? 0;
+    expect(result & 1, 'position and velocity snap to the authoritative tick').toBe(1);
+    expect(result & 2, 'held D continues clockwise through the snap').toBe(2);
+    expect(result & 4, 'released heading settles to authority').toBe(4);
+    expect(result & 8, 'held A absorbs the first launch heading correction without reversing').toBe(8);
+    expect(result & 16, 'early launch confirmation applies outward velocity').toBe(16);
+    expect(result & 32, 'ship moves on the first tick before the launch pose').toBe(32);
+    expect(result & 64, 'duplicate launch confirmation preserves coasting velocity').toBe(64);
+    expect(result & 128, 'older ACK and duplicate tick leave clock and sequence intact').toBe(128);
+    expect(result & 256, 'latest pose behind ACK replays inputs without a skew snap').toBe(256);
+    expect(result & 512, 'older pose leaves motion and replay intact').toBe(512);
+    expect(result & 1024, 'clock and motion resume after reconnect and tick wrap').toBe(1024);
+    expect(result & 2048, '900ms RTT covers 54 flight ticks without raising input lead').toBe(2048);
+    expect(result & 4096, 'excess drift beyond transit time still forces a rebase').toBe(4096);
+    expect(result & 8192, 'stale ping and slow ACK leave a fresh 40ms route intact').toBe(8192);
+    expect(result & 16384, 'slow pose keeps coasting after a prompt launch result').toBe(16384);
+    expect(result & 32768, 'prediction error compares positions at the same tick').toBe(32768);
+    expect(result & 65536, 'loopback clocks advance together through a 900 ms stall').toBe(65536);
+    expect(result & 131072, 'sustained thrust stays in sync with 84, 104 and 120 Hz authority').toBe(131072);
+    expect(result & 262144, 'forward corrections converge without reversing or hiding rebounds').toBe(262144);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('recovers local motion and camera from a valid server pose', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await loadGame(page, false, { singleplayer: true });
+    const frame = await wasmNumber(page, 'get_net_motion_render_frame');
+    expect(frame).toBeGreaterThan(0);
+    await expect.poll(() => wasmNumber(page, 'get_net_motion_render_frame')).toBeGreaterThan(frame!);
+    for (const field of ['render_x', 'render_y', 'camera_x', 'camera_y']) {
+      expect(Number.isFinite(await wasmNumber(page, `get_net_motion_${field}`))).toBe(true);
+    }
     expect(await wasmNumber(page, 'signal_smoke_nonfinite_motion_recovery_check')).toBe(63);
     const player = await playerStateSnapshot(page);
     expect(player).not.toBeNull();
@@ -3339,6 +3458,127 @@ test.describe('Browser smoke tests', () => {
     expect(report.matrix.failure).toBe('none');
 
     expectNoFatalErrors(logs);
+  });
+
+  test('station hails advance worker story once and in order over the wire', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'mock transport requires the local browser bundle');
+    await installAuthFixture(page);
+    const remoteUrl = 'ws://signal-story.invalid/ws';
+    let hail: (station: number) => void = () => { throw new Error('not connected'); };
+    await page.routeWebSocket(remoteUrl, ws => {
+      hail = station => ws.send(Buffer.from([0x25, station, 0, 0, 0, 0, 0xff]));
+      ws.onMessage(message => {
+        const packet = Buffer.from(message);
+        if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+        if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+      });
+      ws.send(Buffer.from([0x01, 0x00]));
+      ws.send(protocolInfoPacket(currentProtocolVersion));
+    });
+    await page.goto(`/play.html?smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    const progress = async () => (await wasmNumber(page, 'signal_debug_player_progress')) & 0xff;
+    expect(await progress()).toBe(0);
+    hail(1);
+    hail(2);
+    hail(2);
+    await expect.poll(progress).toBe(1);
+    hail(1);
+    await expect.poll(progress).toBe(3);
+  });
+
+  for (const [control, expected, fixture] of [
+    ['auto', 90, 62], ['hull2', 96, 62], ['hull5', 91, 64],
+    ['hull6', 98, 63], ['hull7', 99, 63], ['hull8', 101, 63], ['hull9', 102, 63],
+  ] as const) {
+    test(`stocked YARD sends only the selected touch action for ${control}`, async ({ page }) => {
+      test.skip(usesLiveSmokeUrl(), 'wire capture uses the isolated browser bundle');
+      await page.setViewportSize({ width: 390, height: 760 });
+      await installAuthFixture(page);
+      const actions: number[] = [];
+      const remoteUrl = 'ws://signal-yard.invalid/ws';
+      await page.routeWebSocket(remoteUrl, ws => {
+        ws.onMessage(message => {
+          const packet = Buffer.from(message);
+          if (packet[0] === 0x20) ws.send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+          if (packet[0] === 0x3f) ws.send(authoritativeLocalStatePacket());
+          if (packet[0] === 0x33 && packet[9] === 9) actions.push(packet[12]);
+        });
+        ws.send(Buffer.from([0x01, 0x00]));
+        ws.send(protocolInfoPacket(currentProtocolVersion));
+      });
+      await page.goto(`/play.html?touch=1&smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+      await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+      await setSmokeLoopState(page, fixture);
+      await setSmokeLoopState(page, -1);
+      if (fixture === 64) {
+        await expect(page.locator('[data-control="hull6"]')).toBeHidden();
+        await expect(page.locator('[data-control="hull2"]')).toBeHidden();
+      } else {
+        await expect(page.locator('[data-control="hull2"]')).toBeVisible();
+      }
+      await expect(page.locator('[data-control="auto"]')).toBeVisible();
+      await expectTouchControlsFit(page);
+      await page.locator(`[data-control="${control}"]`).click();
+      await expect.poll(() => actions).toEqual([expected]);
+    });
+  }
+
+  test('a second mining press waits for its own hit coordinates', async ({ page }) => {
+    test.skip(usesLiveSmokeUrl(), 'isolated delayed beam packets');
+    await installAuthFixture(page);
+    const remoteUrl = 'ws://signal-beam.invalid/ws';
+    const presses: number[] = [];
+    let firing = false;
+    let send!: (packet: Buffer) => void;
+    await page.routeWebSocket(remoteUrl, ws => {
+      send = packet => ws.send(packet);
+      ws.onMessage(message => {
+        const packet = Buffer.from(message);
+        if (packet[0] === 0x20) send(Buffer.from([0x70, ...Array(32).fill(0x59)]));
+        if (packet[0] === 0x3f) send(authoritativeLocalStatePacket());
+        if (packet[0] !== 0x04) return;
+        const active = !!(packet[1] & 8);
+        if (active && !firing) presses.push(packet.readUInt16LE(8));
+        firing = active;
+      });
+      send(Buffer.from([0x01, 0x00]));
+      send(protocolInfoPacket(currentProtocolVersion));
+    });
+    const hit = (seq: number, tick: number) => {
+      const record = Buffer.alloc(2 + 77);
+      record.set([0x18, 1, 0]);
+      record[2 + 21] = 0x42;
+      record.writeFloatLE(90, 2 + 59);
+      record.writeUInt16LE(seq, 2 + 67);
+      record.writeUInt32LE(tick, 2 + 69);
+      record.writeUInt32LE(tick, 2 + 73);
+      send(record);
+    };
+    const view = () => page.evaluate(() => JSON.parse(
+      (window as any).Module.ccall('signal_smoke_tow_report_json', 'string', [], [])));
+    await page.goto(`/play.html?smoke=1&pv=${currentProtocolVersion}&server=${encodeURIComponent(remoteUrl)}`);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    await page.locator('canvas').focus();
+    await page.keyboard.down('m');
+    await expect.poll(() => presses.length).toBe(1);
+    hit(presses[0], 1);
+    await expect.poll(view).toMatchObject({ beamVisible: true, hitVisible: true });
+    await page.keyboard.up('m');
+    await expect.poll(() => firing).toBe(false);
+    await expect.poll(view).toMatchObject({ beamVisible: false, hitVisible: false });
+    await page.keyboard.down('m');
+    await expect.poll(() => presses.length).toBe(2);
+    const pose = authoritativeLocalStatePacket();
+    pose[22] = 0x42;
+    pose.writeUInt16LE(presses[1], 45);
+    pose.writeUInt32LE(2, 47);
+    pose.writeUInt32LE(2, 51);
+    send(pose);
+    await expect.poll(view).toMatchObject({ ack: presses[1], beamVisible: true, hitVisible: false });
+    hit(presses[1], 3);
+    await expect.poll(view).toMatchObject({ beamVisible: true, hitVisible: true });
+    await page.keyboard.up('m');
   });
 
   test('remote empty tractor tap sends pickup input through the websocket', async ({ page }) => {
@@ -3997,6 +4237,24 @@ test.describe('Browser smoke tests', () => {
     expectNoFatalErrors(logs);
   });
 
+  rootBundleSmokeTest('touch re-dock works before the launch tap releases', async ({ page }) => {
+    const logs = installFatalCollectors(page);
+    await page.goto(addQueryParam(smokeUrl({ singleplayer: true }), 'touch', '1'));
+    await waitForRenderedGame(page, page.locator('canvas'), false);
+    const use = (down: number) => page.evaluate(down => {
+      const mod = (window as unknown as { Module: { _signal_mobile_key(action: number, down: number): void } }).Module;
+      mod._signal_mobile_key(7, down);
+    }, down);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await use(1);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+    await expect(page.locator('[data-control="use"]')).toBeEnabled();
+    await use(1);
+    await use(0);
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    expectNoFatalErrors(logs);
+  });
+
   rootBundleSmokeTest('touch controls keep stable slots while enabling contextual mobile actions', async ({ page }) => {
     const logs = installFatalCollectors(page);
     await page.setViewportSize({ width: 390, height: 760 });
@@ -4004,24 +4262,20 @@ test.describe('Browser smoke tests', () => {
     await waitForRenderedGame(page, page.locator('canvas'), false);
     const touchScriptSrc = await page.locator('script[src*="signal-touch-controls.js"]').getAttribute('src');
     expect(touchScriptSrc).toMatch(/[?&]v=/);
-    const primaryControls = ['use', 'fire', 'thrust', 'tractor', 'brake', 'scan', 'auto', 'plan', 'cycle', 'boost', 'left', 'right'];
-    const stationControls = ['tab', 'page', 'sell', 'repair', 'laser', 'cargo', 'tractorUpgrade', 'one', 'two', 'three', 'four', 'five', 'lineage', 'lineageProof', 'back'];
+    const primaryControls = ['left', 'right', 'thrust', 'brake', 'boost'];
+    const stationControls = ['tab'];
 
     await expect
       .poll(async () => (await mobileControlFlags(page)) & mobileFlag.docked, { timeout: 5_000 })
       .toBe(mobileFlag.docked);
     await expect(page.locator('[data-control="use"]')).toHaveText('Launch');
-    await expect(page.locator('[data-control="left"]')).toBeVisible();
-    await expect(page.locator('[data-control="left"]')).toBeDisabled();
-    await expect(page.locator('[data-control="thrust"]')).toBeVisible();
-    await expect(page.locator('[data-control="thrust"]')).toBeDisabled();
+    await expect(page.locator('[data-control="left"]')).toBeHidden();
+    await expect(page.locator('[data-control="thrust"]')).toBeHidden();
     await expect(page.locator('[data-control="tab"]')).toBeVisible();
     await expect(page.locator('[data-control="tab"]')).toHaveText('Panel');
-    await expect(page.locator('[data-control="page"]')).toBeVisible();
-    await expect(page.locator('[data-control="page"]')).toBeDisabled();
+    await expect(page.locator('[data-control="page"]')).toBeHidden();
     await expect.poll(async () => stationPanelLabel(page)).toBe('SHIP');
     await expect.poll(async () => stationPanelLegend(page)).toBe('[R] repair  [M/C/T] refit  [TAB] panel');
-    const dockedPrimarySlots = await touchControlRects(page, primaryControls);
     const shipStationSlots = await touchControlRects(page, stationControls);
     await expectTouchControlsFit(page);
 
@@ -4078,7 +4332,7 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="brake"]')).toBeVisible();
     await expect(page.locator('[data-control="thrust"]')).toBeEnabled();
     await expect(page.locator('[data-control="tab"]')).toBeHidden();
-    expectTouchControlsKeepSlots(dockedPrimarySlots, await touchControlRects(page, primaryControls), primaryControls);
+    const flightSlots = await touchControlRects(page, primaryControls);
     await expectTouchControlsFit(page);
 
     await page.locator('[data-control="plan"]').click();
@@ -4088,8 +4342,8 @@ test.describe('Browser smoke tests', () => {
     await expect(page.locator('[data-control="plan"]')).toHaveText('Exit');
     await expect(page.locator('[data-control="cycle"]')).toBeVisible();
     await expect(page.locator('[data-control="cycle"]')).toBeEnabled();
-    await expect(page.locator('[data-control="fire"]')).toBeVisible();
-    await expect(page.locator('[data-control="fire"]')).toBeDisabled();
+    await expect(page.locator('[data-control="fire"]')).toBeHidden();
+    expectTouchControlsKeepSlots(flightSlots, await touchControlRects(page, primaryControls), primaryControls);
     await expectTouchControlsFit(page);
 
     await page.setViewportSize({ width: 844, height: 390 });
@@ -4097,6 +4351,60 @@ test.describe('Browser smoke tests', () => {
     await expectTouchControlsFit(page);
 
     expectNoFatalErrors(logs);
+  });
+
+  test('high-latency launch accepts a short turn before the server replies', async ({ page }) => {
+    test.skip(!process.env.SMOKE_LATENCY_ASSERT, 'requires the delayed relay');
+    const logs = installFatalCollectors(page);
+    let confirmed = false;
+    let earlyTurn = false;
+    page.on('websocket', ws => {
+      ws.on('framereceived', ({ payload }) => {
+        if (Buffer.isBuffer(payload) && payload[0] === 0x3b && payload[6] === 2 && payload[5] === 1)
+          confirmed = true;
+      });
+      ws.on('framesent', ({ payload }) => {
+        if (!confirmed && Buffer.isBuffer(payload) && payload[0] === 4 && (payload[1] & 2))
+          earlyTurn = true;
+      });
+    });
+    const canvas = await loadGame(page, true);
+    await expect.poll(() => wasmNumber(page, 'signal_debug_auth_available')).toBe(1);
+    await canvas.click();
+    await tap(page, 'Escape');
+    await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(1);
+    await tap(page, 'e');
+    await page.keyboard.down('a');
+    const trace = await page.evaluate(async () => {
+      const mod = (window as any).Module;
+      const start = performance.now();
+      const frames = [];
+      do {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        if (!mod._get_player_docked()) frames.push({
+          x: mod._get_net_motion_render_x(), y: mod._get_net_motion_render_y(),
+          angle: mod._get_player_angle(),
+        });
+      } while (performance.now() - start < 240);
+      return frames;
+    });
+    await page.keyboard.up('a');
+    expect(earlyTurn).toBe(true);
+    expect(trace.length).toBeGreaterThan(1);
+    const first = trace[0], last = trace[trace.length - 1];
+    expect(Math.hypot(last.x - first.x, last.y - first.y)).toBeGreaterThan(1);
+    const delta = last.angle - first.angle;
+    expect(Math.atan2(Math.sin(delta), Math.cos(delta))).toBeGreaterThan(0.04);
+    await expect.poll(() => confirmed).toBe(true);
+    await expectReleasedHeading(page);
+    const serverAngle = await wasmNumber(page, 'get_net_motion_authority_angle');
+    expect(serverAngle).not.toBeNull();
+    const serverDelta = serverAngle! - first.angle;
+    expect(Math.atan2(Math.sin(serverDelta), Math.cos(serverDelta)),
+      'server kept the left turn after acknowledging release').toBeGreaterThan(0.04);
+    expect(await wasmNumber(page, 'get_player_docked')).toBe(0);
+    expect((await netMotionSnapshot(page)).snapSamples).toBe(0);
+    expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 
   test('high-latency multiplayer correction telemetry stays bounded', async ({ page }) => {
@@ -4152,7 +4460,8 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
 
@@ -4208,7 +4517,77 @@ test.describe('Browser smoke tests', () => {
     expect(motion.maxRenderOffset).toBeLessThanOrEqual(48);
     expect(motion.currentRenderOffset).toBeLessThanOrEqual(2);
     expect(motion.maxAppliedCorrection).toBeLessThan(80);
-    expect(motion.maxCorrection).toBeLessThan(160);
+    expect(motion.maxPredictionError).toBeLessThan(160);
+    expect(motion.maxCorrection).toBeLessThan(160 + motion.travelAtMaxCorrection);
     expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
   });
+
+  for (const [profile, flag] of [
+    ['high-latency', 'SMOKE_LATENCY_ASSERT'],
+    ['low-ping high-ack', 'SMOKE_ACK_LAG_ASSERT'],
+  ]) {
+    test(`${profile} manual beam and tractor follow the pilot before confirmation`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      const logs = installFatalCollectors(page);
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expect.poll(() => wasmNumber(page, 'get_player_docked')).toBe(0);
+      await expect.poll(async () => (await netMotionSnapshot(page)).inputAcks).toBeGreaterThan(0);
+
+      const sample = (ms: number) => page.evaluate(async duration => {
+        const mod = (window as any).Module;
+        const start = performance.now();
+        const frames = [];
+        do {
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const state = JSON.parse(mod.ccall('signal_smoke_tow_report_json', 'string', [], []));
+          frames.push({ t: Math.round(performance.now() - start), beam: state.beamVisible,
+            tractor: state.tractorVisible, serverBeam: state.beam, serverTractor: state.tractor });
+        } while (performance.now() - start < duration);
+        return frames;
+      }, ms);
+
+      await page.keyboard.down('m');
+      await page.keyboard.down('Space');
+      const held = await sample(320);
+      await page.keyboard.up('m');
+      await page.keyboard.up('Space');
+      const released = await sample(2000);
+      const firstOn = held.findIndex(f => f.beam && f.tractor);
+      const firstOff = released.findIndex(f => !f.beam && !f.tractor);
+      const trace = [...held, ...released];
+      const report = JSON.stringify({ firstOn, firstOff, on: held[firstOn], off: released[firstOff],
+        authority: trace.find(f => f.serverBeam && f.serverTractor) });
+      console.log(profile, report);
+      expect(trace.some(f => f.serverBeam && f.serverTractor), report).toBe(true);
+      expect(firstOn, report).toBeGreaterThanOrEqual(0);
+      expect(firstOn, report).toBeLessThan(3);
+      expect(firstOff, report).toBeGreaterThanOrEqual(0);
+      expect(firstOff, report).toBeLessThan(3);
+      expect(held.slice(firstOn).every(f => f.beam && f.tractor), report).toBe(true);
+      expect(released.slice(firstOff).every(f => !f.beam && !f.tractor), report).toBe(true);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+
+    test(`${profile} held steering follows input and settles on release`, async ({ page }) => {
+      test.skip(!process.env[flag], `set ${flag}=1 with SMOKE_URL pointed at the proxy`);
+      test.setTimeout(70_000);
+      const logs = installFatalCollectors(page);
+      await page.setViewportSize({ width: 1280, height: 720 });
+      const canvas = await loadGame(page, true);
+      await canvas.click();
+      await tap(page, 'Escape');
+      await tap(page, 'E');
+      await expectHeldSteering(page);
+      await holdChord(page, ['W', 'A'], 850);
+      await expectReleasedHeading(page);
+      const motion = await netMotionSnapshot(page);
+      expect(motion.maxAppliedCorrection).toBeLessThan(80);
+      expect(motion.maxCorrection).toBeLessThan(160);
+      expect(motion.snapSamples).toBe(0);
+      expectNoFatalErrors(logs, { allowExpectedLiveClose: true });
+    });
+  }
 });

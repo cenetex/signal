@@ -4,6 +4,7 @@ on:
   # Intentionally unfiltered. The classify job is the single source of truth
   # for path-aware work, so a new path can never suppress the required check.
   pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,7 @@ env:
 jobs:
   classify:
     name: Classify changed paths
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       policy: ${{ steps.paths.outputs.policy }}
@@ -99,8 +101,7 @@ jobs:
           python3 scripts/test_check_deployment_inputs.py
           python3 scripts/check_fly_config.py
           python3 scripts/test_check_fly_config.py
-          python3 scripts/check_soak_automation.py
-          python3 scripts/test_check_soak_automation.py
+          make soak-automation
           python3 scripts/check_doc_freshness.py
           python3 scripts/test_check_doc_freshness.py
           bash scripts/check_vendor_drift.sh
@@ -110,29 +111,47 @@ jobs:
           python3 scripts/test_export_rati_receipt.py
 
   native:
-    name: Linux native, sanitizer, and static gates
+    name: Linux ${{ matrix.suite }}
     needs: classify
     if: needs.classify.outputs.native == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native, sanitizer]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
       - name: Install native dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
-      - name: Run native and policy gates
+          if [[ "${{ matrix.suite }}" == sanitizer ]] && command -v cmake && command -v ninja; then
+            exit 0
+          fi
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
+          packages=(cmake ninja-build)
+          if [[ "${{ matrix.suite }}" == native ]]; then
+            packages+=(clang cppcheck libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev)
+          fi
+          sudo apt-get install -y "${packages[@]}"
+      - name: Run sanitizer tests
+        if: matrix.suite == 'sanitizer'
+        # Spread long simulation and persistence cases over the same 16
+        # buckets as nightly Valgrind, on this one hosted runner.
+        run: make test-san TEST_SHARDS=16
+      - name: Run native and static analysis gates
+        if: matrix.suite == 'native'
         run: |
           make build-server
           make test
-          make test-san
           make memzero-codegen
-          make cargo-trust-audit banned-apis deterministic-libm doc-freshness soak-automation vendor-drift
-          make cppcheck
+          mkdir -p "$RUNNER_TEMP/cppcheck"
+          make cppcheck CPPCHECK="cppcheck -j$(nproc) --cppcheck-build-dir=$RUNNER_TEMP/cppcheck"
 
+  # Soak, tools and platform builds always accompany native. Let the
+  # sanitizer request a runner before those five jobs join the queue.
   soak:
     name: Functional soak
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.soak == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -140,7 +159,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install native dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Run functional soak suite
         run: make test-soak TEST_FAILURE_LOG_DIR=test-results/soak
@@ -162,7 +181,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install fuzz toolchain
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build clang
       - name: Replay corpus and fuzz all receipt/handoff modes
         run: make fuzz-receipts FUZZ_TIME=120 FUZZ_TIMEOUT=10
@@ -285,7 +304,7 @@ jobs:
 
   cross_platform:
     name: ${{ matrix.name }} client and server
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.cross_platform == 'true'
     strategy:
       fail-fast: false
@@ -304,7 +323,7 @@ jobs:
       - name: Install Linux client dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Configure release targets
         run: cmake -S . -B build-compile -DCMAKE_BUILD_TYPE=Release -DBUILD_TOOLS=OFF -DGIT_HASH=${{ github.sha }}
@@ -313,7 +332,7 @@ jobs:
 
   tools:
     name: Standalone tool builds and tests
-    needs: classify
+    needs: [classify, policy]
     if: needs.classify.outputs.tools == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -321,7 +340,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install toolchain
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get -o Dir::Etc::SourceList=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::SourceParts=- update
           sudo apt-get install -y cmake ninja-build libasound2-dev libx11-dev libxi-dev libxcursor-dev libgl-dev libssl-dev
       - name: Compile maintained Signal tools
         run: |
@@ -342,7 +361,7 @@ jobs:
             2> test-results/first-outpost/route.log
           python3 scripts/check_release_restart.py \
             --server build-tools/signal_server \
-            --output "$RUNNER_TEMP/signal-server-restart" --protocol 8
+            --output "$RUNNER_TEMP/signal-server-restart" --protocol 9
           cp "$RUNNER_TEMP/signal-server-restart/restart-report.json" \
             test-results/first-outpost/
       - name: Upload First Outpost evidence
@@ -437,8 +456,8 @@ jobs:
       scenario_set: fast
 
   ci-required:
-    name: ci-required
-    if: always()
+    name: ${{ github.event.pull_request.draft && 'Draft (awaiting review)' || 'ci-required' }}
+    if: always() && github.event.pull_request.draft != true
     needs:
       - classify
       - policy
@@ -452,7 +471,7 @@ jobs:
       - tools
       - programs
       - deployment
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     env:
       CI_RESULT_CLASSIFY: ${{ needs.classify.result }}
       CI_RESULT_POLICY: ${{ needs.policy.result }}
@@ -478,6 +497,14 @@ jobs:
       CI_SELECTED_PROGRAMS: ${{ needs.classify.outputs.programs }}
       CI_SELECTED_DEPLOYMENT: ${{ needs.classify.outputs.deployment }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Read the checked gate at the workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init -q
+          git -c credential.helper='!gh auth git-credential' fetch --quiet --depth=1 --no-tags \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD -- .github/ci-paths.json scripts/classify_ci_paths.py scripts/check_ci_required.py
       - name: Require every selected lane
         run: python3 scripts/check_ci_required.py

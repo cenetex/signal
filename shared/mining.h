@@ -90,7 +90,12 @@ static inline const char *mining_grade_label(mining_grade_t g) {
  * batch, station market/contracts, manifest). Progression reads rarer
  * → warmer: white → cyan → violet → gold → bright gold. Kept with the
  * grade definition + label + multiplier so UI code doesn't need to pull
- * in world-rendering headers just to tint grade text. */
+ * in world-rendering headers just to tint grade text.
+ *
+ * This is also the source of the shared RATi rarity ramp (steps 0-4 here
+ * are --rati-tier-0..4 in CosyWorld and Moth). Step 5, Mythic, is
+ * #ff9ce6 (255, 156, 230); Signal has no grade for it. Keep all three
+ * games in sync when a value here changes. */
 static inline void mining_grade_rgb(mining_grade_t grade,
                                     uint8_t *r, uint8_t *g, uint8_t *b) {
     switch (grade) {

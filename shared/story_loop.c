@@ -29,9 +29,14 @@ worker_story_beat_t worker_story_beat(const worker_story_state_t *story)
         return WORKER_STORY_THRESHOLD;
     if (!story_has(story, WORKER_STORY_BLACKGLASS_HAILED))
         return WORKER_STORY_ORDEAL;
-    if (!story_has(story, WORKER_STORY_OUTPOST_PLACED))
+    /* A missing site changes the next instruction, never earned progress.
+     * Once the route is proven the pilot can go home even after an outage. */
+    bool check_site = story->survey_received && !story_has(story, WORKER_STORY_ROUTE_PROVEN);
+    if (!story_has(story, WORKER_STORY_OUTPOST_PLACED) ||
+        (check_site && story->live_site == CORRIDOR_NO_SITE))
         return WORKER_STORY_APPROACH;
-    if (!story_has(story, WORKER_STORY_OUTPOST_ACTIVE))
+    if (!story_has(story, WORKER_STORY_OUTPOST_ACTIVE) ||
+        (check_site && story->live_site != CORRIDOR_ONLINE))
         return WORKER_STORY_REWARD;
     if (!story_has(story, WORKER_STORY_ROUTE_PROVEN))
         return WORKER_STORY_ROAD_BACK;
@@ -75,6 +80,20 @@ bool worker_story_mark_outpost_active(worker_story_state_t *story)
 {
     if (worker_story_beat(story) != WORKER_STORY_REWARD) return false;
     return story_set(story, WORKER_STORY_OUTPOST_ACTIVE);
+}
+
+bool worker_story_survey(worker_story_state_t *story, bool in_lane, uint8_t site)
+{
+    if (!story || site > CORRIDOR_ONLINE) return false;
+    uint16_t flags = story->flags;
+    worker_story_beat_t before = worker_story_beat(story);
+    story->survey_received = true;
+    story->live_site = site;
+    if (site != CORRIDOR_ONLINE) story->watched_crossing = false;
+    if (in_lane) worker_story_mark_signal_gap(story);
+    if (site != CORRIDOR_NO_SITE) worker_story_mark_outpost_placed(story);
+    if (site == CORRIDOR_ONLINE) worker_story_mark_outpost_active(story);
+    return story->flags != flags || worker_story_beat(story) != before;
 }
 
 bool worker_story_mark_delivery(worker_story_state_t *story)
@@ -122,7 +141,7 @@ bool worker_story_directive(const worker_story_state_t *story,
     case WORKER_STORY_ORDEAL:
         snprintf(label, label_size, "STORY // THE ORDEAL");
         snprintf(message, message_size,
-                 "Find Blackglass in the gap. Hail [H] and choose what your work means.");
+                 "Fly within docking range of Blackglass. Hail [H].");
         return true;
     case WORKER_STORY_APPROACH:
         snprintf(label, label_size, "STORY // APPROACH");
@@ -137,7 +156,7 @@ bool worker_story_directive(const worker_story_state_t *story,
     case WORKER_STORY_ROAD_BACK:
         snprintf(label, label_size, "STORY // ROAD BACK");
         snprintf(message, message_size,
-                 "Carry one paid delivery through the new corridor. Let the route prove itself.");
+                 "Listen for GULL-7 or tow Kepler frames through the gap to Helios.");
         return true;
     case WORKER_STORY_RETURN:
         snprintf(label, label_size, "STORY // RETURN");
@@ -158,15 +177,15 @@ const char *worker_story_transition_line(worker_story_beat_t completed_beat)
     case WORKER_STORY_MENTOR:
         return "KEPLER // Plan is clean. Cross the weak-signal gap and read the route yourself.";
     case WORKER_STORY_THRESHOLD:
-        return "KRX-472 // Signal fading. Blackglass is the only light ahead.";
+        return "KRX-472 // I can see the lights of Blackglass. Try the dock frequency.";
     case WORKER_STORY_ORDEAL:
-        return "BLACKGLASS // Cargo sells now. A relay earns trust later. Your call.";
+        return "BLACKGLASS // We buy frames here. Fix that route and Helios gets them first.";
     case WORKER_STORY_APPROACH:
         return "KEPLER // Good placement. Bring frames and wake the relay.";
     case WORKER_STORY_REWARD:
-        return "GULL-7 // I see your light. Taking the corridor now.";
+        return "HELIOS // Relay online. GULL-7 can fetch spare frames from Kepler.";
     case WORKER_STORY_ROAD_BACK:
-        return "GULL-7 // Corridor runs clean. Prospect should hear who built it.";
+        return "HELIOS // Frames received through your relay. Take the news to Prospect.";
     case WORKER_STORY_RETURN:
         return "PROSPECT // KRX-472 checked in. Dock is open, route-builder.";
     case WORKER_STORY_COMPLETE:

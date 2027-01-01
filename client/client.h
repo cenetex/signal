@@ -18,9 +18,13 @@
 #include "economy.h"
 #include "asteroid.h"
 #include "game_sim.h"
+#include "impact_feedback.h"
+
+void client_play_bump(const ship_bump_t *bump);
 #include "local_server.h"
 #include "net.h"
 #include "net_latency.h"
+#include "net_turn.h"
 #include "episode.h"
 #include "story_loop.h"
 #include "hud_attention.h"
@@ -143,6 +147,13 @@ bool station_production_summary(char *out, size_t out_size);
 bool station_credit_perception_summary(char *out, size_t out_size);
 bool station_remembered_work_summary(char *out, size_t out_size);
 void station_panel_sample_current(input_intent_t *intent);
+enum { YARD_HULL_COUNT = 10, YARD_KIT_COUNT = 9 };
+typedef struct {
+    sapp_keycode key;
+    hull_class_t hull;
+} yard_hull_t;
+extern const yard_hull_t yard_hulls[YARD_HULL_COUNT];
+int station_yard_kits(const station_t *st, module_type_t kits[YARD_KIT_COUNT]);
 const char *module_consequence_label(module_type_t type);
 
 enum {
@@ -252,6 +263,8 @@ void trade_page_range(const trade_row_t *rows, int row_count,
 typedef struct {
     bool key_down[KEY_COUNT];
     bool key_pressed[KEY_COUNT];
+    bool mobile_auto_pressed;
+    int mobile_station_top;
     float tractor_press_time;  /* client monotonic time when Space was pressed */
     bool tractor_press_active;
     bool tractor_press_had_tow; /* a short press releases only an existing tow */
@@ -265,15 +278,24 @@ typedef struct {
     float accumulator;
 } runtime_state_t;
 
-#define NET_REPLAY_FRAME_CAP 512
 #define NET_ACTION_QUEUE_CAP 8
 #define NET_INPUT_TIMING_CAP 128
 
 typedef struct {
+    float turn, thrust;
+    int mining_target_hint;
+    bool mine, tractor_hold, boost, reverse_thrust;
+} replay_movement_t;
+
+typedef struct {
     uint32_t tick;
     uint16_t input_seq;
+    uint16_t input_age;
     float dt;
-    input_intent_t intent;
+    float boost_hold_timer;
+    replay_movement_t intent;
+    vec2 position_before;
+    vec2 velocity_before;
 } input_replay_frame_t;
 
 typedef struct {
@@ -358,13 +380,7 @@ typedef struct {
     /* Hit vignette: red border pulse on the local player's HUD when they
      * take damage. Set on SIM_EVENT_DAMAGE, decays each frame. */
     float damage_flash_timer;
-    /* Directional hit indicator. dir_x/dir_y is a unit vector in WORLD
-     * space pointing from the ship toward the source of the most
-     * recent damage event. Renderer projects it onto the screen edge.
-     * timer counts down from ~1.5 s. (0,0) = no source / unknown. */
-    float damage_dir_x;
-    float damage_dir_y;
-    float damage_dir_timer;
+    impact_feedback_t impact;
     /* PvP kill-feed: short text shown at top-center for ~3 s when
      * SIM_EVENT_NPC_KILL fires (eventually also when a remote player
      * dies). Text + remaining lifetime; 0 = empty. */
@@ -481,12 +497,15 @@ typedef struct {
     bool net_input_have_last;
     uint8_t net_last_sent_flags;
     uint16_t net_last_sent_mining_target;
+    uint16_t net_pending_beam_seq;
     uint16_t net_input_seq;
     uint16_t net_last_server_ack;
     uint32_t net_last_server_tick;
     float net_last_server_tick_time;
     bool net_input_tick_protocol;
     bool net_local_state_ready;
+    bool net_launch_pose_pending;
+    float net_launch_heading;
     float net_last_ack_rtt;
     float net_last_ping_raw_rtt;
     float net_last_ping_rtt;
@@ -524,10 +543,14 @@ typedef struct {
     uint8_t net_handoff_last_status;
     uint8_t net_handoff_last_reason;
     net_input_timing_t net_input_timing[NET_INPUT_TIMING_CAP];
+    net_turn_t net_turn;
     uint32_t net_prediction_tick;
     bool net_prediction_tick_valid;
+    uint16_t net_replay_input_seq;
+    uint16_t net_replay_input_age;
     uint16_t net_replay_start;
     uint16_t net_replay_count;
+    uint16_t net_replay_applied;
     input_replay_frame_t net_replay[NET_REPLAY_FRAME_CAP];
     station_view_t station_view;
     uint8_t history_filter;
@@ -755,10 +778,19 @@ typedef struct {
         uint32_t deferred_samples;
         uint32_t replayed_samples;
         uint32_t replayed_frames;
+        float authority_angle;
+        uint16_t authority_angle_seq;
+        uint16_t turn_release_seq;
         float max_correction_run;
+        float max_prediction_error;
+        float travel_at_max_correction;
         float max_applied_correction_run;
         float max_velocity_error_run;
         float max_render_offset_run;
+        uint32_t render_frame;
+        vec2 render_pos;
+        vec2 render_forward;
+        vec2 render_camera;
         float max_ack_rtt_run;
         uint32_t total_player_batches;
         uint32_t total_samples;
@@ -812,6 +844,7 @@ typedef struct {
     struct {
         NetPlayerState prev[NET_MAX_PLAYERS];
         NetPlayerState curr[NET_MAX_PLAYERS];
+        float elapsed[NET_MAX_PLAYERS];
         float t;
         float interval;
     } player_interp;
@@ -842,8 +875,8 @@ bool client_local_public_actor_id(public_actor_id_t *out);
 #define HUD_MARGIN 28.0f
 #define HUD_TOP_PANEL_WIDTH 332.0f
 #define HUD_TOP_PANEL_HEIGHT 78.0f
-#define HUD_TOP_PANEL_COMPACT_WIDTH 252.0f
-#define HUD_TOP_PANEL_COMPACT_HEIGHT 64.0f
+#define HUD_TOP_PANEL_COMPACT_WIDTH 336.0f
+#define HUD_TOP_PANEL_COMPACT_HEIGHT 82.0f
 #define HUD_BOTTOM_PANEL_HEIGHT 32.0f
 #define HUD_BOTTOM_PANEL_WIDTH 560.0f
 #define HUD_BOTTOM_PANEL_COMPACT_WIDTH 344.0f
@@ -966,6 +999,7 @@ const station_t* current_station_ptr(void);
 const station_t* nearby_station_ptr(void);
 int nearest_station_index(vec2 pos);
 const station_t* navigation_station_ptr(void);
+bool client_furnace_status(int station, int module, char *out, size_t cap);
 float client_station_stock_amount(const station_t *station,
                                   commodity_t commodity);
 

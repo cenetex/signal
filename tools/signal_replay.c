@@ -3513,13 +3513,21 @@ static bool sr_run_provenance_script(const sr_config_t *config,
             return false;
         }
 
+        int yard = sp->current_station;
+        sp->input.launch = true;
+        world_sim_step(w, SIM_DT);
+        sr_accumulate_events(w, counts, event_hash);
+        sp->input.launch = false;
+        if (sp->docked || sp->ship->towed_pod_count != start_towed_pods + 1 ||
+            counts->sell_events != sell_before) return false;
+
         int hopper_idx = station_find_hopper_for(
-            &w->stations[sp->current_station], COMMODITY_FRAME);
+            &w->stations[yard], COMMODITY_FRAME);
         if (hopper_idx < 0) return false;
         w->cargo_pods[pod_idx].pos = module_world_pos_ring(
-            &w->stations[sp->current_station],
-            w->stations[sp->current_station].modules[hopper_idx].ring,
-            w->stations[sp->current_station].modules[hopper_idx].slot);
+            &w->stations[yard],
+            w->stations[yard].modules[hopper_idx].ring,
+            w->stations[yard].modules[hopper_idx].slot);
         w->cargo_pods[pod_idx].vel = v2(0.0f, 0.0f);
         world_sim_step(w, SIM_DT);
         sr_accumulate_events(w, counts, event_hash);

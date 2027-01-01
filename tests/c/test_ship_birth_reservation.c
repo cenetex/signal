@@ -161,6 +161,38 @@ TEST(test_ship_birth_reservation_blocks_furnace_smelting) {
     ASSERT(fragment->smelt_progress > 0.0f);
 }
 
+TEST(test_unattended_fragment_survives_tow_and_furnace_handoff) {
+    WORLD_DECL;
+    world_reset(&w);
+    ASSERT(test_set_station_finished_units(
+        &w.stations[0], COMMODITY_FRAME, 1));
+    ASSERT(test_anchor_station_legacy_cargo(&w, 0));
+    memset(w.asteroids, 0, sizeof(w.asteroids));
+    memset(w.ship_birth_assemblies, 0, sizeof(w.ship_birth_assemblies));
+    ASSERT(world_npc_ship_slot_activate(&w, 0));
+    w.npc_ships[0].active = true;
+    npc_clear_towed_fragment(&w.npc_ships[0]);
+
+    vec2 midpoint;
+    ASSERT(birth_test_ferrite_smelt_midpoint(&w.stations[0], &midpoint));
+    asteroid_t *fragment = birth_test_fragment(
+        &w, 17, COMMODITY_FERRITE_ORE, midpoint, 0x64);
+    fragment->age = FRACTURE_CHILD_CLEANUP_AGE + 1.0f;
+    ASSERT(world_asteroid_set_npc_tractor(&w, 17, 0));
+    sim_step_asteroid_dynamics(&w, 0.0f);
+    ASSERT(fragment->active);
+
+    step_furnace_smelting(&w, SIM_DT);
+    ASSERT(!asteroid_has_tractor(fragment));
+    ASSERT(fragment->smelt_progress > 0.0f);
+    sim_step_asteroid_dynamics(&w, 0.0f);
+    ASSERT(fragment->active);
+
+    fragment->smelt_progress = 0.0f;
+    sim_step_asteroid_dynamics(&w, 0.0f);
+    ASSERT(!fragment->active);
+}
+
 TEST(test_ship_birth_reservation_blocks_fracture_child_cleanup) {
     WORLD_DECL;
     world_reset(&w);
@@ -211,6 +243,7 @@ void register_ship_birth_reservation_tests(void) {
     RUN(test_ship_birth_reservation_uses_exact_fragment_identity);
     RUN(test_ship_birth_reservation_rejects_new_player_and_npc_tows);
     RUN(test_ship_birth_reservation_blocks_furnace_smelting);
+    RUN(test_unattended_fragment_survives_tow_and_furnace_handoff);
     RUN(test_ship_birth_reservation_blocks_fracture_child_cleanup);
     RUN(test_ship_birth_reservation_blocks_signal_space_despawn);
 }

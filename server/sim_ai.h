@@ -43,6 +43,7 @@ typedef struct {
 
 void step_npc_ships(world_t *w, float dt);
 void generate_npc_distress_contracts(world_t *w, float dt);
+void corridor_on_fracture(world_t *w, int idx, int pilot);
 void frontier_virtual_pilots_set(world_t *w, int count);
 bool frontier_director_step_with_decision(world_t *w,
                                           float dt,

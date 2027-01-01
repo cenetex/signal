@@ -333,6 +333,7 @@ static bool local_server_loopback_send(const uint8_t *data, int len, void *user)
                 ls->active = false;
                 break;
             }
+            if (!ls->save) (void)player_issue_triangle(&LS_WORLD(ls), sp);
             player_seed_credits(sp, &LS_WORLD(ls));
         }
         break;
@@ -498,6 +499,8 @@ static void local_server_emit_events(local_server_t *ls, int player_slot) {
         ebuf, &LS_WORLD(ls).events);
     if (elen > NET_EVENT_V2_HEADER_SIZE)
         local_server_send_to_client(ebuf, elen);
+    int bump_len = serialize_owner_bump_v2(ebuf, &LS_WORLD(ls), player_slot);
+    if (bump_len > 0) local_server_send_to_client(ebuf, bump_len);
 }
 
 static void local_server_emit_pending_action_results(local_server_t *ls,
@@ -682,8 +685,18 @@ static void local_server_emit_frame(local_server_t *ls, int player_slot) {
     /* Default loopback: mirror the dedicated server's broadcast cadences
      * so packet work is bounded and singleplayer exercises the same
      * prediction/dead-reckoning path as multiplayer. */
-    if ((tick % LOCAL_SERVER_PLAYER_TICKS) == 0u)
+    if ((tick % LOCAL_SERVER_PLAYER_TICKS) == 0u) {
         local_server_emit_player_snapshots(ls, player_slot);
+        /* The shared batch excludes the pilot. Bound collision drift even
+         * when a held control only generates lightweight acknowledgements. */
+        server_player_t *sp = &LS_WORLD(ls).players[player_slot];
+        if (!sp->docked && sp->replication && !sp->replication->force_authoritative_resync &&
+            (!sp->replication->input_ack_state_valid ||
+             sp->replication->input_ack_state_tick != tick)) {
+            (void)server_emit_authoritative_player_state_snapshot(
+                sp, (uint8_t)player_slot, tick, local_server_send_packet, NULL);
+        }
+    }
     if ((tick % LOCAL_SERVER_WORLD_TICKS) == 0u)
         local_server_emit_world_snapshots(ls, player_slot, false);
     if (ls->private_snapshot_dirty ||

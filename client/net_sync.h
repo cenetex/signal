@@ -28,10 +28,8 @@ void on_player_leave(uint8_t player_id);
  *
  * The server remains authoritative for docked/undocked state, launch
  * acceptance, position/velocity outside the replayable window, large tick
- * skew, damage/cargo/economy state, beams/scans/tractor visuals, and every
- * one-shot action result. When the server reports a docked state, an
- * accepted launch, an initial local state, or a correction too far ahead of
- * replay, the client accepts that baseline and resets or prunes prediction.
+ * skew, damage/cargo/economy state, hits, and every one-shot action result.
+ * Until a signed launch resolves, docked snapshots update its rollback pose.
  *
  * Reconnects and local slot changes start a new input stream: pending actions,
  * input sequence/ack tracking, replay frames, tick anchors, action queues, and
@@ -41,10 +39,20 @@ void on_player_leave(uint8_t player_id);
 bool net_local_prediction_enabled(void);
 float net_prediction_control_rtt_sec(void);
 float net_prediction_latency_blend(void);
+void net_step_local_render_offset(float dt, float ahead);
 void net_replay_reset(void);
 void net_replay_record_prediction(const input_intent_t *intent, float dt);
 uint32_t net_estimated_server_tick_now(uint32_t server_tick);
+void net_observe_direct_tick(uint32_t tick);
 void net_observe_server_tick(uint32_t server_tick);
+void net_advance_docked_clock(void);
+float net_prediction_frame_time(float frame_dt, bool loopback);
+void net_predict_launch(uint16_t action_id);
+bool net_launch_unconfirmed(void);
+void net_finish_launch(uint16_t action_id, uint8_t action, bool accepted);
+void net_expire_launch(void);
+void net_note_dock_transition(uint32_t server_tick);
+void net_frame_camera_on_undock(const server_player_t *sp);
 void net_anchor_prediction_tick(uint32_t server_tick, bool clear_replay);
 void net_observe_transport_latency_sample(float rtt_ms,
                                           float server_turnaround_ms,
@@ -53,6 +61,7 @@ void net_observe_transport_latency_sample(float rtt_ms,
 void net_adopt_local_tow_prediction(float dt);
 int net_smoke_local_tow_replay_stability_check(void);
 void net_advance_asteroid_interpolation(float dt);
+void net_advance_player_interpolation(float dt);
 void net_advance_npc_interpolation(float dt);
 void net_advance_scaffold_interpolation(float dt);
 void net_advance_cargo_pod_interpolation(float dt);
@@ -67,9 +76,9 @@ bool net_remote_cargo_pod_presentation(
 
 /* Apply server-authoritative world state. */
 void reset_remote_dynamic_sync(void);
-void apply_remote_asteroids(const NetAsteroidState* asteroids, int count);
+void apply_remote_asteroids(const NetAsteroidState* asteroids, int count, uint32_t tick);
 void apply_remote_asteroid_motion(const NetAsteroidMotionState* asteroids,
-                                  int count);
+                                  int count, uint32_t tick);
 void apply_remote_asteroid_state_q(const NetAsteroidStateQ* asteroids,
                                    int count);
 void apply_remote_npcs(const NetNpcState* npcs, int count);
@@ -179,6 +188,7 @@ int get_local_asteroid_motion_class_samples(int motion_class);
 int local_asteroid_motion_within_thresholds(void);
 
 /* Get interpolated remote player states for rendering. */
+NetPlayerState net_get_interpolated_player(int slot);
 const NetPlayerState* net_get_interpolated_players(void);
 
 #endif /* NET_SYNC_H */

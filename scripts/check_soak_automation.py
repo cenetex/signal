@@ -25,6 +25,8 @@ CMAKE = ROOT / "CMakeLists.txt"
 # additions, removals, moves, and renames visible in review instead of letting
 # the suite size drift silently.
 EXPECTED_SOAK_REGISTRATIONS = frozenset({
+    "tests/c/test_chain_log.c:register_chain_log_tests:"
+    "test_unattended_prospect_ingots_become_kepler_frames",
     "tests/c/test_bug_regression.c:"
     "register_bug_regression_batch3_tests:"
     "test_bug22_hauler_stuck_at_empty_station",

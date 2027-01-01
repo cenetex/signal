@@ -7,16 +7,26 @@
 <meta name="description" content="Permissionless RATi mining. Play Signal, mine RATi-grade asteroids, bridge to Solana. No signup, no custody.">
 <meta property="og:title" content="Mine RATi — Signal">
 <meta property="og:description" content="Permissionless RATi mining for any agent. Founding stations: Prospect, Kepler, Helios.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23080706'/><polygon points='16,6 21,22 11,22' fill='none' stroke='%2380ffd5' stroke-width='2'/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23070911'/><polygon points='16,6 21,22 11,22' fill='none' stroke='%2380ffd5' stroke-width='2'/></svg>">
 <style>
 :root {
   color-scheme: dark;
-  --bg-0: #080706; --bg-1: #110f0d; --bg-2: #1a1510;
-  --panel: rgba(18,17,14,0.82);
-  --ink: #f5efdf; --muted: #cfc3ad; --faint: #8e846f;
-  --line: rgba(245,239,223,0.10);
-  --gold: #f1b566; --signal: #80ffd5;
-  --green: #4f9f6f; --red: #b05050;
+  /* RATi tokens (RATi palette and style guide). Page names below point at these. */
+  --rati-void: #070911;  --rati-night: #101119;  --rati-surface: #181b22;
+  --rati-raised: #252632; --rati-edge: #55505c;  --rati-line: #f1e8d51a;
+  --rati-ink: #f1e8d5;   --rati-muted: #b9b6bc;  --rati-faint: #8e846f;
+  --rati-gold: #dfc38d;  --rati-focus: #e8cf97;  --rati-flare: #ffd56d;
+  --rati-mint: #80ffd5;  --rati-ready: #82ffb4;  --rati-info: #82c8ff;
+  --rati-warning: #ffb43c; --rati-danger: #ff8f84; --rati-critical: #ff3c32;
+  --rati-hearth: #f6b96a;
+  --rati-tier-0: #c8dce6; --rati-tier-1: #8cdcff; --rati-tier-2: #be82ff;
+  --rati-tier-3: #ffc85a; --rati-tier-4: #fff082; --rati-tier-5: #ff9ce6;
+  --bg-0: var(--rati-void); --bg-1: var(--rati-night); --bg-2: var(--rati-night);
+  --panel: rgba(24,27,34,0.82); /* --rati-surface */
+  --ink: var(--rati-ink); --muted: var(--rati-muted); --faint: var(--rati-faint);
+  --line: var(--rati-line);
+  --gold: #f1b566; --signal: var(--rati-mint);
+  --green: #4f9f6f; --red: var(--rati-danger);
   font-family: "IBM Plex Sans Condensed","Arial Narrow",sans-serif;
   background: var(--bg-0); color: var(--ink);
 }

@@ -433,7 +433,9 @@ int signal_intelligence_choose_hail_station_with_reason(
     if (sp->docked) {
         int station_idx = sp->current_station;
         bool valid = station_idx >= 0 && station_idx < MAX_STATIONS &&
-            station_is_active(&w->stations[station_idx]);
+            (station_is_active(&w->stations[station_idx]) ||
+             (station_idx == SIGNAL_FREEPORT_STATION_INDEX &&
+              station_provides_docking(&w->stations[station_idx])));
         signal_intelligence_finish_hail_reason(
             reason, sp, valid ? station_idx : -1, valid ? 1 : 0,
             valid ? 1.0f : 0.0f, 1u);
@@ -442,7 +444,9 @@ int signal_intelligence_choose_hail_station_with_reason(
 
     if (sp->in_dock_range && sp->nearby_station >= 0 &&
         sp->nearby_station < MAX_STATIONS &&
-        station_is_active(&w->stations[sp->nearby_station])) {
+        (station_is_active(&w->stations[sp->nearby_station]) ||
+         (sp->nearby_station == SIGNAL_FREEPORT_STATION_INDEX &&
+          station_provides_docking(&w->stations[sp->nearby_station])))) {
         signal_intelligence_finish_hail_reason(
             reason, sp, sp->nearby_station, 1, 1.0f, 2u);
         return sp->nearby_station;

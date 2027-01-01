@@ -544,6 +544,20 @@ void begin_module_construction(world_t *w, station_t *st, int station_idx, modul
 /* MODULE_BUILD_TIME_SEC lives in shared/module_schema.h so UI / tests
  * see the same constant without having to import a server header. */
 
+static bool builder_in_range(const world_t *w, const station_t *st,
+                             const station_module_t *module) {
+    vec2 pos = module_world_pos_ring(st, module->ring, module->slot);
+    float reach = hull_def_for_class(HULL_CLASS_BUILDER)->tractor_range;
+    for (int i = 0; i < MAX_PLAYERS; ++i) {
+        const server_player_t *sp = &w->players[i];
+        if (!server_player_is_gameplay_ready(sp) || sp->docked ||
+            sp->ship->hull_class != HULL_CLASS_BUILDER ||
+            !isfinite(sp->ship->hull) || sp->ship->hull <= 0.0f) continue;
+        if (v2_dist_sq(sp->ship->pos, pos) <= reach * reach) return true;
+    }
+    return false;
+}
+
 void step_module_activation(world_t *w, float dt) {
     step_station_cargo_pod_tractors(w, 0.0f);
     for (int s = 0; s < MAX_STATIONS; s++) {
@@ -592,7 +606,8 @@ void step_module_activation(world_t *w, float dt) {
             station_module_t *m = &st->modules[i];
             if (module_build_state(m) != MODULE_BUILD_BUILDING) continue;
             /* Internal: build_progress in [1.0, 2.0] is the timer phase. */
-            m->build_progress += dt / MODULE_BUILD_TIME_SEC;
+            float rate = builder_in_range(w, st, m) ? 2.0f : 1.0f;
+            m->build_progress += rate * dt / MODULE_BUILD_TIME_SEC;
             if (m->build_progress >= 2.0f) {
                 m->scaffold = false;
                 m->build_progress = 1.0f;

@@ -43,7 +43,7 @@
  *
  *   [X]   Undocked → self-destruct (hold 1s; single-press no longer
  *         triggers).
- *   [O]   Any → toggle mining autopilot (signal-gated).
+ *   [O]   YARD → cargo drone. Else toggle mining autopilot (signal-gated).
  *   [V]   Undocked (strong signal) → hold to talk (pilot mic to NAV-7).
  *   [P] [ ] ]   Music controls (any context).
  *   [Shift]     Undocked → boost.
@@ -84,6 +84,7 @@ static float action_predict_window_sec(void) {
 
 void clear_input_state(void) {
     memset(g.input.key_down, 0, sizeof(g.input.key_down));
+    g.input.mobile_auto_pressed = false;
     memset(g.input.key_pressed, 0, sizeof(g.input.key_pressed));
     g.input.tractor_press_time = 0.0f;
     g.input.tractor_press_active = false;
@@ -94,6 +95,7 @@ void clear_input_state(void) {
 }
 
 void consume_pressed_input(void) {
+    g.input.mobile_auto_pressed = false;
     memset(g.input.key_pressed, 0, sizeof(g.input.key_pressed));
 }
 
@@ -515,34 +517,24 @@ static void sample_station_tab(void) {
 void station_panel_input_yard(input_intent_t *intent) {
     if (!LOCAL_PLAYER.docked || g.station_view != STATION_VIEW_YARD) return;
     const station_t *st = current_station_ptr();
-    static const struct {
-        sapp_keycode key;
-        hull_class_t hull;
-    } ship_keys[] = {
-        { SAPP_KEYCODE_U, HULL_CLASS_DRONE_TRACTOR },
-        { SAPP_KEYCODE_I, HULL_CLASS_DRONE_LASER },
-        { SAPP_KEYCODE_O, HULL_CLASS_DRONE_CARGO },
-        { SAPP_KEYCODE_Z, HULL_CLASS_NPC_MINER },
-        { SAPP_KEYCODE_X, HULL_CLASS_HAULER },
-        { SAPP_KEYCODE_V, HULL_CLASS_MINER },
-    };
-    for (size_t i = 0; i < sizeof(ship_keys) / sizeof(ship_keys[0]); i++) {
-        if (!is_key_pressed(ship_keys[i].key)) continue;
-        if (!station_shipyard_can_commission_hull_local(st, ship_keys[i].hull)) {
+    for (size_t i = 0; i < YARD_HULL_COUNT; i++) {
+        if (!is_key_pressed(yard_hulls[i].key)) continue;
+        if (!ship_hull_can_upgrade(LOCAL_PLAYER.ship->hull_class, yard_hulls[i].hull)) {
+            set_notice("Commission the next hull grade first.");
+        } else if (st && st->pending_ship_build_count >= 4) {
+            set_notice("Shipyard queue full.");
+        } else if (!station_shipyard_can_commission_hull_local(st, yard_hulls[i].hull)) {
             set_notice("Ship commission needs yard stock or hopper-staged pods.");
         } else {
             intent->commission_ship = true;
-            intent->commission_hull_class = ship_keys[i].hull;
-            set_notice("Commissioned %s.", ship_loadout_name(ship_keys[i].hull));
+            intent->commission_hull_class = yard_hulls[i].hull;
         }
         return;
     }
-    int shown = 0;
-    for (int t = 0; t < MODULE_COUNT && shown < 9; t++) {
-        module_type_t kit = (module_type_t)t;
-        if (module_kind(kit) == MODULE_KIND_NONE) continue;
-        if (!station_can_order_scaffold(st, kit)) continue;
-        if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit)) continue;
+    module_type_t kits[YARD_KIT_COUNT];
+    int count = station_yard_kits(st, kits);
+    for (int shown = 0; shown < count; shown++) {
+        module_type_t kit = kits[shown];
         if (is_key_pressed(SAPP_KEYCODE_1 + shown)) {
             if (st->pending_scaffold_count >= 4) {
                 set_notice("Shipyard queue full.");
@@ -552,11 +544,9 @@ void station_panel_input_yard(input_intent_t *intent) {
             } else {
                 intent->buy_scaffold_kit = true;
                 intent->scaffold_kit_module = kit;
-                set_notice("Ordered %s scaffold.", module_type_name(kit));
             }
             return;
         }
-        shown++;
     }
 }
 
@@ -981,8 +971,7 @@ static void plan_mode_ghost_track(void) {
     for (int ring = 1; ring <= 1; ring++) { /* ghost starts with ring 1 only */
         int slots_n = STATION_RING_SLOTS[ring];
         for (int slot = 0; slot < slots_n; slot++) {
-            float angle = TWO_PI_F * (float)slot / (float)slots_n;
-            vec2 dir = v2(cosf(angle), sinf(angle));
+            vec2 dir = v2_norm(station_hex_offset(ring, slot));
             float d = v2_dot(fwd, dir);
             if (d > best_dot) { best_dot = d; best_ring = ring; best_slot = slot; }
         }
@@ -1049,22 +1038,22 @@ static void plan_mode_handle_cycle_type(input_intent_t *intent) {
     intent->release_tow = false;
 }
 
+const char *outpost_plan_problem(int slot) {
+    switch (slot) {
+    case OUTPOST_PLAN_TOO_CLOSE: return "Too close to an existing station.";
+    case OUTPOST_PLAN_NO_SIGNAL: return "No signal here.";
+    case OUTPOST_PLAN_TOO_DEEP: return "Too deep in station coverage. Move to the fringe.";
+    case OUTPOST_PLAN_FULL: return "No outpost slots available.";
+    default: return NULL;
+    }
+}
+
 /* Plan mode E in ghost preview mode: lock the outpost. */
 static void plan_mode_handle_ghost_lock(input_intent_t *intent) {
     vec2 pos = LOCAL_PLAYER.ship->pos;
-    bool too_close = false;
-    for (int s = 0; s < MAX_STATIONS; s++) {
-        const station_t *st = &g.world.stations[s];
-        if (!station_exists(st)) continue;
-        if (v2_dist_sq(st->pos, pos) < OUTPOST_MIN_DISTANCE * OUTPOST_MIN_DISTANCE) {
-            too_close = true; break;
-        }
-    }
-    float here_sig = signal_strength_at(&g.world, pos);
-    if (too_close) { set_notice("Too close to an existing station."); return; }
-    if (here_sig <= 0.0f) { set_notice("No signal here."); return; }
-    if (here_sig >= OUTPOST_MAX_SIGNAL) {
-        set_notice("Too deep in station coverage. Move to the fringe.");
+    const char *problem = outpost_plan_problem(outpost_plan_slot(&g.world, pos));
+    if (problem) {
+        set_notice("%s", problem);
         return;
     }
     /* Atomic create + first plan */
@@ -1188,6 +1177,9 @@ static void sample_b_enter_plan(void) {
         g.placement_target_station = -1;
         g.placement_target_ring = 1;
         g.placement_target_slot = 0;
+        /* Keep live coverage visible instead of masking it with a generic notice. */
+        if (g.onboarding.story_focus &&
+            worker_story_beat(&g.worker_story) == WORKER_STORY_APPROACH) return;
         set_notice("Ghost preview: %s ring %d slot %d. R changes type; E locks outpost; B exits.",
                    module_type_name((module_type_t)g.plan_type),
                    g.placement_target_ring, g.placement_target_slot);
@@ -1264,7 +1256,8 @@ static void sample_hail(input_intent_t *intent) {
  * the player's ship. Manual movement / mine input cancels it. Works
  * docked or undocked. */
 static void sample_autopilot(input_intent_t *intent) {
-    if (!is_key_pressed(SAPP_KEYCODE_O)) return;
+    bool yard = LOCAL_PLAYER.docked && g.station_view == STATION_VIEW_YARD;
+    if (!g.input.mobile_auto_pressed && (yard || !is_key_pressed(SAPP_KEYCODE_O))) return;
     if (LOCAL_PLAYER.autopilot_mode) {
         intent->toggle_autopilot = true; /* always allow turning off */
         return;
@@ -1326,7 +1319,19 @@ void submit_input(const input_intent_t *intent, float dt) {
      * server-authoritative while the client still sends inputs normally. */
     if (net_local_prediction_enabled() && !LOCAL_PLAYER.docked) {
         net_replay_record_prediction(intent, dt);
+        ship_t *ship = LOCAL_PLAYER.ship;
+        float before = ship->angle;
         world_sim_step_player_only(&g.world, g.local_player_slot, dt);
+        /* Consume only forward prediction. Reconciliation may replay the
+         * same contact many times without replaying its sound or kick. */
+        client_play_bump(&g.world.bumps[g.local_player_slot]);
+        if (g.net_input_tick_protocol && !LOCAL_PLAYER.autopilot_mode &&
+            !intent->toggle_autopilot) {
+            ship->angle = net_turn_predict(&g.net_turn, g.net_input_seq,
+                intent->turn, before, ship->angle, ship_hull_def(ship)->turn_speed * dt);
+        } else {
+            net_turn_reset(&g.net_turn);
+        }
         net_adopt_local_tow_prediction(dt);
     }
 
@@ -1431,7 +1436,7 @@ void submit_input(const input_intent_t *intent, float dt) {
         else if (intent->buy_scaffold_kit && (uint8_t)intent->scaffold_kit_module < MODULE_COUNT)
             g.pending_net_action = NET_ACTION_BUY_SCAFFOLD_TYPED + (uint8_t)intent->scaffold_kit_module;
         else if (intent->commission_ship && (uint8_t)intent->commission_hull_class < HULL_CLASS_COUNT)
-            g.pending_net_action = NET_ACTION_COMMISSION_SHIP + (uint8_t)intent->commission_hull_class;
+            g.pending_net_action = net_commission_action(intent->commission_hull_class);
         else if (intent->buy_product && (uint8_t)intent->buy_commodity < COMMODITY_COUNT) {
             g.pending_net_action = NET_ACTION_BUY_PRODUCT + (uint8_t)intent->buy_commodity;
             g.pending_net_buy_grade = (uint8_t)intent->buy_grade;

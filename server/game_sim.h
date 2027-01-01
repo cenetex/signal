@@ -286,6 +286,7 @@ typedef struct {
 typedef struct {
     void *conn;
     uint64_t client_addr_key;
+    uint64_t resume_deadline_ms;
     bool client_addr_key_valid;
     uint64_t analytics_connected_ms;
     uint64_t analytics_last_activity_ms;
@@ -393,6 +394,9 @@ typedef struct {
     uint8_t input_ack_state_tractor_level;
     uint8_t input_ack_state_towed_count;
     uint16_t input_ack_state_towed_fragments[10];
+    uint8_t input_ack_state_towed_pod_count;
+    int16_t input_ack_state_towed_pods[10];
+    int16_t input_ack_state_towed_scaffold;
 } server_replication_t;
 
 typedef struct {
@@ -408,6 +412,7 @@ typedef struct {
     entity_ref_t ship_ref;
     ship_t *ship; /* non-owning view of the authoritative world.ships slot */
     input_intent_t input;
+    uint16_t sold_pod_generation[MAX_CARGO_PODS];
     float boost_hold_timer;    /* seconds SHIFT has been held — drives "takeoff" burst */
     int current_station;
     int nearby_station;
@@ -555,6 +560,9 @@ typedef struct {
 typedef struct {
     bool active;
     uint16_t shipment_id;
+    /* A runtime observation, never a payment authority. A server restart
+     * before delivery requires passing the fix again for story credit. */
+    bool corridor_crossed;
     uint8_t origin_station;
     uint8_t destination_station;
     uint8_t contract_index;
@@ -823,6 +831,21 @@ typedef struct {
     uint32_t tow_revision;
     uint32_t tow_revision_tick;
     uint16_t asteroid_generation[MAX_ASTEROIDS];
+    /* Transient story observations for ordinary non-contract frame tows.
+     * Never consulted by custody, pricing or settlement. */
+    struct {
+        uint16_t generation;
+        uint8_t pilot[32];
+        uint8_t manifest[32];
+    } corridor_tows[MAX_CARGO_PODS];
+    /* GULL-7 is the Helios freight pilot. This log follows the callsign
+     * across replacement hulls. Only the server sees the rescuer keys. */
+    struct {
+        uint16_t flights;
+        uint16_t rescues;
+        uint8_t count;
+        uint8_t pilots[32][32]; /* Most recent distinct rescuers first. */
+    } gull;
     uint16_t cargo_pod_generation[MAX_CARGO_PODS];
     uint16_t scaffold_generation[MAX_SCAFFOLDS];
     uint16_t station_module_generation[MAX_STATIONS][MAX_MODULES_PER_STATION];
@@ -900,6 +923,10 @@ typedef struct {
     ownership_quarantine_t ownership_quarantine;
     uint16_t next_delivery_shipment_id;
     bool player_only_mode;
+    /* Per-step presentation only. Keep cosmetic contacts out of the
+     * bounded gameplay event buffer. A negative speed means hull damage
+     * already supplies the feedback for this pilot this tick. */
+    ship_bump_t bumps[MAX_PLAYERS];
     uint32_t next_fracture_id;
     belt_field_t belt;
     spatial_grid_t asteroid_grid;
@@ -1286,6 +1313,7 @@ bool server_dispatch_handoff_present(
     server_handoff_result_sink_fn result_sink,
     void *result_user);
 void player_init_ship(server_player_t *sp, world_t *w);
+bool player_issue_triangle(world_t *w, server_player_t *sp);
 void world_player_runtime_slot_reset(world_t *w, int player_slot);
 /*
  * Discard a proof-complete recovery claimant before it is published. The
@@ -1394,6 +1422,11 @@ bool server_dispatch_register_pubkey_message(
     const uint8_t *data,
     int len,
     server_pubkey_register_result_t *out);
+bool server_issue_player_challenge(
+    server_player_t *sp, uint8_t out[PUBKEY_PROOF_CHALLENGE_SIZE]);
+bool server_verify_player_proof(
+    server_player_t *sp, const uint8_t *data, int len,
+    server_pubkey_proof_result_t *out);
 bool server_dispatch_pubkey_proof_message(
     world_t *w,
     int player_idx,
@@ -1500,6 +1533,14 @@ void step_station_ring_dynamics(world_t *w, float dt);
  * to feel like "stations finding their place" rather than physics. */
 void step_station_jostle(world_t *w, float dt);
 bool can_place_outpost(const world_t *w, vec2 pos);
+/* Plans replace the previous shared blueprint. Physical placement does not. */
+enum {
+    OUTPOST_PLAN_TOO_CLOSE = -1,
+    OUTPOST_PLAN_NO_SIGNAL = -2,
+    OUTPOST_PLAN_TOO_DEEP = -3,
+    OUTPOST_PLAN_FULL = -4,
+};
+int outpost_plan_slot(const world_t *w, vec2 pos);
 void begin_module_construction(world_t *w, station_t *st, int station_idx, module_type_t type);
 void begin_module_construction_at(world_t *w, station_t *st, int station_idx, module_type_t type, int ring, int slot);
 /* Deliver build material from `ship` (player or NPC) into modules at
@@ -1529,6 +1570,7 @@ typedef struct {
 } shipyard_bill_t;
 
 bool shipyard_hull_bill(hull_class_t hull_class, shipyard_bill_t *out_bill);
+bool shipyard_bill_for_ship(const ship_t *ship, hull_class_t target, shipyard_bill_t *out);
 /* Compatibility projection for callers that only display the legacy three
  * materials. New commission code must use shipyard_hull_bill(). */
 bool shipyard_hull_cost(hull_class_t hull_class, int *out_frames,
@@ -1596,6 +1638,7 @@ int spawn_cargo_pod_with_manifest_deterministic(world_t *w, vec2 pos,
                                                 float rotation,
                                                 float spin);
 int world_ensure_starter_frame_pods(world_t *w);
+bool world_is_prospect_shell_reserve(const world_t *w, const cargo_pod_t *pod);
 int world_ensure_starter_laser_module_reserve(world_t *w);
 /* Returns the existing marker slot (active order or consumed tombstone), or
  * seeds the one-time order only while the exact opening reserve is untouched. */
@@ -1680,6 +1723,8 @@ bool world_save_legacy_v80_for_test(
 bool world_save_legacy_v81_for_test(
     const world_t *w,
     const char *path);
+bool world_save_legacy_v89_for_test(const world_t *w, const char *path);
+bool world_save_legacy_v88_for_test(const world_t *w, const char *path);
 bool world_save_legacy_v84_for_test(const world_t *w, const char *path);
 #endif
 /* Apply stock migrations that are keyed only by the decoded save version.
@@ -1730,8 +1775,8 @@ bool mining_level_can_fracture_asteroid(int mining_level, const asteroid_t *aste
 vec2 station_entry_target(const station_t *st, vec2 from);
 vec2 station_approach_target(const station_t *st, vec2 from);
 vec2 station_exit_target(const station_t *st, vec2 from);
-vec2 player_launch_lane_for_berth(const station_t *st, int dock_berth,
-                                  int player_slot, vec2 away);
+void player_apply_launch_impulse(server_player_t *sp, const station_t *st,
+                                 int player_slot, bool infer_berth);
 vec2 player_launch_clear_position(const world_t *w, int player_slot,
                                   const station_t *st, const ship_t *ship,
                                   vec2 away);
@@ -1848,7 +1893,14 @@ void activate_outpost(world_t *w, int station_idx,
                       outpost_completion_t completion,
                       const uint8_t completed_by[32]);
 
-#define DOCK_APPROACH_RANGE 300.0f /* range to detect station for docking */
+#define DOCK_APPROACH_RANGE 300.0f
+#define DOCK_BERTH_OFFSET 55.0f
+static inline float station_dock_range_sq(const station_t *st) {
+    float range = DOCK_APPROACH_RANGE;
+    if (station_has_yard_berths(st))
+        range = fmaxf(range, station_collision_envelope_radius(st) + DOCK_BERTH_OFFSET);
+    return range * range;
+}
 
 /* Hopper/furnace constants — shared between game_sim.c and sim_production.c */
 #define HOPPER_PULL_RANGE 300.0f    /* furnace attracts fragments from this far */

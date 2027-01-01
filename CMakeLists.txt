@@ -1129,6 +1129,8 @@ if(EMSCRIPTEN)
         "'_get_camera_narrow_focus'"
         "'_reset_net_motion_telemetry'"
         "'_get_net_motion_max_correction'"
+        "'_get_net_motion_max_prediction_error'"
+        "'_get_net_motion_travel_at_max_correction'"
         "'_get_net_motion_max_applied_correction'"
         "'_get_net_motion_max_velocity_error'"
         "'_get_net_motion_last_ack_rtt_ms'"
@@ -1143,6 +1145,11 @@ if(EMSCRIPTEN)
         "'_get_net_motion_max_raw_player_interval_ms'"
         "'_get_net_motion_max_raw_player_jitter_ms'"
         "'_get_net_motion_max_ack_rtt_ms'"
+        "'_get_net_motion_render_frame'"
+        "'_get_net_motion_render_x'"
+        "'_get_net_motion_render_y'"
+        "'_get_net_motion_camera_x'"
+        "'_get_net_motion_camera_y'"
         "'_get_net_motion_current_render_offset'"
         "'_get_net_motion_max_render_offset'"
         "'_get_net_motion_total_player_batches'"
@@ -1246,7 +1253,7 @@ if(EMSCRIPTEN)
         "'_malloc'"
         "'_free'"
     )
-    list(APPEND SIGNAL_EMSCRIPTEN_EXPORTS "'_signal_smoke_origin_signature_stats'" "'_signal_smoke_tow_report_json'")
+    list(APPEND SIGNAL_EMSCRIPTEN_EXPORTS "'_signal_smoke_verify_prospect_shell'" "'_signal_smoke_origin_signature_stats'" "'_signal_smoke_tow_report_json'")
     list(JOIN SIGNAL_EMSCRIPTEN_EXPORTS "," SIGNAL_EMSCRIPTEN_EXPORTS_CSV)
     set_property(TARGET signal APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/web/local-persistence.js"

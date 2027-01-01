@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "client.h"
+#include "ship.h"
 #include "audio.h"
 #include "camera_model.h"
 #include "npc.h"
@@ -154,8 +155,6 @@ static void mix_external_audio(float *buffer, int frames, int channels, void *us
 #define NET_PING_MAX_WINDOW_SEC 5.0f
 #define NET_CONTROL_LANE_STABLE_GAP_SEC 0.125f
 #define NET_CONTROL_LANE_QUIET_MAX_UNACKED 1u
-#define LOCAL_PLAYER_RENDER_CORRECTION_SEC 0.06f
-#define LOCAL_PLAYER_RENDER_CORRECTION_LATENCY_SEC 0.10f
 
 static const char *net_action_ack_status_name(uint8_t status) {
     switch (status) {
@@ -506,6 +505,10 @@ static uint32_t net_input_lead_ticks(void) {
 }
 
 static uint32_t net_next_input_apply_tick(void) {
+    if (g.local_server.active && net_is_loopback()) {
+        const world_t *authority = local_server_world_const(&g.local_server);
+        if (authority) return authority->tick + 1u;
+    }
     if (g.net_last_server_tick != 0) {
         uint32_t server_tick =
             net_estimated_server_tick_now(g.net_last_server_tick);
@@ -776,6 +779,7 @@ static void sim_on_dock(const sim_event_t *ev) {
 
 static void sim_on_launch(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
+    g.impact = (impact_feedback_t){0};
     audio_play_launch(&g.audio);
     g.screen_shake = fmaxf(g.screen_shake, 5.0f); /* launch kick */
     if (g.onboarding.complete)
@@ -944,36 +948,40 @@ static void sim_on_upgrade(const sim_event_t *ev) {
     if (ev_is_local(ev)) audio_play_upgrade(&g.audio, ev->upgrade.upgrade);
 }
 
+void client_play_bump(const ship_bump_t *bump) {
+    if (LOCAL_PLAYER.docked || g.death_cinematic.active || !(bump->speed > 0) ||
+        !isfinite(bump->speed) || !(fabsf(v2_len_sq(bump->direction) - 1.0f) < 0.05f)) return;
+    float strength = clampf(bump->speed / 170.0f, 0.22f, 1.0f);
+    if (impact_pulse(&g.impact, bump->direction, strength, false))
+        audio_play_hit_thunk(&g.audio, strength, bump->direction.x);
+}
+
+static void sim_on_bump(const sim_event_t *ev) {
+    if (ev_is_local(ev)) client_play_bump(&ev->bump);
+}
+
 static void sim_on_damage(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
-    audio_play_damage(&g.audio, ev->damage.amount);
-    /* Sharper "thunk" overlay so a rock impact reads as a single hit
-     * over the broader damage hiss. */
-    audio_play_hit_thunk(&g.audio);
-    /* Screen shake scales with damage. Tunables chosen so a minor scrape
-     * (~2 hp) wiggles a few pixels and a full ramming hit (~30 hp)
-     * noticeably jolts. */
-    float kick = sqrtf(ev->damage.amount) * 4.0f;
-    if (kick > 40.0f) kick = 40.0f;
-    if (kick > g.screen_shake) g.screen_shake = kick;
-    /* Hit feedback: floating "-N" popup near the receiver's ship + red
-     * vignette pulse on the HUD. Both decay independently of the audio. */
-    int amount = (int)lroundf(ev->damage.amount);
-    if (amount > 0) spawn_damage_fx(&LOCAL_PLAYER.ship->pos, amount);
-    g.damage_flash_timer = 0.4f;
-    /* Directional indicator — chevron at the screen edge pointing at
-     * the threat. Source = (0,0) means "unknown" (legacy / environmental);
-     * skip the indicator for those so it doesn't flicker at world origin. */
-    if (ev->damage.source_x != 0.0f || ev->damage.source_y != 0.0f) {
-        float dx = ev->damage.source_x - LOCAL_PLAYER.ship->pos.x;
-        float dy = ev->damage.source_y - LOCAL_PLAYER.ship->pos.y;
-        float d = sqrtf(dx * dx + dy * dy);
-        if (d > 1.0f) {
-            g.damage_dir_x = dx / d;
-            g.damage_dir_y = dy / d;
-            g.damage_dir_timer = 1.5f;
-        }
+    if (!(ev->damage.amount > 0.0f) || !isfinite(ev->damage.amount)) return;
+    /* NET_MSG_DEATH can precede this batch. The live ship may already
+     * be back at a dock, far from where the collision happened. */
+    vec2 origin = g.death_cinematic.active ? g.death_cinematic.pos : LOCAL_PLAYER.ship->pos;
+    vec2 direction = ev->damage.direction;
+    if (v2_len_sq(direction) < 0.5f &&
+        (ev->damage.source_x != 0.0f || ev->damage.source_y != 0.0f))
+        direction = v2_norm(v2_sub(v2(ev->damage.source_x, ev->damage.source_y), origin));
+    if (ev->damage.fatal) {
+        g.impact.fatal_cause = ev->damage.cause;
+        g.impact.fatal_damage = ev->damage.amount;
     }
+    float force = sqrtf(ev->damage.amount);
+    audio_play_damage(&g.audio, ev->damage.amount);
+    if (impact_pulse(&g.impact, direction, clampf(0.5f + force * 0.12f, 0.5f, 1.25f), true))
+        audio_play_hit_thunk(&g.audio, g.impact.strength, direction.x);
+    g.screen_shake = fmaxf(g.screen_shake, fminf(16.0f, force * 2.0f));
+    int amount = (int)lroundf(ev->damage.amount);
+    if (amount > 0) spawn_damage_fx(&origin, amount);
+    g.damage_flash_timer = 0.4f;
 }
 
 bool client_local_public_actor_id(public_actor_id_t *out) {
@@ -1034,7 +1042,8 @@ static void sim_on_contract_complete(const sim_event_t *ev) {
     } else if (ev->contract_complete.action == CONTRACT_DELIVERY) {
         set_notice("Delivery complete: cargo accepted, payout posted, route trust increased.");
         char story_notice[192];
-        if (story_runtime_mark_delivery(story_notice,
+        if (ev->contract_complete.corridor_paid &&
+            story_runtime_mark_delivery(story_notice,
                                         sizeof(story_notice))) {
             set_notice("%s", story_notice);
         }
@@ -1058,11 +1067,6 @@ static void sim_on_outpost_placed(const sim_event_t *ev) {
     g.plan_target_station = ev->outpost_placed.slot;
     g.placement_target_station = ev->outpost_placed.slot;
     set_notice("Outpost blueprint placed. Bring relay material here to turn fringe space into signal.");
-    char story_notice[192];
-    if (story_runtime_mark_outpost_placed(story_notice,
-                                          sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 /* Recovery is presentation time. A slow frame may drop simulation ticks,
@@ -1160,6 +1164,7 @@ static void sim_on_death(const sim_event_t *ev) {
 
     if (!victim_is_local) return;
     g.death_count_session++;
+    if (!g.impact.fatal_cause) g.impact.fatal_cause = ev->death.cause;
     /* Under network authority the cinematic + payload come via
      * NET_MSG_DEATH (only the victim receives that). The broadcast
      * SIM_EVENT_DEATH stream exists only for kill-confirm + scoreboard
@@ -1387,19 +1392,7 @@ static void sim_on_hail_response(const sim_event_t *ev) {
                                           step, sizeof(step))) {
         set_notice("Tracking: %s", step);
     }
-    onboarding_mark_hailed();
-
-    char story_notice[192];
-    if (story_runtime_mark_hail(hs, story_notice, sizeof(story_notice)))
-        set_notice("%s", story_notice);
-
-    /* The first scan should lead straight to the first mineable rock. The
-     * station response and tracked job remain available in their own panels. */
-    if (!g.onboarding.complete) {
-        char label[64], guide[256];
-        if (onboarding_hint(label, sizeof(label), guide, sizeof(guide)))
-            set_notice("%s", guide);
-    }
+    onboarding_mark_hailed(hs);
 }
 
 static void sim_on_module_activated(const sim_event_t *ev) {
@@ -1423,16 +1416,11 @@ static void sim_on_module_activated(const sim_event_t *ev) {
 }
 
 static void sim_on_outpost_activated(const sim_event_t *ev) {
+    (void)ev;
     if (!episode_was_watched(&g.episode, 4))
         episode_trigger(&g.episode, 4); /* Ep 4: Naming */
     audio_play_commission(&g.audio);
     set_notice("Outpost online: local signal expanded. Add modules to make the stop useful.");
-    char story_notice[192];
-    if (story_runtime_mark_outpost_active(ev->outpost_activated.slot,
-                                          story_notice,
-                                          sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 static void sim_on_npc_spawned(const sim_event_t *ev) {
@@ -1447,11 +1435,6 @@ static void sim_on_signal_lost(const sim_event_t *ev) {
     if (!ev_is_local(ev)) return;
     if (!episode_was_watched(&g.episode, 7))
         episode_trigger(&g.episode, 7); /* Ep 7: Dark Sector */
-    char story_notice[192];
-    if (story_runtime_mark_signal_gap(story_notice,
-                                      sizeof(story_notice))) {
-        set_notice("%s", story_notice);
-    }
 }
 
 static void sim_on_station_connected(const sim_event_t *ev) {
@@ -1519,6 +1502,7 @@ static const sim_event_handler_fn k_sim_event_handlers[SIM_EVENT_COUNT] = {
     [SIM_EVENT_REPAIR]             = sim_on_repair,
     [SIM_EVENT_UPGRADE]            = sim_on_upgrade,
     [SIM_EVENT_DAMAGE]             = sim_on_damage,
+    [SIM_EVENT_BUMP]               = sim_on_bump,
     [SIM_EVENT_CONTRACT_COMPLETE]  = sim_on_contract_complete,
     [SIM_EVENT_SCAFFOLD_READY]     = sim_on_scaffold_ready,
     [SIM_EVENT_OUTPOST_PLACED]     = sim_on_outpost_placed,
@@ -1527,6 +1511,7 @@ static const sim_event_handler_fn k_sim_event_handlers[SIM_EVENT_COUNT] = {
     [SIM_EVENT_MODULE_ACTIVATED]   = sim_on_module_activated,
     [SIM_EVENT_OUTPOST_ACTIVATED]  = sim_on_outpost_activated,
     [SIM_EVENT_NPC_SPAWNED]        = sim_on_npc_spawned,
+    [SIM_EVENT_OPERATOR_POST]      = story_runtime_bulletin,
     [SIM_EVENT_SIGNAL_LOST]        = sim_on_signal_lost,
     [SIM_EVENT_STATION_CONNECTED]  = sim_on_station_connected,
     [SIM_EVENT_ORDER_REJECTED]     = sim_on_order_rejected,
@@ -1803,7 +1788,7 @@ static void sim_step(float dt) {
     net_advance_npc_interpolation(dt);
     net_advance_scaffold_interpolation(dt);
     net_advance_cargo_pod_interpolation(dt);
-    g.player_interp.t += dt / fmaxf(g.player_interp.interval, 0.01f);
+    net_advance_player_interpolation(dt);
 
     /* Thrust flame: local input for manual, server input for autopilot.
      * PLAYER_STATE flags carry bit0=thrust, decoded into
@@ -1820,18 +1805,13 @@ static void sim_step(float dt) {
 
     /* Detect state transitions for music/episode triggers (works in both modes).
      * Must run BEFORE was_docked is updated to detect the transition. */
-    if (g.was_docked && !LOCAL_PLAYER.docked) {
+    if (g.was_docked && !LOCAL_PLAYER.docked && !net_launch_unconfirmed()) {
         /* Just launched */
         LOCAL_PLAYER.in_dock_range = false;
         LOCAL_PLAYER.docking_approach = false;
         LOCAL_PLAYER.nearby_station = -1;
-        g.camera_pos = LOCAL_PLAYER.ship->pos;
-        g.camera_initialized = true;
-        g.camera_station_index = -1;
-        g.camera_station_side = 0;
-        g.camera_station_v_side = 0;
-        g.camera_drift_timer = 0.0f;
-        g.local_player_render_offset = v2(0.0f, 0.0f);
+        if (!g.net_authority_enabled)
+            net_frame_camera_on_undock(&LOCAL_PLAYER);
         if (g.onboarding.complete)
             episode_trigger(&g.episode, 0);
         else
@@ -1862,7 +1842,7 @@ static void sim_step(float dt) {
      * scoreboard/kill attribution. */
 
     /* Update was_docked AFTER transition checks */
-    g.was_docked = LOCAL_PLAYER.docked;
+    g.was_docked = LOCAL_PLAYER.docked || net_launch_unconfirmed();
 
     onboarding_per_frame();
     episode_per_frame(dt);
@@ -1900,10 +1880,7 @@ static void sim_step(float dt) {
     step_notice_timer(dt);
     update_sell_fx(dt);
     update_damage_fx(dt);
-    if (g.damage_dir_timer > 0.0f) {
-        g.damage_dir_timer -= dt;
-        if (g.damage_dir_timer < 0.0f) g.damage_dir_timer = 0.0f;
-    }
+
     if (g.kill_feed_timer > 0.0f) {
         g.kill_feed_timer -= dt;
         if (g.kill_feed_timer < 0.0f) {
@@ -2309,6 +2286,13 @@ static void render_world(void) {
         }
     }
     vec2 camera = g.camera_pos;
+    /* A short recoil in screen space, never a second physics impulse. */
+    if (g.impact.strength > 0.0f && g.impact.age < IMPACT_PULSE_SEC &&
+        (!LOCAL_PLAYER.docked || g.death_cinematic.active)) {
+        float t = g.impact.age / IMPACT_PULSE_SEC;
+        float kick = 10.0f * g.impact.strength * (1.0f - t) * (1.0f - t) * cosf(t * 7.0f);
+        camera = v2_add(camera, v2_scale(g.impact.direction, kick));
+    }
 
     /* Screen shake: chaotic offset overlay that decays exponentially.
      * Uses a pair of phase-shifted sines so the motion is biaxial and
@@ -2334,6 +2318,9 @@ static void render_world(void) {
     float focus_zoom = fminf(g.boost_zoom, g.cargo_focus_zoom);
     float total_zoom = ping_zoom * focus_zoom;
     set_camera_bounds(camera, half_w * total_zoom, half_h * total_zoom);
+    g.net_motion.render_frame++;
+    g.net_motion.render_pos = LOCAL_PLAYER.ship->pos;
+    g.net_motion.render_camera = camera;
     world_draw_begin_frame();
 
     sgl_defaults();
@@ -2393,7 +2380,7 @@ static void render_world(void) {
     draw_tracked_contract_highlight();  /* Pulsing ring on the current contract's next objective */
     draw_compass_ring();   /* Navigation compass around player ship */
 
-    /* Ring trusses and modules render ON TOP of ships */
+    /* Draw active station transfers above ships */
     for (int i = 0; i < MAX_STATIONS; i++) {
         const station_t* st = &g.world.stations[i];
         if (!station_exists(st)) continue;
@@ -2448,7 +2435,13 @@ static void render_world(void) {
                 case MODULE_ENGINE_FAB:  sell_c = COMMODITY_ENGINE_MODULE; break;
                 default: break;
             }
-            if ((int)sell_c >= 0) {
+            char cycle[64];
+            bool furnace = client_furnace_status(g.target_station, g.target_module,
+                                                   cycle, sizeof(cycle));
+            if (furnace) {
+                sdtx_color3b(245, 210, 115);
+                sdtx_puts(cycle);
+            } else if ((int)sell_c >= 0) {
                 int stock = (int)lroundf(
                     client_station_stock_amount(tst, sell_c));
                 int price = (int)lroundf(station_sell_price(tst, sell_c));
@@ -2472,7 +2465,12 @@ static void render_world(void) {
 
             station_flow_diag_t flow = station_module_flow_diag_view(
                 tst, g.target_module, g.net_authority_enabled && net_is_connected());
-            if (flow != STATION_FLOW_DIAG_NONE) {
+            if (furnace) {
+                int stock = (int)lroundf(client_station_stock_amount(tst, sell_c));
+                sdtx_color3b(180, 190, 210);
+                sdtx_pos((sx + 60.0f) / cell, (sy + 4.0f) / cell);
+                sdtx_printf("Stock %d  //  %s", stock, commodity_short_name(sell_c));
+            } else if (flow != STATION_FLOW_DIAG_NONE) {
                 if (flow == STATION_FLOW_DIAG_RUNNING)
                     sdtx_color3b(120, 230, 180);
                 else if (flow == STATION_FLOW_DIAG_SLOW_FEED)
@@ -2565,29 +2563,6 @@ static void render_ui(void) {
 }
 
 /* interpolate_world_for_render: see net_sync.h/c */
-
-static void step_local_player_render_offset(float dt) {
-    if (!g.net_authority_enabled || g.death_cinematic.active ||
-        LOCAL_PLAYER.docked) {
-        g.local_player_render_offset = v2(0.0f, 0.0f);
-        return;
-    }
-
-    float len_sq = v2_len_sq(g.local_player_render_offset);
-    if (len_sq < 0.01f) {
-        g.local_player_render_offset = v2(0.0f, 0.0f);
-        return;
-    }
-
-    /* Decay the visual correction over a few frames. Simulation state stays
-     * corrected; only the rendered ship/camera eases out the packet snap. */
-    float correction_sec = lerpf(LOCAL_PLAYER_RENDER_CORRECTION_SEC,
-                                 LOCAL_PLAYER_RENDER_CORRECTION_LATENCY_SEC,
-                                 net_prediction_latency_blend());
-    float keep = expf(-dt / correction_sec);
-    g.local_player_render_offset =
-        v2_scale(g.local_player_render_offset, keep);
-}
 
 static float local_player_render_extrapolation_dt(void) {
     if (g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
@@ -2828,7 +2803,6 @@ static void render_frame(void) {
     if (frame_dt > 0.1f) frame_dt = 0.1f;
     interpolate_world_for_render_frame(frame_dt);
     g_render_frame_duration_ms = frame_dt * 1000.0f;
-    step_local_player_render_offset(frame_dt);
 
     /* Damage vignette back wave — sgl-queued before world geometry so
      * world content draws on top. Front wave is queued later by the HUD
@@ -2850,8 +2824,9 @@ static void render_frame(void) {
     int saved_pod_count = 0;
     bool saved_scaffold_active = false;
     float render_ahead = local_player_render_extrapolation_dt();
+    net_step_local_render_offset(frame_dt, render_ahead);
     bool apply_visual_pose =
-        render_ahead > 0.0f || v2_len_sq(g.local_player_render_offset) > 0.01f;
+        render_ahead > 0.0f || v2_len_sq(g.local_player_render_offset) > 0.0f;
     if (apply_visual_pose) {
         vec2 render_pos = v2_add(saved_ship_pos, g.local_player_render_offset);
         render_pos = v2_add(render_pos,
@@ -2879,6 +2854,7 @@ static void render_frame(void) {
 
     double world_render_started = gameplay_observability_phase_begin();
     render_world();
+    g.impact.age += frame_dt;
     if (apply_visual_pose) {
         restore_local_towed_asteroid_render_pose(saved_asteroids,
                                                  saved_asteroid_count);
@@ -3048,6 +3024,14 @@ float get_player_angle(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+int get_player_hull_class(void) {
+    if (g.local_player_slot < 0 || !LOCAL_PLAYER.ship) return -1;
+    return (int)LOCAL_PLAYER.ship->hull_class;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 int get_player_docked(void) {
     if (g.local_player_slot < 0) return 0;
     return LOCAL_PLAYER.docked ? 1 : 0;
@@ -3101,8 +3085,38 @@ int reset_net_motion_telemetry(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+float get_net_motion_authority_angle(void) {
+    return g.net_motion.authority_angle;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int get_net_motion_authority_angle_current(void) {
+    uint16_t ack = g.net_motion.authority_angle_seq;
+    uint16_t release = g.net_motion.turn_release_seq;
+    return ack && release && (ack == release || net_input_seq_after_u16(ack, release));
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 float get_net_motion_max_correction(void) {
     return g.net_motion.max_correction_run;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_max_prediction_error(void) {
+    return g.net_motion.max_prediction_error;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_travel_at_max_correction(void) {
+    return g.net_motion.travel_at_max_correction;
 }
 
 #ifdef __EMSCRIPTEN__
@@ -3418,6 +3432,41 @@ float get_net_motion_max_ack_rtt_ms(void) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+uint32_t get_net_motion_render_frame(void) {
+    return g.net_motion.render_frame;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_render_x(void) {
+    return g.net_motion.render_pos.x;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_render_y(void) {
+    return g.net_motion.render_pos.y;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_camera_x(void) {
+    return g.net_motion.render_camera.x;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+float get_net_motion_camera_y(void) {
+    return g.net_motion.render_camera.y;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 float get_net_motion_current_render_offset(void) {
     return v2_len(g.local_player_render_offset);
 }
@@ -3671,6 +3720,22 @@ int signal_smoke_prepare_crash_recovery(int all_loaners_used) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int signal_smoke_verify_prospect_shell(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback() || !emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'"))
+        return 0;
+    const world_t *world = local_server_world_const(&g.local_server);
+    if (!world) return 0;
+    cargo_unit_t shell;
+    if (!hash_legacy_migrate_unit((const uint8_t *)"PROSHELL",
+                                   COMMODITY_FRAME, 0, &shell)) return 0;
+    cargo_receipt_origin_proof_t proof;
+    return cargo_receipt_resolve_local_origin(
+        &world->stations[0], shell.pub, &proof) == CARGO_RECEIPT_ORIGIN_RESOLVE_VERIFIED;
+}
+
+EMSCRIPTEN_KEEPALIVE
 const char *signal_smoke_origin_signature_stats(void) {
     static char report[192];
     if (!gameplay_observability_enabled() || !g.local_server.active ||
@@ -3742,6 +3807,8 @@ const char *signal_smoke_tow_report_json(void) {
         "{\"finite\":%s,\"x\":%.3f,\"y\":%.3f,\"vx\":%.3f,\"vy\":%.3f,"
         "\"angle\":%.5f,\"docked\":%s,\"range\":%.3f,\"capacity\":%d,"
         "\"rocks\":%d,\"pods\":%d,\"scaffold\":%d,\"tractor\":%s,"
+        "\"beam\":%s,\"beamVisible\":%s,\"tractorVisible\":%s,"
+        "\"hitVisible\":%s,\"ack\":%u,"
         "\"keyHeld\":%s,\"sentFlags\":%u,\"autopilot\":%d,"
         "\"serverLinks\":%d,\"towSnapshot\":%s,\"towRevision\":%u,"
         "\"fragment\":{\"index\":%d,\"x\":%.3f,\"y\":%.3f,\"distance\":%.3f,\"radius\":%.3f},"
@@ -3754,6 +3821,10 @@ const char *signal_smoke_tow_report_json(void) {
         ship_tow_body_capacity(ship), ship_towed_fragment_count(ship),
         ship_towed_pod_count(ship), ship->towed_scaffold,
         ship->tractor_active ? "true" : "false",
+        LOCAL_PLAYER.beam_active ? "true" : "false",
+        local_beam_visible() ? "true" : "false",
+        local_tractor_visible() ? "true" : "false",
+        local_beam_hit_visible() ? "true" : "false", (unsigned)g.net_last_server_ack,
         is_key_down(SAPP_KEYCODE_SPACE) ? "true" : "false",
         (unsigned)g.net_last_sent_flags, LOCAL_PLAYER.autopilot_mode,
         links, g.tow_snapshot_received ? "true" : "false", g.tow_snapshot_revision,
@@ -3781,10 +3852,17 @@ int signal_smoke_prepare_tow_lifecycle(void) {
         return 0;
     }
 
+    /* This fixture attaches both a fragment and a pod at the same time. */
+    ship_asset_t *asset = world_ship_asset_by_id(authority, server_player->ship_asset_id);
+    if (!asset) return 0;
+    asset->hull_class = HULL_CLASS_MINER;
+    server_player->ship->hull_class = HULL_CLASS_MINER;
+    client_player->ship->hull_class = HULL_CLASS_MINER;
+
     const int target_idx = MAX_ASTEROIDS - 1;
     const int pod_idx = MAX_CARGO_PODS - 1;
     const vec2 test_pos = {
-        server_player->ship->pos.x + 600.0f,
+        server_player->ship->pos.x + (gameplay_observability_enabled() ? 1400.0f : 600.0f),
         server_player->ship->pos.y,
     };
 
@@ -3869,6 +3947,66 @@ int signal_smoke_prepare_tow_lifecycle(void) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int signal_smoke_place_smelter_tow(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback() || !emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'"))
+        return 0;
+    world_t *world = local_server_world(&g.local_server);
+    int slot = g.local_player_slot;
+    if (!world || slot < 0 || slot >= MAX_PLAYERS) return 0;
+    server_player_t *pilot = &world->players[slot];
+    asteroid_t *rock = &world->asteroids[MAX_ASTEROIDS - 1];
+    cargo_pod_t *pod = &world->cargo_pods[MAX_CARGO_PODS - 1];
+    if (!pilot->ship || !LOCAL_PLAYER.ship || asteroid_tractor_player(rock) != slot ||
+        cargo_pod_player_tractor(pod) != slot) return 0;
+    const station_t *st = &world->stations[0];
+    for (int m = 0; m < st->module_count; m++) {
+        int hopper = station_furnace_hopper(st, m);
+        if (hopper < 0 || st->modules[hopper].commodity != rock->commodity) continue;
+        const station_module_t *f = &st->modules[m], *h = &st->modules[hopper];
+        vec2 a = module_world_pos_ring(st, f->ring, f->slot);
+        vec2 b = module_world_pos_ring(st, h->ring, h->slot);
+        vec2 center = station_smelt_cradle(st, m, hopper);
+        vec2 axis = v2_norm(v2_sub(b, a));
+        vec2 normal = v2(-axis.y, axis.x);
+        rock->pos = v2_add(center, v2_scale(normal, 158.0f));
+        pilot->ship->pos = v2_add(rock->pos, v2_scale(normal, 68.0f));
+        pod->pos = v2_add(pilot->ship->pos, v2_scale(axis, 70.0f));
+        pilot->ship->vel = rock->vel = pod->vel = v2(0, 0);
+        LOCAL_PLAYER.ship->pos = pilot->ship->pos;
+        LOCAL_PLAYER.ship->vel = pilot->ship->vel;
+        pilot->replication->force_authoritative_resync = true;
+        g.local_server.private_snapshot_dirty = true;
+        g.camera_pos = center;
+        return 1;
+    }
+    return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_smelter_ingots(void) {
+    if (!gameplay_observability_enabled() || !g.local_server.active ||
+        !net_is_loopback()) return 0;
+    const world_t *world = local_server_world_const(&g.local_server);
+    if (!world) return 0;
+    uint8_t seed[MINING_FRACTURE_SEED_BYTES] = {0}, pub[32] = {0}, fragment[32];
+    mining_fragment_pub_compute(seed, pub, 0, fragment);
+    int count = 0;
+    for (int i = 0; i < MAX_CARGO_PODS; i++) {
+        const cargo_pod_t *pod = &world->cargo_pods[i];
+        if (!pod->active || pod->commodity != COMMODITY_FERRITE_INGOT ||
+            pod->manifest_count != pod->quantity) continue;
+        for (uint16_t j = 0; j < pod->manifest_count; j++) {
+            const cargo_unit_t *unit = &pod->manifest_units[j];
+            if (unit->origin_station == 0 && unit->commodity == COMMODITY_FERRITE_INGOT &&
+                memcmp(unit->parent_merkle, fragment, sizeof(fragment)) == 0) count++;
+        }
+    }
+    return count;
+}
+
+EMSCRIPTEN_KEEPALIVE
 int signal_smoke_tow_lifecycle_state(void) {
     if (!g.local_server.active || !net_is_loopback()) return 0;
     int player_idx = g.local_player_slot;
@@ -3944,7 +4082,40 @@ int signal_smoke_tow_lifecycle_state(void) {
         state |= 1 << 16;
     }
     if (g.input.tractor_release_tap_pending) state |= 1 << 17;
+    if (authority->asteroids[target_idx].smelt_progress > 0.2f &&
+        g.world.asteroids[target_idx].smelt_progress > 0.2f) state |= 1 << 18;
     return state;
+}
+
+static bool smoke_remote_pilot_tether(void) {
+    int slot = NET_MAX_PLAYERS - 1;
+    while (slot == g.local_player_slot || slot == net_local_id()) slot--;
+    NetPlayerState prev = g.player_interp.prev[slot];
+    NetPlayerState curr = g.player_interp.curr[slot];
+    float elapsed = g.player_interp.elapsed[slot];
+    g.player_interp.prev[slot] = (NetPlayerState){0};
+    g.player_interp.curr[slot] = (NetPlayerState){0};
+    NetPlayerState pilot = {.active = true, .player_id = (uint8_t)slot,
+                            .x = 500.0f, .vx = 100.0f};
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.1f;
+    pilot.x = 510.0f;
+    apply_remote_player_state(&pilot);
+    g.player_interp.elapsed[slot] = 0.05f;
+    pilot.flags = NET_PLAYER_STATE_STATUS_ONLY | 1u;
+    apply_remote_player_state(&pilot);
+    cargo_pod_t pod = {0};
+    cargo_pod_set_player_tractor(&pod, slot);
+    vec2 source;
+    NetPlayerState pose = net_get_interpolated_player(slot);
+    bool ok = fabsf(pose.x - 515.0f) < 0.01f && pose.vx == 100.0f &&
+              g.player_interp.elapsed[slot] == 0.05f &&
+              cargo_pod_tractor_source_pos(&pod, &source) &&
+              source.x == pose.x && source.y == pose.y;
+    g.player_interp.prev[slot] = prev;
+    g.player_interp.curr[slot] = curr;
+    g.player_interp.elapsed[slot] = elapsed;
+    return ok;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -4118,6 +4289,11 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.scaffold_interp.elapsed[3] = 0.1f;
     interpolate_world_for_render();
     float scaffold_first_x = g.world.scaffolds[3].pos.x;
+    scaffold.pos_x = 10.0f;
+    apply_remote_scaffolds(&scaffold, 1);
+    net_advance_scaffold_interpolation(0.05f);
+    interpolate_world_for_render();
+    bool scaffold_cruise_ok = fabsf(g.world.scaffolds[3].pos.x - 15.0f) < 0.01f;
     scaffold.pos_x = 100.0f;
     scaffold.vel_x = 0.0f;
     apply_remote_scaffolds(&scaffold, 1);
@@ -4168,6 +4344,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.cargo_pod_interp.elapsed[5] = 0.1f;
     interpolate_world_for_render();
     float pod_first_x = g.world.cargo_pods[5].pos.x;
+    float pod_first_vx = g.world.cargo_pods[5].vel.x;
     pod.pos_x = 100.0f;
     pod.vel_x = 0.0f;
     apply_remote_cargo_pods(&pod, 1);
@@ -4176,6 +4353,23 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.cargo_pod_interp.elapsed[5] = 0.05f;
     interpolate_world_for_render();
     float pod_blended_x = g.world.cargo_pods[5].pos.x;
+
+    NetCargoPodState replacement = pod;
+    replacement.shipment_id = 9;
+    replacement.pos_x = 114.0f;
+    apply_remote_cargo_pods(&replacement, 1);
+    interpolate_world_for_render();
+    bool replacements_ok = g.world.cargo_pods[5].pos.x == 114.0f;
+    replacement.pos_x = 1200.0f;
+    apply_remote_cargo_pods(&replacement, 1);
+    g.cargo_pod_interp.elapsed[5] = 0.05f;
+    interpolate_world_for_render();
+    replacements_ok &= g.world.cargo_pods[5].pos.x == 1200.0f &&
+                       g.world.cargo_pods[5].vel.x == 0.0f;
+    NetCargoPodLinearState relocated_pod = {.index = 5, .pos_x = 25.0f};
+    apply_remote_cargo_pod_linear(&relocated_pod, 1);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.cargo_pods[5].pos.x == 25.0f;
 
     memset(g.world.cargo_pods, 0, sizeof(g.world.cargo_pods));
     memset(&g.cargo_pod_interp, 0, sizeof(g.cargo_pod_interp));
@@ -4203,6 +4397,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     net_advance_cargo_pod_interpolation(0.05f);
     interpolate_world_for_render();
     float pod_after_unrelated_x = g.world.cargo_pods[5].pos.x;
+    net_advance_cargo_pod_interpolation(5.85f);
+    interpolate_world_for_render();
+    bool free_pod_gap_ok = fabsf(g.world.cargo_pods[5].pos.x - 251.34f) < 0.1f &&
+                           fabsf(g.world.cargo_pods[5].vel.x - 12.28f) < 0.1f;
 
     g.net_authority_enabled = true;
     g.local_player_slot = 0;
@@ -4294,7 +4492,9 @@ int signal_smoke_remote_towable_interp_check(void) {
         g.world.tow_links[0].active &&
         cargo_pod_player_tractor(&g.cargo_pod_interp.curr[11]) == 0;
     apply_remote_tow_links(NULL, 0, 41, 404);
+    interpolate_world_for_render();
     bool newer_release_applied =
+        fabsf(g.world.cargo_pods[11].pos.x - local_towed_pod_predicted_x) < 0.01f &&
         !g.world.tow_links[0].active &&
         g.tow_snapshot_revision == 41 &&
         g.tow_snapshot_server_tick == 404 &&
@@ -4442,16 +4642,47 @@ int signal_smoke_remote_towable_interp_check(void) {
         .crystal_stage = 0,
         .phase = 0,
     };
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.1f;
     interpolate_world_for_render();
     float asteroid_first_x = g.world.asteroids[7].pos.x;
     asteroid.x = 100.0f;
     asteroid.vx = 0.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.05f;
     interpolate_world_for_render();
     float asteroid_blended_x = g.world.asteroids[7].pos.x;
+
+    asteroid.x = 1200.0f;
+    apply_remote_asteroids(&asteroid, 1, 0);
+    g.asteroid_interp.elapsed[7] = 0.05f;
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].pos.x == 1200.0f &&
+                       g.world.asteroids[7].vel.x == 0.0f;
+    NetAsteroidMotionState relocated_rock = {.index = 7, .x = 25.0f};
+    apply_remote_asteroid_motion(&relocated_rock, 1, 0);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].pos.x == 25.0f;
+
+    vec2 pilot = LOCAL_PLAYER.ship->pos;
+    relocated_rock.x = pilot.x + 80.0f;
+    relocated_rock.y = pilot.y;
+    relocated_rock.vx = 180.0f;
+    apply_remote_asteroid_motion(&relocated_rock, 1, 0);
+    relocated_rock.x += 50.0f;
+    apply_remote_asteroid_motion(&relocated_rock, 1, 0);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].pos.x == relocated_rock.x;
+
+    asteroid.x = relocated_rock.x;
+    asteroid.y = relocated_rock.y;
+    asteroid.vx = -125.0f;
+    apply_remote_asteroids(&asteroid, 1, 558);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].vel.x == -125.0f;
+    apply_remote_asteroid_motion(&relocated_rock, 1, 559);
+    interpolate_world_for_render();
+    replacements_ok &= g.world.asteroids[7].vel.x == relocated_rock.vx;
 
     memset(g.world.asteroids, 0, sizeof(g.world.asteroids));
     memset(&g.asteroid_interp, 0, sizeof(g.asteroid_interp));
@@ -4460,7 +4691,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     asteroid.y = 0.0f;
     asteroid.vx = 100.0f;
     asteroid.vy = 0.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.1f;
     interpolate_world_for_render();
     float loose_asteroid_before_unrelated_x = g.world.asteroids[7].pos.x;
@@ -4470,7 +4701,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     unrelated_loose_asteroid.y = 90.0f;
     unrelated_loose_asteroid.vx = 0.0f;
     unrelated_loose_asteroid.vy = 0.0f;
-    apply_remote_asteroids(&unrelated_loose_asteroid, 1);
+    apply_remote_asteroids(&unrelated_loose_asteroid, 1, 0);
     net_advance_asteroid_interpolation(0.05f);
     interpolate_world_for_render();
     float loose_asteroid_after_unrelated_x = g.world.asteroids[7].pos.x;
@@ -4481,7 +4712,7 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&unrelated_loose_motion, 1);
+    apply_remote_asteroid_motion(&unrelated_loose_motion, 1, 0);
     net_advance_asteroid_interpolation(0.05f);
     interpolate_world_for_render();
     float loose_asteroid_after_unrelated_motion_x =
@@ -4518,8 +4749,8 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&correction_a, 1);
-    apply_remote_asteroid_motion(&correction_b, 1);
+    apply_remote_asteroid_motion(&correction_a, 1, 0);
+    apply_remote_asteroid_motion(&correction_b, 1, 0);
     g.asteroid_interp.elapsed[7] = 0.18f;
 
     /* Free-motion prediction must continue across a multi-second quiet
@@ -4532,6 +4763,10 @@ int signal_smoke_remote_towable_interp_check(void) {
     g.asteroid_interp.elapsed[9] = 2.0f;
     interpolate_world_for_render();
     float same_tick_correction_x = g.world.asteroids[7].pos.x;
+    correction_a.vx = correction_a.vy = NAN;
+    apply_remote_asteroid_motion(&correction_a, 1, 0);
+    bool correction_velocity_ok = g.asteroid_interp.curr[7].vel.x == 0.0f;
+    g.asteroid_interp.elapsed[7] = 0.18f;
     float long_gap_drag_x = g.world.asteroids[9].pos.x;
     float long_gap_drag_vx = g.world.asteroids[9].vel.x;
     net_advance_asteroid_interpolation(0.55f);
@@ -4601,7 +4836,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     asteroid.vy = 0.0f;
     asteroid.hp = 7.0f;
     asteroid.ore = 3.0f;
-    apply_remote_asteroids(&asteroid, 1);
+    apply_remote_asteroids(&asteroid, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_x = g.world.asteroids[7].pos.x;
     float local_towed_asteroid_vx = g.world.asteroids[7].vel.x;
@@ -4624,7 +4859,7 @@ int signal_smoke_remote_towable_interp_check(void) {
     unrelated_asteroid.y = 80.0f;
     unrelated_asteroid.vx = 0.0f;
     unrelated_asteroid.vy = 0.0f;
-    apply_remote_asteroids(&unrelated_asteroid, 1);
+    apply_remote_asteroids(&unrelated_asteroid, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_unrelated_x =
         g.world.asteroids[7].pos.x;
@@ -4644,7 +4879,7 @@ int signal_smoke_remote_towable_interp_check(void) {
         .vx = 0.0f,
         .vy = 0.0f,
     };
-    apply_remote_asteroid_motion(&unrelated_motion, 1);
+    apply_remote_asteroid_motion(&unrelated_motion, 1, 0);
     interpolate_world_for_render();
     float local_towed_asteroid_unrelated_motion_x =
         g.world.asteroids[7].pos.x;
@@ -4686,7 +4921,8 @@ int signal_smoke_remote_towable_interp_check(void) {
     bool loopback_prediction_ok =
         !net_is_loopback() || net_local_prediction_enabled();
 
-    int ok = scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
+    int ok = smoke_remote_pilot_tether() && replacements_ok && scaffold_cruise_ok &&
+             scaffold_first_x > 9.0f && scaffold_first_x < 11.5f &&
              npc_before_unrelated_visible &&
              npc_after_unrelated_visible &&
              npc_before_unrelated_pos.x > 9.0f &&
@@ -4703,8 +4939,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              scaffold_after_unrelated_x > 14.0f &&
              scaffold_after_unrelated_x < 16.0f &&
              pod_first_x > 9.0f && pod_first_x < 11.5f &&
-             pod_correction_start_vx > 99.9f &&
-             pod_correction_start_vx < 100.1f &&
+             free_pod_gap_ok && fabsf(pod_correction_start_vx - pod_first_vx) < 0.01f &&
              pod_blended_x > pod_first_x &&
              pod_blended_x < 95.0f &&
              pod_before_unrelated_x > 9.0f &&
@@ -4726,7 +4961,7 @@ int signal_smoke_remote_towable_interp_check(void) {
              loose_asteroid_after_unrelated_x < 16.0f &&
              loose_asteroid_after_unrelated_motion_x > 19.0f &&
              loose_asteroid_after_unrelated_motion_x < 21.0f &&
-             same_tick_correction_x > 88.0f &&
+             correction_velocity_ok && same_tick_correction_x > 88.0f &&
              same_tick_correction_x < 94.0f &&
              long_gap_drag_x > 26.0f && long_gap_drag_x < 28.5f &&
              long_gap_drag_vx > 8.0f && long_gap_drag_vx < 9.5f &&
@@ -4809,6 +5044,483 @@ int signal_smoke_remote_towable_interp_check(void) {
 EMSCRIPTEN_KEEPALIVE
 int signal_smoke_local_tow_replay_stability_check(void) {
     return net_smoke_local_tow_replay_stability_check();
+}
+
+static int smoke_delayed_clock_updates(void) {
+    net_reset_local_input_stream();
+    float time = g.net_time;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = LOCAL_PLAYER.ship->pos.x, .y = LOCAL_PLAYER.ship->pos.y,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    input_intent_t coast = {0};
+    g.net_input_seq = 8;
+    for (int i = 0; i < 48; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    net_record_input_ack(8, 1048, 1048);
+    g.net_time += 0.1f;
+    net_observe_server_tick(1048);
+    net_record_input_ack(7, 972, 971);
+    int result = g.net_last_server_tick == 1048 &&
+        g.net_last_server_tick_time == time && g.net_last_server_ack == 8 ? 128 : 0;
+    g.net_time = time + 0.3f;
+    pose.server_tick = 1001;
+    pose.angle = 1.25f;
+    apply_remote_player_state(&pose);
+    if (g.net_motion.authority_angle == pose.angle &&
+        g.net_last_server_tick == 1048 && g.net_prediction_tick == 1048 &&
+        g.net_replay_count == 47 && !g.net_motion.total_snap_samples &&
+        net_prediction_frame_time(SIM_DT, false) > 0.0f)
+        result |= 256;
+    g.net_time = time;
+    pose.server_tick = 999;
+    pose.angle = 2.75f;
+    pose.x += 512.0f;
+    apply_remote_player_state(&pose);
+    if (g.net_motion.authority_angle == 1.25f && g.net_replay_count == 47 &&
+        g.net_last_server_tick == 1048 && !g.net_motion.total_snap_samples)
+        result |= 512;
+    net_reset_local_input_stream();
+    pose.server_tick = UINT32_MAX - 2u;
+    pose.x = LOCAL_PLAYER.ship->pos.x;
+    apply_remote_player_state(&pose);
+    pose.server_tick = 3;
+    pose.angle = 0.25f;
+    apply_remote_player_state(&pose);
+    net_observe_server_tick(UINT32_MAX);
+    if (g.net_last_server_tick == 3 && g.net_motion.authority_angle == pose.angle)
+        result |= 1024;
+
+    net_reset_local_input_stream();
+    net_latency_stats_t saved_ping = g.net_ping_latency;
+    float saved_rtt = g.net_last_ping_rtt;
+    net_latency_stats_reset(&g.net_ping_latency);
+    pose.server_tick = 1000;
+    apply_remote_player_state(&pose);
+    net_latency_stats_observe(&g.net_ping_latency, 0.9f, time);
+    net_latency_stats_observe(&g.net_ping_latency, 0.9f, time);
+    net_latency_stats_observe(&g.net_ping_latency, 2.0f, time);
+    g.net_last_ping_rtt = 0.9f;
+    for (int i = 0; i < 55; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    ++pose.server_tick;
+    apply_remote_player_state(&pose);
+    if (!g.net_motion.total_snap_samples && g.net_motion.tick_skew == 0 &&
+        g.net_replay_count == 54 &&
+        net_estimated_server_tick_now(pose.server_tick) == pose.server_tick +
+            NET_INPUT_APPLY_FUTURE_MAX_TICKS + 1)
+        result |= 2048;
+    for (unsigned i = 0; i <= NET_REPLAY_REBASE_SKEW_TICKS; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    apply_remote_player_state(&pose);
+    if (g.net_motion.total_snap_samples == 1 && !g.net_replay_count &&
+        g.net_prediction_tick == pose.server_tick)
+        result |= 4096;
+    net_observe_direct_tick(1001);
+    g.net_time = time + NET_LATENCY_STALE_SEC + 1.0f;
+    net_record_input_ack(1, 1002, 1002);
+    bool stale = g.net_motion.tick_skew == -1;
+    net_latency_stats_observe(&g.net_ping_latency, 0.04f, g.net_time);
+    net_latency_stats_observe(&g.net_ack_latency, 0.95f, g.net_time);
+    net_record_input_ack(2, 1003, 1003);
+    if (stale && g.net_motion.tick_skew == -4) result |= 8192;
+    net_reset_local_input_stream();
+    pose.server_tick = 1000;
+    apply_remote_player_state(&pose);
+    net_observe_direct_tick(1000);
+    g.net_time += 0.55f;
+    for (int i = 0; i < 66; ++i)
+        net_replay_record_prediction(&coast, SIM_DT);
+    net_record_input_ack(1, 1004, 1004);
+    LOCAL_PLAYER.ship->pos.x += 200.0f;
+    pose.x += 5.0f;
+    pose.server_tick = 1005;
+    apply_remote_player_state(&pose);
+    if (!g.net_motion.total_snap_samples && g.net_replay_count == 61 &&
+        g.net_prediction_tick == 1066) result |= 16384;
+    if (g.net_motion.max_correction_run == 195.0f &&
+        g.net_motion.travel_at_max_correction == 200.0f &&
+        g.net_motion.max_prediction_error == 5.0f) result |= 32768;
+    g.net_time = time;
+    g.net_ping_latency = saved_ping;
+    g.net_last_ping_rtt = saved_rtt;
+    return result;
+}
+
+static bool smoke_paced_flight(unsigned hz) {
+    net_reset_local_input_stream();
+    float start = g.net_time, accumulator = 0;
+    net_latency_stats_t saved_ping = g.net_ping_latency;
+    net_latency_stats_reset(&g.net_ping_latency);
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = LOCAL_PLAYER.ship->pos.x, .y = LOCAL_PLAYER.ship->pos.y,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    net_observe_direct_tick(pose.server_tick);
+    input_intent_t forward = {.thrust = 1.0f};
+    g.net_input_seq = 1;
+    for (unsigned frame = 1; frame <= 720; ++frame) {
+        g.net_time = start + frame * SIM_DT;
+        accumulator += net_prediction_frame_time(SIM_DT, false);
+        while (accumulator >= SIM_DT) {
+            net_replay_record_prediction(&forward, SIM_DT);
+            accumulator -= SIM_DT;
+        }
+        if (frame % 12) continue;
+        pose.server_tick = 1000 + frame * hz / 120;
+        if (frame % 240 == 0) net_observe_direct_tick(pose.server_tick);
+        apply_remote_player_state(&pose);
+    }
+    g.net_time = start;
+    g.net_ping_latency = saved_ping;
+    int32_t lead = (int32_t)(g.net_prediction_tick - pose.server_tick);
+    return !g.net_motion.total_snap_samples && lead >= 0 && lead < 12 &&
+           (hz != 120 || lead == 0);
+}
+
+static bool smoke_corrected_forward_flight(void) {
+    net_reset_local_input_stream();
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = 300.0f, .vx = 120.0f,
+        .has_input_tick_ack = true, .server_tick = 1000
+    };
+    apply_remote_player_state(&pose);
+    sp->input = (input_intent_t){.thrust = 1.0f};
+    net_step_local_render_offset(SIM_DT, 0);
+    g.net_motion.render_pos = sp->ship->pos;
+    pose.server_tick++;
+    for (int i = 0; i < 120; ++i) {
+        net_step_local_render_offset(SIM_DT, 0);
+        if (v2_len_sq(g.local_player_render_offset) != 0.0f) return false;
+    }
+    float start = g.net_time;
+    g.net_time += 0.625f;
+    bool held = net_prediction_frame_time(SIM_DT, false) == 0.0f &&
+                net_prediction_frame_time(SIM_DT, true) > 0.0f;
+    net_observe_server_tick(pose.server_tick);
+    bool resumed = net_prediction_frame_time(SIM_DT, false) > 0.0f;
+    g.net_time = start;
+    if (!held || !resumed) return false;
+    pose.x -= 20.0f;
+    pose.y += 5.0f;
+    apply_remote_player_state(&pose);
+    if (sp->ship->pos.x != pose.x) return false;
+    for (int i = 0; i < 72; ++i) {
+        sp->ship->pos.x += i == 32 ? -1.5f : 1.0f;
+        float ahead = (i & 1) ? 0.5f * SIM_DT : 0.0f;
+        net_step_local_render_offset(SIM_DT, ahead);
+        vec2 render = v2_add(sp->ship->pos, g.local_player_render_offset);
+        render.x += sp->ship->vel.x * ahead;
+        if (render.x < g.net_motion.render_pos.x ||
+            v2_len(g.local_player_render_offset) > 21.0f) return false;
+        g.net_motion.render_pos = render;
+    }
+    if (v2_len(g.local_player_render_offset) > 0.1f) return false;
+    sp->ship->vel.x = -100.0f;
+    sp->ship->pos.x -= 3.0f;
+    net_step_local_render_offset(SIM_DT, 0);
+    if (g.local_player_render_offset.x != 0.0f) return false;
+    sp->ship->vel.x = 100.0f;
+    sp->input.thrust = -1.0f;
+    net_step_local_render_offset(SIM_DT, 0);
+    return g.local_player_render_offset.x == 0.0f;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_heading_rebase_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+
+    net_reset_local_input_stream();
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .angle = 1.1163561f, .server_tick = 86416900,
+        .input_tick_ack = 86416900, .input_seq_ack = 65,
+        .has_input_tick_ack = true
+    };
+    apply_remote_player_state(&pose);
+    float step = 2.75f * SIM_DT;
+    sp->input.turn = -1.0f;
+    g.net_input_seq = 66;
+    for (int i = 0; i < 48; i++) {
+        float angle = sp->ship->angle;
+        net_replay_record_prediction(&sp->input, SIM_DT);
+        sp->ship->angle = net_turn_predict(&g.net_turn, 66, -1.0f,
+            angle, angle - step, step);
+    }
+    float before = sp->ship->angle;
+    pose.x += 10.0f;
+    pose.vx = 5.0f;
+    pose.input_seq_ack = 66;
+    apply_remote_player_state(&pose);
+    int result = g.net_motion.total_snap_samples == 1 &&
+        sp->ship->pos.x == pose.x && sp->ship->vel.x == pose.vx &&
+        !g.net_replay_count && g.net_prediction_tick == pose.server_tick;
+    float angle = sp->ship->angle;
+    angle = net_turn_predict(&g.net_turn, 66, -1.0f, angle, angle - step, step);
+    if (angle < before && before - angle < 2.0f * step) result |= 2;
+
+    sp->input.turn = 0.0f;
+    g.net_input_seq = 67;
+    sp->ship->angle = net_turn_predict(&g.net_turn, 67, 0.0f, angle, angle, step);
+    pose.server_tick++;
+    pose.input_tick_ack = pose.server_tick;
+    pose.input_seq_ack = 67;
+    pose.angle = 0.35f;
+    apply_remote_player_state(&pose);
+    angle = sp->ship->angle;
+    for (int i = 0; i < 60; i++)
+        angle = net_turn_predict(&g.net_turn, 67, 0.0f, angle, angle, step);
+    if (fabsf(angle - pose.angle) < 0.0001f) result |= 4;
+
+    net_reset_local_input_stream();
+    pose.flags = 4;
+    pose.x = g.world.stations[0].pos.x + 230.0f;
+    pose.y = g.world.stations[0].pos.y;
+    apply_remote_player_state(&pose);
+    NetPlayerShipState launch = {.player_id = pose.player_id, .hull = 100.0f};
+    apply_remote_player_ship(&launch);
+    if (g.net_launch_pose_pending) {
+        vec2 start = sp->ship->pos;
+        vec2 velocity = sp->ship->vel;
+        if (fabsf(v2_len(velocity) - 95.0f) < 0.01f && velocity.x > 0.0f)
+            result |= 16;
+        sp->input = (input_intent_t){0};
+        world_sim_step_player_only(&g.world, g.local_player_slot, SIM_DT);
+        if (sp->ship->pos.x - start.x > 0.5f) result |= 32;
+        sp->ship->vel = v2_scale(velocity, 0.5f);
+        apply_remote_player_ship(&launch);
+        if (fabsf(v2_len(sp->ship->vel) - 47.5f) < 0.01f)
+            result |= 64;
+        g.net_input_seq = 68;
+        sp->input.turn = 1.0f;
+        before = g.net_launch_heading;
+        angle = net_turn_predict(&g.net_turn, 68, 1.0f, before, before + step, step);
+        sp->ship->angle = angle;
+        pose.flags = 0;
+        pose.server_tick++;
+        pose.angle = wrap_angle(before - 0.21f);
+        apply_remote_player_state(&pose);
+        float next = net_turn_predict(&g.net_turn, 68, 1.0f,
+            sp->ship->angle, sp->ship->angle + step, step);
+        float delta = wrap_angle(next - angle);
+        if (delta > 0.0f && delta < step) result |= 8;
+    }
+    net_reset_local_input_stream();
+    net_anchor_prediction_tick(1000, true);
+    net_observe_direct_tick(1000);
+    float time = g.net_time;
+    g.net_time += 0.9f;
+    g.net_prediction_tick += MAX_SIM_STEPS_PER_FRAME;
+    net_record_input_ack(1, 1000 + MAX_SIM_STEPS_PER_FRAME, 1001);
+    if (!g.net_motion.max_tick_skew_abs) result |= 65536;
+    g.net_time = time;
+    g.local_server.active = false;
+    result |= smoke_delayed_clock_updates();
+    if (smoke_paced_flight(84) && smoke_paced_flight(104) &&
+        smoke_paced_flight(120)) result |= 131072;
+    if (smoke_corrected_forward_flight()) result |= 262144;
+    g.local_server.active = true;
+    net_reset_local_input_stream();
+    return result;
+}
+
+static bool smoke_launch_drift(NetPlayerState pose, NetPlayerShipState ship) {
+    net_reset_local_input_stream();
+    apply_remote_player_state(&pose);
+    apply_remote_player_ship(&ship);
+    net_predict_launch(15);
+    ship_t *body = LOCAL_PLAYER.ship;
+    if (LOCAL_PLAYER.docked) return false;
+    pose.flags = 0;
+    pose.vx = body->vel.x;
+    pose.vy = body->vel.y;
+    pose.angle = body->angle;
+    pose.x += 3.0f;
+    LOCAL_PLAYER.input = (input_intent_t){0};
+    for (int pass = 0; pass < 2; ++pass) {
+        int steps = pass ? 12 : 105;
+        for (int i = 0; i < steps; ++i) {
+            net_replay_record_prediction(&LOCAL_PLAYER.input, SIM_DT);
+            world_sim_step_player_only(&g.world, g.local_player_slot, SIM_DT);
+        }
+        vec2 expected = body->pos;
+        vec2 velocity = body->vel;
+        pose.server_tick += pass ? 12 : 120;
+        if (pass) {
+            pose.input_seq_ack = 1;
+            pose.input_tick_ack = 100;
+            pose.x += pose.vx * 12 * SIM_DT;
+            pose.y += pose.vy * 12 * SIM_DT;
+        } else expected.x += 3.0f;
+        apply_remote_player_state(&pose);
+        if (v2_len(v2_sub(body->pos, expected)) > (pass ? 8.0f : 0.1f) ||
+            v2_len(v2_sub(body->vel, velocity)) > (pass ? 12.0f : 0.1f) ||
+            g.net_replay_count != (pass ? 99 : 105)) return false;
+    }
+    /* A sudden contact changes velocity at the snapshot, after the outbound leg. */
+    float y = body->pos.y, vy = body->vel.y;
+    pose.vy += 113.0f;
+    apply_remote_player_state(&pose);
+    float travel = body->pos.y - y;
+    return !g.net_motion.total_snap_samples && body->vel.y - vy > 65.0f &&
+        travel > 25.0f && travel < 113.0f * 60.0f * SIM_DT;
+}
+
+static bool smoke_predicted_launch(void) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState berth = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = g.world.stations[0].pos.x + 230.0f, .y = g.world.stations[0].pos.y,
+        .has_input_tick_ack = true, .flags = 4, .server_tick = 100
+    };
+    NetPlayerShipState ship = {.player_id = berth.player_id, .hull = 100.0f, .docked = true};
+    net_reset_local_input_stream();
+    apply_remote_player_state(&berth);
+    apply_remote_player_ship(&ship);
+    net_predict_launch(10);
+    if (sp->docked || !net_launch_unconfirmed() ||
+        fabsf(v2_len(sp->ship->vel) - 95.0f) > 0.01f) return false;
+    sp->ship->vel.x = 30.0f;
+    berth.server_tick++;
+    berth.x += 1.0f;
+    apply_remote_player_state(&berth);
+    apply_remote_player_ship(&ship);
+    on_remote_action_result(9, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 101);
+    if (sp->docked || !net_launch_unconfirmed() || sp->ship->vel.x != 30.0f) return false;
+    g.net_turn.edge_seq = 3;
+    g.net_replay_count = 1;
+    on_remote_action_result(10, 0, NET_ACTION_RESULT_NOOP, NET_ACTION_LAUNCH, 102);
+    if (!sp->docked || net_launch_unconfirmed() || g.net_launch_pose_pending ||
+        g.net_turn.edge_seq || g.net_replay_count ||
+        sp->ship->pos.x != berth.x || sp->ship->vel.x != 0.0f) return false;
+    net_predict_launch(11);
+    on_remote_action_ack(11, 0, NET_ACTION_ACK_REJECTED, NET_ACTION_LAUNCH);
+    if (!sp->docked || net_launch_unconfirmed()) return false;
+    net_predict_launch(12);
+    float time = g.net_time;
+    g.net_time += 11.0f;
+    net_expire_launch();
+    g.net_time = time;
+    if (!sp->docked || net_launch_unconfirmed()) return false;
+    net_predict_launch(13);
+    sp->ship->vel.x = 32.0f;
+    on_remote_action_result(13, 0, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 110);
+    apply_remote_player_ship(&ship);
+    if (sp->docked) return false;
+    ship.docked = false;
+    apply_remote_player_ship(&ship);
+    apply_remote_player_state(&berth);
+    if (sp->docked || net_launch_unconfirmed() || sp->ship->vel.x != 32.0f)
+        return false;
+    on_remote_action_result(14, 0, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 111);
+    ship.docked = true;
+    apply_remote_player_ship(&ship);
+    if (!sp->docked || g.net_launch_pose_pending) return false;
+
+    NetPlayerState docked_pose = berth;
+    berth.server_tick = 112;
+    apply_remote_player_state(&berth);
+    g.camera_pos = v2(berth.x + 160.0f, berth.y);
+    net_predict_launch(15);
+    if (sp->docked || g.camera_pos.x != sp->ship->pos.x) return false;
+    vec2 tracking = v2(berth.x + 145.0f, berth.y);
+    g.camera_pos = tracking;
+    berth.flags = 0;
+    berth.server_tick = 113;
+    berth.vx = 95.0f;
+    apply_remote_player_state(&berth);
+    return !net_launch_unconfirmed() && v2_dist_sq(g.camera_pos, tracking) < 0.001f &&
+           smoke_launch_drift(docked_pose, ship);
+}
+
+static int smoke_run_dock_state_ordering(void) {
+    server_player_t *sp = &LOCAL_PLAYER;
+    NetPlayerState pose = {
+        .player_id = (uint8_t)g.local_player_slot, .active = true,
+        .x = sp->ship->pos.x, .y = sp->ship->pos.y,
+        .has_input_tick_ack = true, .flags = 4, .server_tick = 150
+    };
+    net_reset_local_input_stream();
+    apply_remote_player_state(&pose);
+    on_remote_action_result(1, 1, NET_ACTION_RESULT_OK, NET_ACTION_LAUNCH, 219);
+    NetPlayerShipState ship = {.player_id = pose.player_id};
+    apply_remote_player_ship(&ship);
+    pose.server_tick = 159;
+    apply_remote_player_state(&pose);
+    if (sp->docked) return 0;
+    on_remote_action_result(2, 2, NET_ACTION_RESULT_OK, NET_ACTION_DOCK, 251);
+    if (sp->docked) return 0;
+    ship.docked = true;
+    apply_remote_player_ship(&ship);
+    pose.flags = 0;
+    pose.server_tick = 240;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    pose.server_tick = 263;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    sp->docked = false;
+    pose.flags = 4;
+    pose.server_tick = 269;
+    apply_remote_player_state(&pose);
+    if (!sp->docked) return 0;
+    pose.flags = 0;
+    pose.server_tick = 270;
+    g.camera_pos = v2(pose.x - 64.0f, pose.y);
+    pose.vx = 38.0f;
+    pose.vy = -85.0f;
+    apply_remote_player_state(&pose);
+    ship.docked = false;
+    apply_remote_player_ship(&ship);
+    if (sp->docked || sp->ship->vel.x != pose.vx || sp->ship->vel.y != pose.vy ||
+        g.net_launch_pose_pending || g.camera_pos.x != pose.x - 64.0f) return 0;
+    net_reset_local_input_stream();
+    pose.server_tick = 1;
+    pose.flags = 4;
+    apply_remote_player_state(&pose);
+    if (!sp->docked || !g.net_local_state_ready) return 0;
+    float time = g.net_time;
+    g.net_time += 8.0f;
+    net_advance_docked_clock();
+    bool ready = g.net_prediction_tick >= 960 && g.net_prediction_tick <= 961 &&
+                 !g.net_replay_count && g.net_last_server_tick == 1;
+    pose.server_tick = 961;
+    pose.flags = 0;
+    apply_remote_player_state(&pose);
+    g.net_time = time;
+    bool launched = !sp->docked && g.net_prediction_tick == pose.server_tick &&
+                    g.net_motion.max_tick_skew_abs <= 2;
+    net_reset_local_input_stream();
+    pose.server_tick = 1;
+    pose.flags = 4;
+    apply_remote_player_state(&pose);
+    return ready && launched && sp->docked && g.net_local_state_ready;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int signal_smoke_dock_state_ordering_check(void) {
+    if (!emscripten_run_script_int(
+            "new URLSearchParams(location.search).get('smoke') === '1'") ||
+        !g.local_server.active || !net_is_loopback() ||
+        g.local_player_slot < 0 || g.local_player_slot >= MAX_PLAYERS)
+        return 0;
+    g.local_server.active = false;
+    bool predicted = smoke_predicted_launch();
+    int result = smoke_run_dock_state_ordering() && predicted;
+    g.local_server.active = true;
+    return result;
 }
 
 /* Isolated recovery gate: each case starts with a valid server pose and
@@ -5070,6 +5782,8 @@ static void on_remote_action_ack(uint16_t action_id, uint16_t input_seq,
             g.action_predict_timer,
             LOCAL_PLAYER.docked ? 1 : 0,
             g.station_balance);
+    if (action == NET_ACTION_LAUNCH && status == NET_ACTION_ACK_REJECTED)
+        net_finish_launch(action_id, action, false);
     if (status == NET_ACTION_ACK_REJECTED && action != NET_ACTION_NONE)
         g.action_predict_timer = 0.0f;
 }
@@ -5089,13 +5803,28 @@ static void on_remote_action_result(uint16_t action_id, uint16_t input_seq,
             g.station_balance,
             (unsigned)g.net_action_queue_count);
     if (server_tick != 0) {
-        net_observe_server_tick(server_tick);
+        if (status == NET_ACTION_RESULT_OK &&
+            (action == NET_ACTION_DOCK || action == NET_ACTION_LAUNCH))
+            net_note_dock_transition(server_tick);
+        net_observe_direct_tick(server_tick);
         if (!g.net_prediction_tick_valid) {
-            net_anchor_prediction_tick(server_tick, false);
+            net_anchor_prediction_tick(g.net_last_server_tick, false);
         }
     }
-    if (action == NET_ACTION_PRESENT_POD &&
-        status == NET_ACTION_RESULT_OK) {
+    net_finish_launch(action_id, action, status == NET_ACTION_RESULT_OK);
+    if (net_commission_hull(action) != HULL_CLASS_COUNT) {
+        if (status == NET_ACTION_RESULT_OK)
+            set_notice("Commissioned %s.", ship_loadout_name(
+                net_commission_hull(action)));
+        else if (status == NET_ACTION_RESULT_NOOP)
+            set_notice("%s", order_reject_message(ORDER_REJECT_GENERIC));
+    } else if (action >= NET_ACTION_BUY_SCAFFOLD_TYPED &&
+               action < NET_ACTION_BUY_SCAFFOLD_TYPED + MODULE_COUNT &&
+               status == NET_ACTION_RESULT_OK) {
+        set_notice("Ordered %s scaffold.", module_type_name(
+            (module_type_t)(action - NET_ACTION_BUY_SCAFFOLD_TYPED)));
+    } else if (action == NET_ACTION_PRESENT_POD &&
+               status == NET_ACTION_RESULT_OK) {
         set_notice(
             "Pod cargo unpacked with station-issued receipt continuity.");
     }
@@ -5161,7 +5890,8 @@ void net_observe_transport_latency_sample(float rtt_ms,
     float transport_rtt_sec = net_latency_transport_rtt_sec(
         raw_rtt_sec, server_turnaround_ms / 1000.0f);
     if (transport_rtt_sec <= 0.0f) return;
-    net_observe_server_tick(server_tick);
+    if (from_input_ack) net_observe_server_tick(server_tick);
+    else net_observe_direct_tick(server_tick);
     bool dedicated_ping_fresh =
         g.net_last_dedicated_ping_sample_time > 0.0f &&
         g.net_time - g.net_last_dedicated_ping_sample_time <=
@@ -5347,6 +6077,8 @@ static void net_queue_pending_action_if_any(void) {
         net_present_receipt_chains_for_action(action, buy_grade);
         if (net_send_signed_action(SIGNED_ACTION_INPUT_ACTION,
                                    payload, sizeof(payload))) {
+            if (action == NET_ACTION_LAUNCH && !net_is_loopback())
+                net_predict_launch(action_id);
             return;
         }
 
@@ -5519,12 +6251,15 @@ static void frame(void) {
     }
 
     /* --- Network authority: poll incoming and send input before sim. --- */
+    bool gameplay_ready = false;
     if (g.net_authority_enabled) {
         bool was_connected = net_is_connected();
+        net_advance_docked_clock();
         net_poll();
+        net_expire_launch();
         handle_net_protocol_mismatch();
         legacy_recovery_ui_update_adapter();
-        bool gameplay_ready =
+        gameplay_ready =
             !g.net_protocol_incompatible &&
             net_is_gameplay_ready() &&
             !legacy_recovery_ui_blocks_gameplay(
@@ -5698,6 +6433,15 @@ static void frame(void) {
                 g.net_input_timer = active_controls
                     ? NET_ACTIVE_INPUT_HEARTBEAT_SEC
                     : NET_INPUT_HEARTBEAT_SEC;
+                uint8_t turn_flags = NET_INPUT_LEFT | NET_INPUT_RIGHT;
+                if (flags & turn_flags)
+                    g.net_motion.turn_release_seq = 0;
+                else if (g.net_last_sent_flags & turn_flags)
+                    g.net_motion.turn_release_seq = g.net_input_seq;
+                if (!(flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = 0;
+                else if (!g.net_input_have_last || !(g.net_last_sent_flags & NET_INPUT_FIRE))
+                    g.net_pending_beam_seq = g.net_input_seq;
                 g.net_input_have_last = true;
                 g.net_last_sent_flags = flags;
                 g.net_last_sent_mining_target = mining_target;
@@ -5710,7 +6454,14 @@ static void frame(void) {
 
     death_cinematic_update_clock();
     double simulation_started = gameplay_observability_phase_begin();
-    advance_simulation_frame(frame_dt);
+    advance_simulation_frame(net_prediction_frame_time(frame_dt, net_is_loopback()));
+    /* sim_step samples station interactions after this frame's input send. */
+    if (gameplay_ready &&
+        (g.pending_net_action == NET_ACTION_DOCK ||
+         g.pending_net_action == NET_ACTION_LAUNCH) &&
+        !net_is_loopback() && net_has_identity_pubkey()) {
+        net_queue_pending_action_if_any();
+    }
     gameplay_observability_phase_end(
         GAMEPLAY_PHASE_SIMULATION, simulation_started);
 
@@ -6050,8 +6801,9 @@ int signal_mobile_control_flags(void) {
 
     if (LOCAL_PLAYER.autopilot_mode) {
         flags |= MOBILE_CTRL_AUTOPILOT_ON | MOBILE_CTRL_AUTOPILOT_READY;
-    } else if (signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos) >=
-               SIGNAL_BAND_OPERATIONAL) {
+    } else if (onboarding_autopilot_unlocked() &&
+               signal_strength_at(&g.world, LOCAL_PLAYER.ship->pos) >=
+                   SIGNAL_BAND_OPERATIONAL) {
         flags |= MOBILE_CTRL_AUTOPILOT_READY;
     }
 
@@ -6199,17 +6951,8 @@ int signal_station_panel_digit_slot_count(void) {
         return n > 3 ? 3 : n;
     }
     case STATION_VIEW_YARD: {
-        if (!station_has_module(st, MODULE_SHIPYARD)) return 0;
-        int shown = 0;
-        for (int t = 0; t < MODULE_COUNT && shown < 5; t++) {
-            module_type_t kit = (module_type_t)t;
-            if (module_kind(kit) == MODULE_KIND_NONE) continue;
-            if (!station_has_module(st, kit)) continue;
-            if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit))
-                continue;
-            shown++;
-        }
-        return shown;
+        module_type_t kits[YARD_KIT_COUNT];
+        return station_yard_kits(st, kits);
     }
     case STATION_VIEW_HISTORY:
         return 4;
@@ -6259,16 +7002,12 @@ int signal_mobile_digit_mask(void) {
         break;
     }
     case STATION_VIEW_YARD: {
-        if (!station_has_module(st, MODULE_SHIPYARD)) break;
-        int shown = 0;
-        for (int t = 0; t < MODULE_COUNT && shown < 5; t++) {
-            module_type_t kit = (module_type_t)t;
-            if (module_kind(kit) == MODULE_KIND_NONE) continue;
-            if (!station_has_module(st, kit)) continue;
-            if (!module_unlocked_for_player(LOCAL_PLAYER.ship->unlocked_modules, kit))
-                continue;
-            mask |= (1 << shown);
-            shown++;
+        module_type_t kits[YARD_KIT_COUNT];
+        int count = station_yard_kits(st, kits);
+        if (st->pending_scaffold_count < 4) {
+            int balance = (int)lroundf(player_current_balance());
+            for (int i = 0; i < count; i++)
+                if (balance >= scaffold_order_fee(kits[i])) mask |= 1 << i;
         }
         break;
     }
@@ -6281,6 +7020,28 @@ int signal_mobile_digit_mask(void) {
     }
 
     return mask;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void signal_mobile_station_top(int top) {
+    g.input.mobile_station_top = top;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *signal_mobile_yard_label(int action) {
+    const station_t *st = current_station_ptr();
+    if (!LOCAL_PLAYER.docked || !st || g.station_view != STATION_VIEW_YARD) return "";
+    int index = action - 40;
+    if (index >= 0 && index < YARD_HULL_COUNT && st->pending_ship_build_count < 4) {
+        hull_class_t hull = yard_hulls[index].hull;
+        if (station_shipyard_can_commission_hull_local(st, hull))
+            return ship_loadout_name(hull);
+    }
+    module_type_t kits[YARD_KIT_COUNT];
+    index = action - 20;
+    if (index >= 0 && index < station_yard_kits(st, kits))
+        return module_type_name(kits[index]);
+    return "";
 }
 
 static sapp_keycode mobile_action_key(int action) {
@@ -6308,7 +7069,10 @@ static sapp_keycode mobile_action_key(int action) {
     case 22: return SAPP_KEYCODE_3;
     case 23: return SAPP_KEYCODE_4;
     case 24: return SAPP_KEYCODE_5;
-    case 30: return SAPP_KEYCODE_O;          /* autopilot */
+    case 25: return SAPP_KEYCODE_6;
+    case 26: return SAPP_KEYCODE_7;
+    case 27: return SAPP_KEYCODE_8;
+    case 28: return SAPP_KEYCODE_9;
     case 31: return SAPP_KEYCODE_ESCAPE;     /* back / close */
     case 33: return SAPP_KEYCODE_G;          /* guide focus */
     case 32: return SAPP_KEYCODE_ENTER;      /* confirm recovery */
@@ -6318,12 +7082,22 @@ static sapp_keycode mobile_action_key(int action) {
 
 EMSCRIPTEN_KEEPALIVE
 void signal_mobile_key(int action, int down) {
+    if (action == 30) {
+        if (down) g.input.mobile_auto_pressed = true;
+        return;
+    }
+    if (action >= 40 && action < 40 + YARD_HULL_COUNT) {
+        if (down && LOCAL_PLAYER.docked && g.station_view == STATION_VIEW_YARD)
+            g.input.key_pressed[yard_hulls[action - 40].key] = true;
+        return;
+    }
     int kc = (int)mobile_action_key(action);
-    if (kc < 0 || kc >= KEY_COUNT) return;
+    if (kc <= 0 || kc >= KEY_COUNT) return;
 
     if (down) {
         g_mobile_virtual_key_down[kc] = true;
-        if (!g.input.key_down[kc]) {
+        /* Each Use tap is an edge, even before the previous tap's delayed keyup. */
+        if (!g.input.key_down[kc] || kc == SAPP_KEYCODE_E) {
             g.input.key_pressed[kc] = true;
             if (kc == SAPP_KEYCODE_SPACE) input_tractor_key_down();
         }

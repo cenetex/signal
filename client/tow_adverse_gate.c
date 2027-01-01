@@ -980,7 +980,7 @@ static void tow_gate_matrix_apply_target(
     if (!payload->target_active) {
         if (scenario->target_kind == ENTITY_KIND_ASTEROID) {
             NetAsteroidState state = {.index = (uint16_t)index};
-            apply_remote_asteroids(&state, 1);
+            apply_remote_asteroids(&state, 1, 0);
         } else if (scenario->target_kind == ENTITY_KIND_SCAFFOLD) {
             uint8_t slot = (uint8_t)index;
             apply_remote_scaffold_remove(&slot, 1);
@@ -1019,7 +1019,7 @@ static void tow_gate_matrix_apply_target(
             .ore = 1.0f,
             .radius = 12.0f,
         };
-        apply_remote_asteroids(&state, 1);
+        apply_remote_asteroids(&state, 1, 0);
     } else if (scenario->target_kind == ENTITY_KIND_SCAFFOLD) {
         NetScaffoldState state = {
             .index = (uint8_t)index,

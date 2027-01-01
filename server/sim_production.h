@@ -9,6 +9,8 @@
 #include "mining.h"
 
 /* Production API — called from world_sim_step */
+bool sim_smelt_drop_point(const station_t *st, int station_idx, commodity_t ore,
+                          const asteroid_t *fragment, vec2 *drop_point);
 void step_furnace_smelting(world_t *w, float dt);
 void sim_step_refinery_production(world_t *w, float dt);
 void sim_step_station_production(world_t *w, float dt);

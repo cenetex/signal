@@ -8,6 +8,7 @@ import {
   SIGNED_ACTION_BUY_INGOT,
   SIGNED_ACTION_DELIVER,
   createClientIdentity,
+  healthTickSummary,
   makeDisposableServerEnv,
   makePubkeyProof,
   makeRegisterPubkey,
@@ -103,4 +104,17 @@ test('backpressure mutations use signed actions with increasing nonces', () => {
       null, deliver.subarray(1, 13),
       identity.publicKey, deliver.subarray(13)),
     true);
+});
+
+test('cadence measures server time and still catches a stalled simulation', () => {
+  const samples = [
+    { atMs: 10, serverMs: 0, worldTick: 120 },
+    { atMs: 1810, serverMs: 1000, worldTick: 240 },
+    { atMs: 2050, serverMs: 2000, worldTick: 360 },
+  ];
+  assert.equal(healthTickSummary(samples, 1000).min_interval_hz, 120);
+  samples[2].worldTick = 240;
+  assert.equal(healthTickSummary(samples, 1000).min_interval_hz, 0);
+  delete samples[1].serverMs;
+  assert.equal(healthTickSummary(samples, 1000).min_interval_hz, 120 / 1.8);
 });

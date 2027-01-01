@@ -13,6 +13,15 @@
 #define ROCK_THROW_BALLISTIC_SECONDS 6.0f
 #define ASTEROID_THROW_TIMER_TICKS 12u  /* 120 Hz sim -> 0.1s timer quantum */
 #define ASTEROID_AMBIENT_DRAG 0.42f
+#define CARGO_POD_AMBIENT_DRAG 0.35f
+
+static inline float sim_limit_tow_velocity(vec2 *vel) {
+    float speed_sq = v2_len_sq(*vel);
+    if (speed_sq <= ASTEROID_MAX_SPEED * ASTEROID_MAX_SPEED) return 0.0f;
+    float speed = fixp_sqrtf(speed_sq);
+    *vel = v2_scale(*vel, ASTEROID_MAX_SPEED / speed);
+    return speed;
+}
 
 /* The 30 Hz asteroid pair plan is exhaustive for ordinary cells, then uses
  * four rotating cyclic-distance bands / bipartite matchings for dense cells.
@@ -114,6 +123,10 @@ void sim_world_integrate_bodies(world_t *w, sim_body_phase_t phase,
 sim_body_contact_t sim_body_resolve_static_circle(
     sim_body_t body, vec2 center, float obstacle_radius,
     vec2 obstacle_vel, float bounce_scale, float skin);
+
+sim_body_contact_t sim_body_resolve_corridor(
+    sim_body_t body, const geom_corridor_t *cor, const station_t *station,
+    const cargo_pod_t *pod, float bounce_scale, float skin);
 
 /* Physics API — called from world_sim_step. Build once from the already-built
  * asteroid_grid, then pass the same immutable plan to both pair paths. */

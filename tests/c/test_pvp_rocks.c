@@ -89,6 +89,7 @@ static void setup_two_players(world_t *w) {
     memcpy(w->players[1].session_token, "PLAYER_B", 8);
     for (int i = 0; i < 2; i++) {
         server_player_t *player = &w->players[i];
+        player->id = (uint8_t)i;
         player->session_ready = true;
         memset(player->pubkey, i == 0 ? 0x31 : 0x72,
                sizeof(player->pubkey));
@@ -317,9 +318,42 @@ TEST(test_thrown_timer_expiry_clears_ballistic_state) {
     ASSERT(memcmp(a->last_towed_token, "SMELTCRD", 8) == 0);
 }
 
+/* Keep the two hulls on a horizontal line. The seeded belt can deflect
+ * either ship in the environment pass before the ship-pair solver runs. */
+static void setup_ram_lane(world_t *w) {
+    setup_two_players(w);
+    vec2 center = w->players[1].ship->pos;
+    for (int i = 0; i < MAX_ASTEROIDS; i++) {
+        asteroid_t *a = &w->asteroids[i];
+        float reach = a->radius + 250.0f;
+        if (a->active && v2_dist_sq(center, a->pos) < reach * reach)
+            a->active = false;
+    }
+}
+
+TEST(test_light_ram_bumps_both_pilots_once_without_damage) {
+    WORLD_DECL;
+    setup_ram_lane(&w);
+    ship_t *a = w.players[0].ship, *b = w.players[1].ship;
+    float spacing = ship_hull_def(a)->ship_radius + ship_hull_def(b)->ship_radius;
+    a->pos = v2(b->pos.x - spacing + 1, b->pos.y);
+    a->vel = v2(55, 0);
+    b->vel = v2(0, 0);
+    float before_a = a->hull, before_b = b->hull;
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(a->hull, before_a, 0.001f);
+    ASSERT_EQ_FLOAT(b->hull, before_b, 0.001f);
+    ASSERT(w.bumps[0].speed > 50 && w.bumps[1].speed > 50);
+    ASSERT_EQ_INT(w.bumps[0].cause, DEATH_CAUSE_RAM);
+    ASSERT(w.bumps[0].direction.x > 0.99f && w.bumps[1].direction.x < -0.99f);
+    world_sim_step(&w, SIM_DT);
+    ASSERT_EQ_FLOAT(w.bumps[0].speed, 0, 0.001f);
+    ASSERT_EQ_FLOAT(w.bumps[1].speed, 0, 0.001f);
+}
+
 TEST(test_ramming_attributes_kill) {
     WORLD_DECL;
-    setup_two_players(&w);
+    setup_ram_lane(&w);
     server_player_t *rammer = &w.players[0];
     server_player_t *target = &w.players[1];
 
@@ -337,6 +371,15 @@ TEST(test_ramming_attributes_kill) {
     }
     ASSERT(death != NULL);
     ASSERT_EQ_INT(death->death.cause, DEATH_CAUSE_RAM);
+    const sim_event_t *hit = NULL;
+    for (int i = 0; i < w.events.count; i++) {
+        const sim_event_t *ev = &w.events.events[i];
+        if (ev->type == SIM_EVENT_DAMAGE && ev->player_id == target->id) hit = ev;
+    }
+    ASSERT(hit && hit->damage.fatal);
+    ASSERT_EQ_INT(hit->damage.cause, DEATH_CAUSE_RAM);
+    ASSERT(hit->damage.direction.x < -0.99f);
+    ASSERT(w.bumps[target->id].speed <= 0);
     ASSERT(memcmp(death->death.killer_token, rammer->session_token, 8) == 0);
     public_actor_id_t rammer_actor = public_actor_id_none();
     public_actor_id_t target_actor = public_actor_id_none();
@@ -479,6 +522,7 @@ void register_pvp_rocks_tests(void) {
     RUN(test_kill_attribution_via_thrown_by_token);
     RUN(test_stale_last_towed_token_does_not_credit_kill);
     RUN(test_thrown_timer_expiry_clears_ballistic_state);
+    RUN(test_light_ram_bumps_both_pilots_once_without_damage);
     RUN(test_ramming_attributes_kill);
     RUN(test_thrown_rock_kills_npc_emits_event);
     RUN(test_collectible_fragment_damages_ship);

@@ -219,6 +219,7 @@ TEST(test_roundtrip_batched_player_states) {
     players[3].ship->angle = 3.14f;
     players[3].docked = true;
     players[3].ship->tractor_active = true;
+    players[3].ship->hull_class = HULL_CLASS_TENDER;
     players[3].ship->tractor_level = 2;
     players[3].ship->towed_count = 2;
     players[3].ship->towed_fragments[0] = 301;
@@ -249,7 +250,8 @@ TEST(test_roundtrip_batched_player_states) {
     ASSERT_EQ_FLOAT(read_f32_le(&p1[1]), -50.0f, 0.01f);
     ASSERT(p1[21] & 4); /* docked */
     ASSERT(p1[21] & 16); /* tractor active */
-    ASSERT_EQ_INT(p1[22], 2);
+    ASSERT_EQ_INT(p1[22] & 15, 2);
+    ASSERT_EQ_INT(p1[22] >> 4, HULL_CLASS_TENDER);
     ASSERT_EQ_INT(p1[23], 2);
     ASSERT_EQ_INT((int)((uint16_t)p1[24] | ((uint16_t)p1[25] << 8)), 301);
     ASSERT_EQ_INT((int)((uint16_t)p1[26] | ((uint16_t)p1[27] << 8)), 1024);
@@ -815,9 +817,11 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
 
     players[0].actual_thrusting = false;
     players[0].ship->pos.x = 10.0f;
+    uint64_t in_flight = ahash;
     players[0].docked = true;
     alen = serialize_all_player_states(a, players, 1000u);
     ahash = net_world_players_semantic_hash(a, alen);
+    ASSERT(in_flight != ahash);
 
     players[0].ship->pos.x += 100.0f;
     players[0].ship->pos.y -= 25.0f;
@@ -830,7 +834,9 @@ TEST(test_world_players_semantic_hash_ignores_pose_and_input_ack_tail) {
     players[0].docked = false;
     blen = serialize_all_player_states(b, players, 1001u);
     bhash = net_world_players_semantic_hash(b, blen);
-    ASSERT(ahash == bhash);
+    ASSERT(ahash != bhash);
+    ASSERT(in_flight == bhash);
+    ahash = bhash;
 
     players[0].beam_active = true;
     blen = serialize_all_player_states(b, players, 1001u);
@@ -1147,6 +1153,65 @@ TEST(test_asteroid_delta_towed_fragments_use_tighter_motion_gate) {
     ASSERT_EQ_INT(motion_q_len,
                   ASTEROID_MOTION_Q_MSG_HEADER + ASTEROID_MOTION_Q_RECORD_SIZE);
     ASSERT_EQ_INT((int)motion_sent_tick[6], 112);
+}
+
+TEST(test_asteroid_impulses_precede_throttled_motion) {
+    WORLD_DECL;
+    asteroid_impulse_reference_t refs[MAX_ASTEROIDS] = {0};
+    uint16_t indices[MAX_ASTEROIDS];
+    uint8_t buf[ASTEROID_Q_MSG_HEADER + 2 * ASTEROID_Q_RECORD_SIZE + MOTION_TICK_SUFFIX];
+    asteroid_t *a = &w.asteroids[759];
+    *a = (asteroid_t){ .active = true, .fracture_child = true,
+        .pos = {328, -2240}, .vel = {12, 0} };
+    w.asteroids[82] = (asteroid_t){ .active = true, .pos = {2092, -2480} };
+    int n = asteroid_collect_impulses(refs, w.asteroids, indices);
+    ASSERT_EQ_INT(n, 2);
+    int len = asteroid_serialize_nearby_impulses(
+        buf, w.asteroids, indices, n, v2(302, -2245), 148);
+    ASSERT_EQ_INT(len, sizeof(buf) - ASTEROID_Q_RECORD_SIZE);
+    ASSERT_EQ_INT(buf[0], NET_MSG_WORLD_ASTEROIDS_Q);
+    ASSERT_EQ_INT(read_u16_le(buf + 1), 1);
+    ASSERT_EQ_INT(read_u16_le(buf + 3), 759);
+    ASSERT_EQ_INT(read_u32_le(buf + len - MOTION_TICK_SUFFIX), 148);
+    server_replication_t *r = &w.replications[0];
+    ASSERT(!r->asteroid_sent[759]);
+    asteroid_commit_impulses(r, w.asteroids, buf, 148);
+    ASSERT(r->asteroid_sent[759]);
+    ASSERT(!r->asteroid_sent[82]);
+    ASSERT_EQ_INT(r->asteroid_motion_sent_tick[759], 148);
+    ASSERT_EQ_FLOAT(r->asteroid_motion_sent_vel[759].x, 12, 0.001f);
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->fracture_seed[0]++;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    ASSERT_EQ_INT(indices[0], 759);
+    w.asteroids[82].vel = v2(304, -77);
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    ASSERT_EQ_INT(indices[0], 82);
+    ASSERT_EQ_INT(asteroid_serialize_nearby_impulses(
+        buf, w.asteroids, indices, 1, v2(302, -2245), 558), 0);
+}
+
+TEST(test_asteroid_impulses_track_reversal_and_accumulated_acceleration) {
+    WORLD_DECL;
+    asteroid_impulse_reference_t refs[MAX_ASTEROIDS] = {0};
+    uint16_t indices[MAX_ASTEROIDS];
+    asteroid_t *a = &w.asteroids[1509];
+    a->active = true;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->vel.x = 45;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->vel.x = -45;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->vel.x = -15;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->vel.x = 10;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->pos.x += 20;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
+    a->active = false;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 0);
+    a->active = true;
+    ASSERT_EQ_INT(asteroid_collect_impulses(refs, w.asteroids, indices), 1);
 }
 
 TEST(test_dirty_accelerated_asteroid_uses_tow_motion_cadence) {
@@ -2430,6 +2495,7 @@ TEST(test_asteroid_delta_uses_compact_state_stream_for_known_dirty) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +
@@ -2538,6 +2604,27 @@ TEST(test_asteroid_identity_change_forces_full_upsert) {
     ASSERT_EQ_INT((int)identity_sent_sig[7],
                   (int)asteroid_identity_signature(&asteroids[7]));
     ASSERT_EQ_INT((int)state_sent_tick[7], 101);
+
+    asteroids[7].fracture_seed[0] = 7;
+    ASSERT(asteroid_identity_signature(&asteroids[7]) != identity_sent_sig[7]);
+    asteroids[7].fracture_seed[0] = 0;
+    uint32_t motion_tick[MAX_ASTEROIDS] = {0};
+    vec2 motion_pos[MAX_ASTEROIDS] = {0};
+    motion_pos[7] = asteroids[7].pos;
+    asteroids[7].pos.x += 1000.0f;
+    asteroids[7].vel = v2(0.0f, 0.0f);
+    full_len = serialize_asteroids_for_player_split_ext_state_budget_at_tick(
+        full, NULL, NULL, NULL, NULL,
+        motion, &motion_len, motion_q, &motion_q_len,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        state_q, &state_q_len, NULL, NULL,
+        asteroids, v2(0.0f, 0.0f), sent,
+        motion_tick, motion_pos, NULL, identity_sent_sig,
+        state_sent_tick, state_sent_sig, state_sent_semantic_sig,
+        102u, -1);
+    ASSERT_EQ_INT(full_len, ASTEROID_MSG_HEADER + ASTEROID_RECORD_SIZE);
+    ASSERT_EQ_FLOAT(read_f32_le(&p[3]), 1080.0f, 0.01f);
+    ASSERT_EQ_FLOAT(motion_pos[7].x, 1080.0f, 0.01f);
 }
 
 TEST(test_asteroid_cache_invalidation_preserves_pending_removal) {
@@ -2615,6 +2702,7 @@ TEST(test_asteroid_delta_coalesces_dirty_state_stream_per_player) {
     asteroids[7].crystal_stage = CRYSTAL_STAGE_INTERMEDIATE;
     asteroids[7].phase = ASTEROID_PHASE_GAS_RICH;
     sent[7] = true;
+    motion_sent_pos[7] = asteroids[7].pos;
 
     uint8_t full[ASTEROID_MSG_HEADER + MAX_ASTEROIDS * ASTEROID_RECORD_SIZE];
     uint8_t motion[ASTEROID_MOTION_MSG_HEADER +
@@ -2881,6 +2969,22 @@ TEST(test_cargo_trade_summary_tracks_price_and_origin) {
     ASSERT_EQ_INT(read_u32_le(compact + 62), quote);
     ASSERT_EQ_INT(full[76], 1);
     ASSERT_EQ_INT(compact[66], 1);
+    ASSERT(!(full[34] & (CARGO_POD_SUMMARY_BILLET | CARGO_POD_SUMMARY_HOT)));
+    w.time = 1.0;
+    pod->manifest_units[0].mined_block = 120;
+    pod->has_shell_frame = false;
+    uint64_t hot = cargo_pod_net_semantic_sig_for_world(&w, 0, pod);
+    serialize_one_cargo_pod_for_world(full, 0, pod, &w);
+    serialize_one_cargo_pod_q_for_world(compact, 0, pod, &w);
+    ASSERT(full[34] & CARGO_POD_SUMMARY_HOT);
+    ASSERT(full[34] & CARGO_POD_SUMMARY_BILLET);
+    ASSERT_EQ_INT(full[34], compact[24]);
+    w.time += BILLET_COOL_SECONDS;
+    ASSERT(cargo_pod_net_semantic_sig_for_world(&w, 0, pod) != hot);
+    serialize_one_cargo_pod_q_for_world(compact, 0, pod, &w);
+    ASSERT(compact[24] & CARGO_POD_SUMMARY_BILLET);
+    ASSERT(!(compact[24] & CARGO_POD_SUMMARY_HOT));
+    pod->has_shell_frame = true;
     uint64_t before = cargo_pod_net_semantic_sig_for_world(&w, 0, pod);
     w.stations[0].base_price[COMMODITY_FRAME] *= 2;
     ASSERT(cargo_pod_net_semantic_sig_for_world(&w, 0, pod) != before);
@@ -5483,6 +5587,136 @@ TEST(test_pending_input_ack_emits_single_authoritative_state) {
     ASSERT_EQ_INT(cap.count, 1);
 }
 
+TEST(test_owner_motion_real_launch_precedes_private_status) {
+    WORLD_DECL;
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    player_init_ship(sp, &w);
+    sp->connected = true;
+    ASSERT(sp->docked);
+    server_player_note_authoritative_ack_state(sp, w.tick);
+    vec2 before = sp->ship->vel;
+    sp->input.launch = true;
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!sp->docked);
+    ASSERT(v2_len(sp->ship->vel) > 80.0f);
+    auth_state_capture_t pose = {0};
+    ASSERT(server_emit_owner_motion(NULL, sp, 0, w.tick, before,
+                                    true, auth_state_capture_sink, &pose));
+    ASSERT_EQ_FLOAT(read_f32_le(&pose.data[10]), sp->ship->vel.x, 0.001f);
+    ASSERT_EQ_FLOAT(read_f32_le(&pose.data[14]), sp->ship->vel.y, 0.001f);
+    static server_private_snapshot_scratch_t scratch;
+    packet_capture_t cap = {0};
+    server_emit_private_snapshot_for_player(
+        &w, 0, true, packet_capture_sink, &cap, &scratch);
+    ASSERT_EQ_INT(cap.type[0], NET_MSG_PLAYER_SHIP);
+    ASSERT(!packet_capture_has_type(&cap, NET_MSG_STATE));
+}
+
+TEST(test_owner_motion_launch_and_dock_without_input) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.docked = true;
+    sp.last_input_seq = 17;
+    sp.last_input_tick = 39;
+    sp.last_input_client_sent_ms = 40;
+    sp.last_input_server_recv_ms = 55;
+    sp.ship->towed_scaffold = -1;
+    server_player_note_authoritative_ack_state(&sp, 100);
+    server_pending_input_ack_t pending = {0};
+    auth_state_capture_t cap = {0};
+    sp.docked = false;
+    sp.ship->vel = v2(0.0f, -95.0f);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 2, 101, v2(0, 0),
+                                    false, auth_state_capture_sink, &cap));
+    ASSERT_EQ_INT(cap.count, 1);
+    ASSERT_EQ_INT(cap.len, NET_STATE_AUTH_SIZE);
+    ASSERT_EQ_INT(cap.data[0], NET_MSG_STATE);
+    ASSERT_EQ_INT(cap.data[1], 2);
+    ASSERT_EQ_FLOAT(read_f32_le(&cap.data[14]), -95.0f, 0.01f);
+    ASSERT(!(cap.data[22] & 4u));
+    ASSERT_EQ_INT(read_u16_le(&cap.data[NET_STATE_AUTH_INPUT_ACK_OFFSET]), 17);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_TICK_OFFSET]), 101);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_INPUT_TICK_OFFSET]), 39);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET]), 0);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET]), 0);
+    ASSERT(!server_emit_owner_motion(&pending, &sp, 2, 101, v2(0, 0),
+                                     true, auth_state_capture_sink, &cap));
+    sp.docked = true;
+    sp.ship->vel = v2(0, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 2, 102, v2(0, -95),
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT(cap.data[22] & 4u);
+    ASSERT_EQ_INT(cap.count, 2);
+    ASSERT(!server_owner_motion_due(&sp, 1000, v2(0, 0), true));
+}
+
+TEST(test_owner_motion_bounds_coasting_and_merges_input) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.ship->towed_scaffold = -1;
+    sp.ship->vel = v2(30, 0);
+    server_player_note_authoritative_ack_state(&sp, UINT32_MAX - 5u);
+    server_pending_input_ack_t pending = {0};
+    auth_state_capture_t cap = {0};
+    for (uint32_t i = 1; i <= 120; i++) {
+        sp.ship->pos.x += 0.25f;
+        bool sent = server_emit_owner_motion(&pending, &sp, 0, i - 6u,
+            sp.ship->vel, true, auth_state_capture_sink, &cap);
+        ASSERT_EQ_INT(sent, i % 12u == 0);
+    }
+    ASSERT_EQ_INT(cap.count, 10);
+    sp.last_input_seq = 23;
+    sp.last_input_tick = 115;
+    sp.last_input_client_sent_ms = 51;
+    sp.last_input_server_recv_ms = 98;
+    ASSERT(server_pending_input_ack_note(&pending, &sp, 22, 115));
+    sp.ship->vel = v2(-30, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 0, 116, v2(30, 0),
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT_EQ_INT(cap.count, 11);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_TICK_OFFSET]), 116);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_INPUT_TICK_OFFSET]), 115);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_CLIENT_SENT_MS_OFFSET]), 51);
+    ASSERT_EQ_INT(read_u32_le(&cap.data[NET_STATE_AUTH_SERVER_RECV_MS_OFFSET]), 98);
+    ASSERT(!pending.pending);
+    ASSERT(!server_emit_pending_input_ack_adaptive(&pending, &sp, 0, false,
+                                                    auth_state_capture_sink, &cap));
+    ASSERT(!server_owner_motion_due(&sp, 128, sp.ship->vel, false));
+    sp.ship->vel = v2(0, 0);
+    ASSERT(server_emit_owner_motion(&pending, &sp, 0, 128, sp.ship->vel,
+                                    true, auth_state_capture_sink, &cap));
+    ASSERT(!server_owner_motion_due(&sp, 1000, sp.ship->vel, true));
+}
+
+TEST(test_owner_motion_prioritizes_tows_and_dock_approach) {
+    SERVER_PLAYER_DECL(sp);
+    sp.connected = true;
+    sp.ship->towed_scaffold = -1;
+    server_player_note_authoritative_ack_state(&sp, 100);
+    sp.ship->towed_pod_count = 1;
+    sp.ship->towed_pods[0] = 9;
+    ASSERT(server_owner_motion_due(&sp, 101, v2(0, 0), true));
+    server_player_note_authoritative_ack_state(&sp, 101);
+    ASSERT(!server_owner_motion_due(&sp, 106, v2(0, 0), true));
+    ASSERT(server_owner_motion_due(&sp, 107, v2(0, 0), true));
+    server_player_note_authoritative_ack_state(&sp, 107);
+    sp.ship->towed_pods[0] = 10;
+    ASSERT(server_owner_motion_due(&sp, 108, v2(0, 0), true));
+    sp.ship->towed_pod_count = 0;
+    server_player_note_authoritative_ack_state(&sp, 109);
+    sp.ship->towed_scaffold = 0;
+    ASSERT(server_owner_motion_due(&sp, 110, v2(0, 0), true));
+    sp.ship->towed_scaffold = -1;
+    sp.ship->towed_count = 1;
+    sp.ship->towed_fragments[0] = 42;
+    ASSERT(server_owner_motion_due(&sp, 111, v2(0, 0), true));
+    sp.ship->towed_count = 0;
+    sp.docking_approach = true;
+    ASSERT(!server_owner_motion_due(&sp, 114, v2(0, 0), true));
+    ASSERT(server_owner_motion_due(&sp, 115, v2(0, 0), true));
+}
+
 TEST(test_pending_input_ack_adaptive_prefers_tiny_clean_ack) {
     SERVER_PLAYER_DECL(sp);
     sp.id = 2;
@@ -5508,6 +5742,37 @@ TEST(test_pending_input_ack_adaptive_prefers_tiny_clean_ack) {
     ASSERT_EQ_INT(cap.count, 1);
     ASSERT_EQ_INT(cap.type[0], NET_MSG_INPUT_APPLIED);
     ASSERT_EQ_INT(cap.len[0], NET_INPUT_APPLIED_SIZE);
+}
+
+TEST(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal) {
+    WORLD_DECL;
+    test_world_bind_ship_slots(&w);
+    world_reset(&w);
+    server_player_t *sp = &w.players[0];
+    sp->connected = true;
+    sp->session_ready = true;
+    player_init_ship(sp, &w);
+    sp->docked = false;
+
+    const float turns[] = {1.0f, 1.0f, -1.0f, -1.0f, 0.0f, 0.0f};
+    const uint8_t expected[] = {
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED,
+        NET_MSG_STATE, NET_MSG_INPUT_APPLIED
+    };
+    for (uint16_t i = 0; i < sizeof(expected); ++i) {
+        input_intent_t intent = {.turn = turns[i]};
+        server_player_queue_movement_input(sp, &intent, i + 1, w.tick + 1);
+        world_sim_step(&w, SIM_DT);
+        server_pending_input_ack_t pending = {0};
+        ASSERT(server_pending_input_ack_note(&pending, sp, i, w.tick));
+        packet_capture_t cap = {0};
+        ASSERT(server_emit_pending_input_ack_adaptive(
+            &pending, sp, 0, false, packet_capture_sink, &cap));
+        ASSERT_EQ_INT(cap.count, 1);
+        ASSERT_EQ_INT(cap.type[0], expected[i]);
+    }
+    world_cleanup(&w);
 }
 
 TEST(test_pending_input_ack_adaptive_promotes_first_or_forced_state) {
@@ -6015,6 +6280,18 @@ TEST(test_private_snapshot_emits_idle_authoritative_heartbeat) {
     ASSERT_EQ_INT(cap.len[0], NET_STATE_AUTH_SIZE);
     ASSERT_EQ_INT((int)sp->replication->input_ack_state_tick,
                   100 + INPUT_ACK_STATE_HEARTBEAT_TICKS);
+
+    sp->docked = true;
+    w.tick++;
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT_EQ_INT(cap.type[0], NET_MSG_STATE);
+    ASSERT_EQ_INT(sp->replication->input_ack_state_tick, w.tick);
+    memset(&cap, 0, sizeof(cap));
+    server_emit_private_snapshot_for_player(
+        &w, 0, false, packet_capture_sink, &cap, &scratch);
+    ASSERT(!packet_capture_has_type(&cap, NET_MSG_STATE));
 }
 
 TEST(test_station_snapshot_emitter_sequence_shared) {
@@ -7578,7 +7855,7 @@ TEST(test_station_identity_serializes_operator_text) {
     ASSERT_EQ_INT(len, STATION_IDENTITY_SIZE);
     ASSERT_EQ_INT(STATION_IDENTITY_SIZE,
                   STATION_IDENTITY_HULL_SIZE + STATION_IDENTITY_FACTION_SIZE +
-                      STATION_IDENTITY_POLICY_SIZE);
+                      STATION_IDENTITY_POLICY_SIZE + STATION_EXTRA_HULLS);
 
     int moff = 59 + COMMODITY_COUNT * 4 + 4
         + 1 + MAX_MODULES_PER_STATION * STATION_MODULE_RECORD_SIZE
@@ -7722,9 +7999,10 @@ TEST(test_station_identity_q_compacts_sparse_text_and_lists) {
     ASSERT_EQ_INT(compact[off], 0xAB);
     off += STATION_IDENTITY_PUBKEY_LEN;
     ASSERT_EQ_INT(compact[off + HULL_CLASS_HAULER], 4);
-    off += HULL_CLASS_COUNT + STATION_IDENTITY_FACTION_SIZE;
+    off += STATION_BASE_HULLS + STATION_IDENTITY_FACTION_SIZE;
     ASSERT_EQ_INT(compact[off++], 1);
     ASSERT_EQ_INT(compact[off++], STATION_POLICY_CARD_BLACK_MARKET);
+    off += STATION_EXTRA_HULLS;
     ASSERT_EQ_INT(off, len);
 }
 
@@ -7790,6 +8068,23 @@ TEST(test_station_identity_serializes_faction_trailer) {
     ASSERT_EQ_INT(buf[moff++], 2);
     ASSERT_EQ_INT(buf[moff++], STATION_POLICY_CARD_PROVENANCE_SCREENING);
     ASSERT_EQ_INT(buf[moff++], STATION_POLICY_CARD_BLACK_MARKET);
+}
+
+TEST(test_station_ring_refresh_tracks_prediction_error) {
+    station_t st = {0};
+    st.arm_count = 1;
+    station_ring_baseline_t sent = {.tick = 40u, .rotation = {1.0f}, .omega = {0.04f}};
+    st.arm_rotation[0] = 1.4f + TWO_PI_F;
+    st.arm_omega[0] = 0.04f;
+    ASSERT(!station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] += 0.02f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    st.arm_rotation[0] = 1.4f;
+    st.arm_omega[0] = 0.03f;
+    ASSERT(station_ring_refresh_due(&sent, &st, 1240u));
+    ASSERT(!station_ring_refresh_due(&sent, &st, 159u));
+    sent.tick = UINT32_MAX - 99u;
+    ASSERT(station_ring_refresh_due(&sent, &st, 20u));
 }
 
 TEST(test_station_identity_semantic_hash_ignores_ring_drift) {
@@ -8735,12 +9030,15 @@ TEST(test_ticked_movement_input_applies_on_sim_tick) {
     intent.thrust = 1.0f;
     intent.mine = true;
     intent.mining_target_hint = 7;
+    ASSERT(sp->replication != NULL);
+    sp->replication->world_players_cache.valid = true;
     server_player_queue_movement_input(sp, &intent, 77, 2);
 
     world_sim_step(&w, SIM_DT);
     ASSERT_EQ_INT((int)w.tick, 1);
     ASSERT_EQ_INT((int)sp->last_input_seq, 0);
     ASSERT_EQ_FLOAT(sp->input.turn, 0.0f, 0.01f);
+    ASSERT(sp->replication->world_players_cache.valid);
 
     world_sim_step(&w, SIM_DT);
     ASSERT_EQ_INT((int)w.tick, 2);
@@ -8750,6 +9048,21 @@ TEST(test_ticked_movement_input_applies_on_sim_tick) {
     ASSERT_EQ_FLOAT(sp->input.thrust, 1.0f, 0.01f);
     ASSERT(sp->input.mine);
     ASSERT_EQ_INT(sp->input.mining_target_hint, 7);
+    ASSERT(!sp->replication->world_players_cache.valid);
+
+    sp->replication->world_players_cache.valid = true;
+    server_player_queue_movement_input(sp, &intent, 78, 3);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->replication->world_players_cache.valid);
+
+    intent.mine = false;
+    server_player_queue_movement_input(sp, &intent, 79, 4);
+    intent.mine = true;
+    server_player_queue_movement_input(sp, &intent, 80, 5);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(sp->replication->world_players_cache.valid);
+    world_sim_step(&w, SIM_DT);
+    ASSERT(!sp->replication->world_players_cache.valid);
 
     world_cleanup(&w);
 }
@@ -9064,7 +9377,13 @@ TEST(test_protocol_info_serializes_stream_map) {
     uint8_t buf[PROTOCOL_INFO_SIZE];
     int len = serialize_protocol_info(buf, 8, 50, 100, 250, 300, 2000);
 
-    ASSERT_EQ_INT(SIGNAL_PROTOCOL_VERSION, 8);
+    ASSERT_EQ_INT(SIGNAL_PROTOCOL_VERSION, 9);
+    for (int h = 0; h < HULL_CLASS_COUNT; h++) {
+        uint8_t action = net_commission_action((hull_class_t)h);
+        ASSERT(action != NET_ACTION_PRESENT_POD);
+        ASSERT_EQ_INT(net_commission_hull(action), h);
+    }
+    ASSERT_EQ_INT(net_commission_hull(NET_ACTION_PRESENT_POD), HULL_CLASS_COUNT);
     ASSERT_EQ_INT(SIGNAL_PROTOCOL_CHALLENGE_PUBKEY_PROOF_VERSION, 3);
     ASSERT(len >= PROTOCOL_INFO_HEADER_SIZE);
     ASSERT(len <= PROTOCOL_INFO_SIZE);
@@ -9896,6 +10215,20 @@ TEST(test_events_for_recipient_filters_local_only_damage) {
     ASSERT_EQ_INT(buf[2], SIM_EVENT_DAMAGE);
     ASSERT_EQ_INT(buf[3], 5);
     ASSERT_EQ_INT(buf[2 + NET_EVENT_RECORD_SIZE], SIM_EVENT_DEATH);
+
+    uint8_t record[NET_EVENT_V2_RECORD_SIZE];
+    const uint8_t *payload = record + NET_EVENT_V2_PAYLOAD_OFFSET;
+    serialize_event_record_v2(record, &events.events[0]);
+    ASSERT_EQ_INT(payload[12] | payload[13] | payload[14] | payload[15], 0);
+    events.events[0].damage.direction = v2(-1, 0);
+    events.events[0].damage.cause = DEATH_CAUSE_RAM;
+    events.events[0].damage.fatal = true;
+    serialize_event_record_v2(record, &events.events[0]);
+    ASSERT_EQ_FLOAT(read_f32_le(payload), 7.0f, 0.001f);
+    ASSERT_EQ_INT(payload[12], 1);
+    ASSERT_EQ_INT(payload[13], 128);
+    ASSERT_EQ_INT(payload[14], DEATH_CAUSE_RAM);
+    ASSERT_EQ_INT(payload[15], 1);
 }
 
 TEST(test_public_event_records_exclude_session_bearers) {
@@ -10148,6 +10481,8 @@ void register_protocol_main_tests(void) {
     RUN(test_asteroid_delta_sends_dirty_or_moving_repeat);
     RUN(test_asteroid_delta_throttles_clean_moving_repeat_by_tick);
     RUN(test_asteroid_delta_towed_fragments_use_tighter_motion_gate);
+    RUN(test_asteroid_impulses_precede_throttled_motion);
+    RUN(test_asteroid_impulses_track_reversal_and_accumulated_acceleration);
     RUN(test_dirty_accelerated_asteroid_uses_tow_motion_cadence);
     RUN(test_asteroid_delta_throttles_far_slow_moving_repeat);
     RUN(test_asteroid_delta_relaxes_outer_near_slow_motion);
@@ -10243,6 +10578,11 @@ void register_protocol_main_tests(void) {
     RUN(test_pending_input_ack_coalesces_to_latest_sequence);
     RUN(test_authoritative_player_state_emitter_sends_only_on_sequence_change);
     RUN(test_pending_input_ack_emits_single_authoritative_state);
+    RUN(test_pending_input_ack_adaptive_promotes_steering_release_and_reversal);
+    RUN(test_owner_motion_real_launch_precedes_private_status);
+    RUN(test_owner_motion_launch_and_dock_without_input);
+    RUN(test_owner_motion_bounds_coasting_and_merges_input);
+    RUN(test_owner_motion_prioritizes_tows_and_dock_approach);
     RUN(test_pending_input_ack_adaptive_prefers_tiny_clean_ack);
     RUN(test_pending_input_ack_adaptive_promotes_first_or_forced_state);
     RUN(test_pending_input_ack_adaptive_promotes_drifted_state);
@@ -10271,6 +10611,7 @@ void register_protocol_main_tests(void) {
     RUN(test_station_identity_q_compacts_sparse_text_and_lists);
     RUN(test_station_identity_serializes_pending_ship_builds_without_owners);
     RUN(test_station_identity_serializes_faction_trailer);
+    RUN(test_station_ring_refresh_tracks_prediction_error);
     RUN(test_station_identity_semantic_hash_ignores_ring_drift);
     RUN(test_payload_cache_suppresses_unchanged_station_identity_per_connection);
     RUN(test_deferable_snapshot_classification_preserves_ack_lane);
