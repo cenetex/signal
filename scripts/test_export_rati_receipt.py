@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -13,6 +14,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_pinned_receipt_cases(self):
+        bundle = ROOT / "contracts/rati-receipt/v1"
+        lock = json.loads((bundle.parent / "v1.lock.json").read_text(encoding="utf-8"))
+        assert lock["source"] == "cenetex/braid"
+        assert len(lock["revision"]) == 40 and all(c in "0123456789abcdef" for c in lock["revision"])
+        actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in bundle.iterdir()}
+        assert set(actual) == {"README.md", "schema.json", "example.json", "vectors.json"}
+        assert actual == lock["sha256"], "RATi v1 bundle differs from the reviewed BRAID pin"
+        example = json.loads((bundle / "example.json").read_text(encoding="utf-8"))
+        cases = json.loads((bundle / "vectors.json").read_text(encoding="utf-8"))
+        assert {case["valid"] for case in cases} == {True, False}
+        for case in cases:
+            receipt = {**example, **case["replace"], "sha256": case["sha256"]}
+            self.assertEqual(verify(receipt), case["valid"], case["name"])
+            if case["valid"]:
+                self.assertEqual(seal(receipt), receipt, case["name"])
+
     def test_shared_vector(self):
         receipt = json.loads((ROOT / "contracts/rati-receipt/v1/example.json").read_text())
         self.assertTrue(verify(receipt))

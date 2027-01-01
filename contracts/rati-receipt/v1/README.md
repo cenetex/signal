@@ -21,7 +21,8 @@ Format changes require a new version and matching consumer tests.
 
 The JSON text fields retain the original number spelling, integer width, nulls,
 and ordering. A reader checks the envelope first, then parses these two fields
-with the application's own number handling. Each must be a JSON object.
+with the application's own number handling. Each must be a JSON object
+with unique member names at every depth.
 Applications keep private evidence within their existing access controls.
 
 ## Digest algorithm
@@ -63,3 +64,18 @@ come from the application's evidence and authentication checks.
 | `cosyworld.avatar-profile.v1` | Canonical avatar profile, world/epoch, entity versions, event position | Canonical profile resolution |
 | `crownless.brain-verification.v1` | Brain receipt, current file hashes, repeated benchmark | Brain validation gates |
 | `signal.station-log.v1` | Native station-log verification and smelt receipts | Station-log checks and recorded proof levels |
+
+## Updating a consumer
+
+Use a clean checkout of the approved BRAID revision. From its root run
+`python3 scripts/sync-receipt-contract.py ../signal` (or another consumer
+root). Review and commit `v1/` and the adjacent `v1.lock.json` together.
+The lock records the BRAID commit and byte hashes. Consumer CI checks the
+copies offline. To compare a proposed update with its original revision,
+run the same command with `--check` in a BRAID checkout containing that
+commit. Verify the pinned commit is one you trust before accepting a new lock.
+
+Each case in `vectors.json` replaces the named top-level fields of
+`example.json` and supplies a fixed digest. Even malformed examples carry
+a matching digest unless testing tampering. `valid` describes envelope
+verification only. A failed check may have a valid receipt.
