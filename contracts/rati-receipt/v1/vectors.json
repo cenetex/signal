@@ -1,0 +1,115 @@
+[
+  {
+    "name": "Unicode, decimal spelling and uint64",
+    "replace": {},
+    "sha256": "0e307a2b5327fc8d8e3c0bfeaa4f5f4b197ffe9345a475f4498bd19af099c816",
+    "valid": true
+  },
+  {
+    "name": "failed check recorded intact",
+    "replace": {
+      "outcome": "fail",
+      "result": {
+        "media_type": "application/json",
+        "content": "{\"passed\":false,\"checks\":[\"example\"]}"
+      }
+    },
+    "sha256": "a173782f1b555f5cf139ec10616f591046b9a0894e95c1ec7c081be671e79161",
+    "valid": true
+  },
+  {
+    "name": "unknown outcome",
+    "replace": {
+      "outcome": "unknown",
+      "result": {
+        "media_type": "application/json",
+        "content": "{\"passed\":null}"
+      }
+    },
+    "sha256": "61871a75b5a87d4f6671e133c98ea2bd148cd81203419ab46d7e08566c1ac4eb",
+    "valid": true
+  },
+  {
+    "name": "duplicate names in separate objects",
+    "replace": {
+      "facts": {
+        "media_type": "application/json",
+        "content": "{\"items\":[{\"id\":1},{\"id\":2}]}"
+      }
+    },
+    "sha256": "9f5194ae03b92ba8fce04b06741f5deafe9adb7c20031a930193cf18a123d265",
+    "valid": true
+  },
+  {
+    "name": "escaped duplicate key inside array",
+    "replace": {
+      "facts": {
+        "media_type": "application/json",
+        "content": "{\"items\":[{\"id\":1,\"\\u0069d\":2}]}"
+      }
+    },
+    "sha256": "54ee38bea70e2c3a8ca93836fe75d30e721464dc793a890237852c7c047aaba2",
+    "valid": false
+  },
+  {
+    "name": "nested duplicate result",
+    "replace": {
+      "result": {
+        "media_type": "application/json",
+        "content": "{\"a\":{\"x\":1,\"x\":2}}"
+      }
+    },
+    "sha256": "440246f3c772de198920e55f820984583e1dbb255890012acaa2a904dd70c65d",
+    "valid": false
+  },
+  {
+    "name": "facts must be an object",
+    "replace": {
+      "facts": {
+        "media_type": "application/json",
+        "content": "[]"
+      }
+    },
+    "sha256": "1e073f7d6f86a0aa5204c3c6238a737ce3ccf17e2e4988d4ddae5f23b6265883",
+    "valid": false
+  },
+  {
+    "name": "unknown field",
+    "replace": {
+      "other": "oops"
+    },
+    "sha256": "f76cd0399b5dedea6b18e5bd170bc3be5e139a3ca55f5b795ffd5b527572deb4",
+    "valid": false
+  },
+  {
+    "name": "short rules digest",
+    "replace": {
+      "rules": {
+        "id": "example.rules",
+        "version": "1",
+        "sha256": "000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "sha256": "9772a701426206fcff54047a81fd4c2c3623827165fae98a199b8129120ee7e4",
+    "valid": false
+  },
+  {
+    "name": "noncanonical time",
+    "replace": {
+      "evaluated_at_unix_ms": "001"
+    },
+    "sha256": "777ea16ee78d7e489158fc431a2334f06ec1aa8c824019a2061abc141a16d9db",
+    "valid": false
+  },
+  {
+    "name": "facts whitespace changed after sealing",
+    "replace": {
+      "facts": {
+        "media_type": "application/json",
+        "content": "{\"amount\":1.0,\"large\":18446744073709551615,\"name\":\"α 🌱\",\"missing\":null,\"quote\":\"a\\nb\"} "
+      }
+    },
+    "sha256": "0e307a2b5327fc8d8e3c0bfeaa4f5f4b197ffe9345a475f4498bd19af099c816",
+    "valid": false
+  }
+]

@@ -320,6 +320,15 @@
       ]
     },
     {
+      "name": "rati-receipt-conformance",
+      "scope": "test",
+      "paths": [
+        "contracts/rati-receipt/v1/**",
+        "contracts/rati-receipt/v1.lock.json"
+      ],
+      "lanes": ["policy"]
+    },
+    {
       "name": "workflow-and-script-policy",
       "scope": "gate",
       "paths": [

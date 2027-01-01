@@ -1,0 +1,10 @@
+{
+  "source": "cenetex/braid",
+  "revision": "bb9d4daa5a584bfe21f1cc398b42ec7cce10c971",
+  "sha256": {
+    "README.md": "fd5bc864d6bc6e58ee9c6e84cf3774dfad2400a5efc7f2311057d015d9c2c433",
+    "example.json": "6a0271e95cc4d2084e9a7a87858a2e345e351eb6eee8808c7fa3ffbbe29b9f14",
+    "schema.json": "4539d3f468077664c20a6f51e9a8a53c77536eec44ab5c1023837d3c65c8582b",
+    "vectors.json": "92e3d1afab5572b96ed319f5da6f4691280a0ee3e40957b1b1d5f3ee68c2a0cf"
+  }
+}
